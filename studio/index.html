@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: 2026 is2baad -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VCL Studio</title>
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="studio.css">
+</head>
+<body data-mode="2d">
+<div id="aurora" aria-hidden="true"></div>
+
+<header id="bar">
+  <div class="brand" title="Vice Coast Living · Build. Own. Live."><span class="logo">VCL</span><span class="studio">Studio</span></div>
+
+  <div class="group home">
+    <label for="property">Home</label>
+    <select id="property" title="The home you are furnishing (each home keeps its own project)"></select>
+    <span id="top-state" class="state" data-dirty="0" title="Whether the open project differs from the one saved in this browser (an automatic copy is always kept)">Up to date</span>
+  </div>
+
+  <div class="group">
+    <details class="menu" id="menu-project">
+      <summary title="New, open, saved projects, backups">Project</summary>
+      <div class="menu-pop" role="menu">
+        <button id="btn-new" type="button" role="menuitem" title="The ready-made apartments, furnished or not, or an empty room"><span>New apartment…</span></button>
+        <button id="btn-auto" type="button" role="menuitem" title="Say the size, the rooms and the style: the Studio proposes furnished homes"><span>Auto Design</span></button>
+        <button id="btn-levels" type="button" role="menuitem" title="The open plan with a second level and a stair, to look at: the game builds one level only"><span>Levels (preview)</span></button>
+        <button id="btn-open" type="button" role="menuitem" title="Open a project (.json or .vcl)"><span>Open a file…</span></button>
+        <button id="btn-share" type="button" role="menuitem" title="Download a .vcl file to pass this project on (plans, furniture references, no game resource)"><span>Share as .vcl…</span></button>
+        <button id="btn-print" type="button" role="menuitem" title="The plan with its dimensions and the list of the furniture, on paper or as a PDF"><span>Print the plan…</span></button>
+        <button id="btn-projects" type="button" role="menuitem" title="The projects kept in this browser: open, search, duplicate, rename, import, export"><span>My projects</span></button>
+        <button id="btn-backups" type="button" role="menuitem" hidden title="What was replaced by earlier sends: open or restore a previous version"><span>Backups</span></button>
+      </div>
+    </details>
+    <button id="btn-save" title="Keep this project in the browser (Ctrl+S)">Save</button>
+    <button id="btn-export" class="accent" title="Download the project file for the game">Export</button>
+  </div>
+
+  <div class="group history">
+    <button id="btn-undo" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M8 5 4 9l4 4M4 9h9a5 5 0 0 1 0 10h-3"/></svg></button>
+    <button id="btn-redo" class="icon" title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="m14 5 4 4-4 4M18 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+  </div>
+
+  <div class="spacer"></div>
+  <div class="group views" role="group" aria-label="View">
+    <span class="ind" aria-hidden="true"></span>
+    <button id="view-2d" class="on" title="Plan seen from above">2D plan</button>
+    <button id="view-air" title="3D view from the air">3D aerial</button>
+    <button id="view-walk" title="Walk through at the player's eye level">Walk</button>
+  </div>
+  <div class="spacer"></div>
+
+  <button id="btn-palette" class="ghost" type="button" title="Search every action (Ctrl+K)"><svg viewBox="0 0 22 22" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><path d="m14.2 14.2 4.3 4.3"/></svg><span class="lbl">Actions</span><kbd>Ctrl K</kbd></button>
+  <div class="group game">
+    <button id="btn-from-game" hidden title="Load the home as the game last exported it">From the game</button>
+    <button id="btn-to-game" class="accent" hidden title="Review the changes, then send this project to the game (game closed)">Send to the game</button>
+    <button id="btn-link" type="button" hidden title="The Studio is not linked with your game yet: how to do it">Link the game…</button>
+    <input type="file" id="file" accept=".json,.vcl,application/json" hidden>
+    <input type="file" id="file-import" accept=".json,.vcl,application/json" multiple hidden>
+  </div>
+  <details class="menu" id="menu-display">
+    <summary title="Text size, compact page, full screen, help">Display</summary>
+    <div class="menu-pop">
+      <div class="menu-row"><span>Text</span><div class="seg" role="group" aria-label="Text size"><button id="text-90" class="tiny" type="button" title="Smaller">90</button><button id="text-100" class="tiny" type="button" title="Usual size">100</button><button id="text-115" class="tiny" type="button" title="Larger">115</button><button id="text-130" class="tiny" type="button" title="Large">130</button><button id="text-150" class="tiny" type="button" title="Very large">150</button></div></div>
+      <label class="check" title="Narrow panels and no captions: more room for the plan"><input type="checkbox" id="opt-compact"> Compact page</label>
+      <label class="check" title="One line at the bottom: what can be done now"><input type="checkbox" id="opt-hints" checked> Hints</label>
+      <button id="btn-full" type="button"><span>Full screen</span></button>
+      <button id="btn-cinema" type="button" title="The home alone on the screen; Esc comes back"><span>Presentation</span></button>
+      <button id="btn-welcome" type="button"><span>Welcome page</span></button>
+      <button id="btn-tour" type="button"><span>Tour of the Studio</span></button>
+      <button id="btn-shortcuts" type="button"><span>Shortcuts</span><kbd>?</kbd></button>
+    </div>
+  </details>
+  <button id="btn-inspector" class="icon" type="button" title="Show or hide the inspector (I)" aria-label="Show or hide the inspector" aria-pressed="true"><svg viewBox="0 0 22 22" aria-hidden="true"><rect x="3" y="4" width="16" height="14" rx="2.5"/><path d="M13.5 4v14"/></svg></button>
+</header>
+
+<main id="main">
+  <nav id="rail" aria-label="Tools">
+    <div id="tools">
+      <span class="ind" aria-hidden="true"></span>
+      <button id="tool-select" class="on" title="Select and move (V)"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="m6 3.5 11 7-4.8 1.3 2.9 5.2-2 1.1-2.9-5.2L6.5 16.5z"/></svg><span class="lbl">Select</span></button>
+      <button id="tool-measure" title="Measure a distance (M)"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="m3 14 11-11 5 5L8 19zM6.5 10.5 8 12M9.5 7.5 11 9M12.5 4.5 14 6"/></svg><span class="lbl">Measure</span></button>
+      <button id="tool-build" title="Build: draw a partition between two points (B)"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M3 5h16v12H3zM3 9h16M3 13h16M8.5 5v4M13.5 5v4M11 9v4M6 13v4M16 13v4"/></svg><span class="lbl">Build</span></button>
+      <button id="tool-window" title="Windows: put one in an outer wall (N)"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 3.5h14v15H4zM11 3.5v15M4 11h14"/></svg><span class="lbl">Windows</span></button>
+    </div>
+    <span class="rail-sep" aria-hidden="true"></span>
+    <button id="btn-catalogue" type="button" title="Show or hide the catalogue (C)" aria-pressed="true"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 12v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2M3 12h16v4H3zM5 16v2M17 16v2"/></svg><span class="lbl">Catalogue</span></button>
+    <button id="btn-buildings" title="Places of the game where a home can be made at a door"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 19V6l7-2.5V19M11 9l7 2v8M2.5 19h17M7 8.5v.01M7 12v.01M7 15.5v.01M14.5 13v.01M14.5 16v.01"/></svg><span class="lbl">Buildings</span></button>
+    <span class="spacer"></span>
+    <button id="btn-help" title="Shortcuts and help"><svg viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M8.7 8.7a2.4 2.4 0 1 1 3.5 2.1c-.8.5-1.2 1-1.2 1.9M11 15.6v.01"/></svg><span class="lbl">Help</span></button>
+  </nav>
+
+  <aside id="left" class="panel">
+    <div class="panel-in">
+      <div class="panel-title">Catalogue <span id="cat-count" class="muted"></span></div>
+      <div class="searchbox">
+        <svg viewBox="0 0 22 22" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><path d="m14.2 14.2 4.3 4.3"/></svg>
+        <input id="search" type="search" placeholder="Search: sofa, lamp, coffee table…" autocomplete="off" title="Several words narrow the search; a|b finds either (press / to come here)">
+      </div>
+      <div id="cat-mode" class="seg" role="group" aria-label="Which pieces" hidden></div>
+      <div id="cats" class="chips"></div>
+      <div id="subs" class="chips small"></div>
+      <details id="cat-filters">
+        <summary title="Style, size, where it goes, your collections">More filters <span id="cat-filter-note"></span></summary>
+        <div id="styles" class="chips small" role="group" aria-label="Style"></div>
+        <div id="cat-mount" class="chips small" role="group" aria-label="Where it goes"></div>
+        <div id="cat-bulk" class="chips small" role="group" aria-label="Size"></div>
+        <div class="sizes" title="The largest size, in centimetres, as the list gives it">
+          <label>Width ≤ <input id="max-w" type="number" min="0" step="10" placeholder="cm"></label>
+          <label>Depth ≤ <input id="max-d" type="number" min="0" step="10" placeholder="cm"></label>
+          <label>Height ≤ <input id="max-h" type="number" min="0" step="10" placeholder="cm"></label>
+        </div>
+        <div class="sizes"><label class="check"><input type="checkbox" id="cat-seen"> Seen in the game</label><button id="cat-clear" class="tiny" type="button">Clear</button></div>
+        <div id="cat-collections" class="chips small" role="group" aria-label="My collections"></div>
+      </details>
+      <div id="cat-tools">
+        <div class="seg" role="group" aria-label="How the pieces are shown">
+          <button id="cat-grid" class="tiny" type="button" title="Large pictures">Grid</button><button id="cat-list" class="tiny" type="button" title="One line per piece">List</button>
+        </div>
+        <select id="cat-sort" title="Order of the pieces" aria-label="Order of the pieces"></select>
+        <button id="cat-compare" class="tiny" type="button" hidden title="See the pieces chosen side by side"></button>
+      </div>
+      <div id="entries" class="list" tabindex="-1" role="listbox" aria-label="Pieces of furniture"></div>
+      <div class="hint">Drag onto the plan, or double-click. <span id="shape-note">Simplified shapes, real sizes. <button id="btn-why" class="link" type="button" title="Why the furniture is drawn as simple volumes">Why?</button></span></div>
+    </div>
+  </aside>
+
+  <div id="size-left" class="sizer" role="separator" aria-orientation="vertical" aria-label="Width of the catalogue" tabindex="0" title="Drag to resize the catalogue; double-click for the usual width"></div>
+  <div id="size-right" class="sizer" role="separator" aria-orientation="vertical" aria-label="Width of the inspector" tabindex="0" title="Drag to resize the inspector; double-click for the usual width"></div>
+  <section id="stage">
+    <canvas id="plan" tabindex="0" role="application" aria-label="The plan. Enter chooses the next piece, Shift+Enter the one before; the arrow keys move it."></canvas>
+    <div id="view3d" hidden></div>
+    <div id="options" class="floating">
+      <label class="check" title="Snap to the walls and to neighbouring items"><input type="checkbox" id="opt-magnet" checked> Snap</label>
+      <span class="sep"></span>
+      <label class="check" title="Keep moves on the grid (Alt while dragging: free)"><input type="checkbox" id="opt-grid" checked> Grid</label>
+      <label class="check step" title="Grid step in centimetres, from 1 to 200 (also the step of the arrow keys)"><input type="number" id="opt-step" min="1" max="200" step="1" value="5" list="steps"> cm</label>
+      <datalist id="steps"><option value="1"><option value="5"><option value="10"><option value="25"><option value="50"><option value="100"></datalist>
+      <span class="sep"></span>
+      <details class="menu" id="plan-show">
+        <summary title="What is drawn on the plan: grid, sizes, ceiling lights">Show</summary>
+        <div class="menu-pop">
+          <label class="check" title="Draw the grid lines on the plan"><input type="checkbox" id="opt-show-grid" checked> Grid lines</label>
+          <label class="check" title="Show the measures of the selection: free distance to the walls, room taken"><input type="checkbox" id="opt-dims" checked> Measures of the selection</label>
+          <label class="check" title="Dimensions along the sides of the home: the free width between the partitions"><input type="checkbox" id="opt-plan-dims" checked> Dimensions of the home</label>
+          <label class="check" title="The ceiling lights the game will hang in this home. It places them itself, from the rooms and the furniture; only in a rectangular room of its own."><input type="checkbox" id="opt-plan-lamps"> Ceiling lights of the game</label>
+        </div>
+      </details>
+      <button id="btn-fit" class="tiny" title="See the whole home (F)">Fit</button>
+    </div>
+    <div id="gizmo-bar" class="floating" hidden>
+      <div class="seg" role="group" aria-label="Direction of the arrows">
+        <button id="gz-home" class="tiny on" type="button" title="Arrows along the home (L)">Home axes</button>
+        <button id="gz-item" class="tiny" type="button" title="Arrows along the piece picked last (L)">Item axes</button>
+      </div>
+      <span class="sep"></span>
+      <label class="check" title="Snap to the walls and to neighbouring items (Alt while dragging: free)"><input type="checkbox" id="gz-magnet" checked> Snap</label>
+      <label class="check" title="Moves fall on the step (Alt while dragging: free)"><input type="checkbox" id="gz-grid" checked> Grid</label>
+      <label class="check step" title="Step of the moves in centimetres, from 1 to 200 (the same as on the plan)"><input type="number" id="gz-step" min="1" max="200" step="1" value="5" list="steps"> cm</label>
+      <label class="check step" title="Step of the turns in degrees, from 0.1 to 90 (Shift while dragging: 1°, Alt: free)"><input type="number" id="gz-turn" min="0.1" max="90" step="1" value="15" list="turns"> °</label>
+      <datalist id="turns"><option value="1"><option value="5"><option value="15"><option value="30"><option value="45"><option value="90"></datalist>
+      <span class="sep"></span>
+      <button id="gz-fit" class="tiny" type="button" title="See the whole home (F)">Fit</button>
+    </div>
+    <details id="view-opts" class="floating" hidden>
+      <summary title="Walls, ceiling, cut, obstacles">View</summary>
+      <div class="vo">
+        <div class="vo-row air"><span>Walls</span><div class="seg" role="group" aria-label="Walls">
+          <button id="vo-auto" class="tiny" type="button" title="What stands between you and the room is taken away as you turn">Cut away</button><button id="vo-all" class="tiny" type="button" title="Every wall, seen through">All</button><button id="vo-none" class="tiny" type="button" title="Only the foot of the walls">None</button></div></div>
+        <label class="check air" title="Everything above this height is cut"><input type="checkbox" id="vo-cut"> Cut at <input type="range" id="vo-height" min="0.2" max="2.8" step="0.05" value="1.2" aria-label="Height of the cut"> <span id="vo-height-text"></span></label>
+        <label class="check"><input type="checkbox" id="vo-ceiling"> Ceiling</label>
+        <label class="check air" title="Equal lengths look equal, near or far"><input type="checkbox" id="vo-ortho"> No perspective</label>
+        <label class="check" title="Orange: what stops a person (computed here, not by the game). Red: outside the home, or out of reach. Yellow: overlapping."><input type="checkbox" id="vo-solids"> Obstacles and collisions</label>
+        <label class="check walk" title="Furniture and partitions stop you; a piece whose collision is off does not"><input type="checkbox" id="vo-stop"> Stopped by obstacles</label>
+        <label class="check"><input type="checkbox" id="vo-soft"> Soft light</label>
+        <label class="check air" title="What the larger pieces are, written over them"><input type="checkbox" id="vo-names" checked> Names of the pieces</label>
+        <label class="check" title="The ceiling lights the game hangs in this home, and what they light. At most eight lamps shine at once here."><input type="checkbox" id="vo-lamps" checked> Ceiling lights</label>
+        <div class="buttons"><button id="vo-doors" class="tiny" type="button" title="Opens every door, then closes them, as far as the game would. Only to look: nothing changes in the project. A click on a door swings that one.">Try the doors</button></div>
+        <div class="buttons air"><button id="vo-top" class="tiny" type="button" title="Straight from above">From above</button><button id="vo-corner" class="tiny" type="button" title="The first view">From a corner</button><button id="vo-frame" class="tiny" type="button" title="The selection in view (Shift+F)">Frame selection</button></div>
+      </div>
+    </details>
+    <div id="gizmo-panel" class="floating" hidden></div>
+    <div id="hidden-note" class="floating" hidden></div>
+    <div id="angle-box" class="floating" hidden><label for="angle-input">Angle</label><input type="text" id="angle-input" inputmode="decimal" autocomplete="off" aria-label="Angle"><span class="muted">° · Enter to turn, +10 or -10 to turn by, Esc</span></div>
+    <div id="floors" class="floating"></div>
+    <div id="preview-card" class="floating" aria-hidden="true">
+      <div id="preview" title="Preview of the item under the pointer"></div>
+      <div id="preview-caption" class="hint">Point at an item to preview it.</div>
+    </div>
+    <div id="empty-card" class="floating" role="group" aria-label="This home is empty" hidden></div>
+    <div id="walkhint" class="floating" hidden>WASD or arrows: walk · Shift: faster · drag: look around · click a piece: select it · Esc: back to the plan</div>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+  </section>
+
+  <aside id="right" class="panel">
+    <div class="panel-in">
+      <section class="card">
+        <div class="panel-title">Selection</div>
+        <div id="inspector"></div>
+      </section>
+      <details class="card" open>
+        <summary class="panel-title">Finishes</summary>
+        <div id="finishes"></div>
+      </details>
+      <details class="card">
+        <summary class="panel-title">Rooms and entrance</summary>
+        <div id="rooms"></div>
+      </details>
+      <details class="card" open>
+        <summary class="panel-title">Sets and compositions</summary>
+        <div id="sets"></div>
+        <div id="compositions"></div>
+      </details>
+      <details class="card" open>
+        <summary class="panel-title">Check</summary>
+        <div id="audit"></div>
+      </details>
+      <details class="card" open>
+        <summary class="panel-title">Technical weight</summary>
+        <div id="weight"></div>
+      </details>
+    </div>
+  </aside>
+</main>
+
+<footer id="status">
+  <span id="st-cursor" title="Position of the pointer on the plan">x 0.00 m · y 0.00 m</span>
+  <span id="st-zoom" title="Zoom of the plan"></span>
+  <span id="st-grid" title="Grid step, and what moves stick to"></span>
+  <span id="st-area" title="Floor area of the home on this level"></span>
+  <span id="st-count"></span>
+  <span id="st-saved" class="muted"></span>
+  <span id="st-hint"></span>
+  <span class="spacer"></span>
+  <span id="st-local" class="muted">Local project · nothing is sent over the Internet</span>
+</footer>
+
+<div id="say" role="status" aria-live="polite"></div>
+<section id="sheet" aria-hidden="true"></section>
+<div id="not-ready" role="alert">
+  <div><b>VCL Studio could not start</b><p>A part of the page did not load. Reload it. If this message stays, close the Studio, start it again with Start-VCL-Studio.cmd, and check that the "studio" folder was unpacked whole.</p><button id="btn-reload" type="button" class="accent">Reload</button></div>
+</div>
+
+<dialog id="dialog"><form method="dialog" id="dialog-form"><div id="dialog-body"></div><div class="dialog-buttons" id="dialog-buttons"></div><button type="button" id="dialog-x" title="Close (Esc)" aria-label="Close">×</button></form></dialog>
+
+<div id="tour-ring" hidden aria-hidden="true"></div>
+<div id="tour" role="dialog" aria-label="Tour of the Studio" aria-describedby="tour-text" hidden>
+  <div class="tour-head"><b id="tour-title"></b><span id="tour-step" class="muted"></span></div>
+  <p id="tour-text"></p>
+  <div class="buttons"><button id="tour-skip" class="tiny" type="button">Skip the tour</button><span class="spacer"></span><button id="tour-back" class="tiny" type="button">Back</button><button id="tour-next" class="tiny accent" type="button">Next</button></div>
+</div>
+
+<dialog id="palette" aria-label="Actions">
+  <div class="searchbox">
+    <svg viewBox="0 0 22 22" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><path d="m14.2 14.2 4.3 4.3"/></svg>
+    <input id="palette-input" type="search" placeholder="Search an action, a home, a category…" autocomplete="off" aria-controls="palette-list">
+  </div>
+  <div id="palette-list" role="listbox" aria-label="Actions"></div>
+  <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span></div>
+</dialog>
+
+<script src="lib/three.min.js"></script>
+<script src="js/vcl-project.js"></script>
+<script src="js/lighting.js"></script>
+<script src="js/build.js"></script>
+<script src="js/doors.js"></script>
+<script src="js/entry.js"></script>
+<script src="js/vcl-share.js"></script>
+<script src="js/catalog-data.js"></script>
+<script src="js/properties-data.js"></script>
+<script src="js/edition.js"></script>
+<script data-optional src="js/edition-local.js"></script>
+<script src="js/buildings-data.js"></script>
+<script data-optional src="js/colours-data.js"></script>
+<script src="js/shapes.js"></script>
+<script src="js/meshes.js"></script>
+<script src="js/preview.js"></script>
+<script src="js/thumbs.js"></script>
+<script src="js/gizmo.js"></script>
+<script src="js/edit.js"></script>
+<script src="js/seats-data.js"></script>
+<script src="js/seats.js"></script>
+<script src="js/symbols.js"></script>
+<script src="js/sheet.js"></script>
+<script src="js/finishes.js"></script>
+<script src="js/catalogue.js"></script>
+<script src="js/library.js"></script>
+<script src="js/view3d.js"></script>
+<script src="js/cinema.js"></script>
+<script src="js/siteview.js"></script>
+<!-- lists that may not be there yet: the Studio works without them -->
+<script data-optional src="js/finishes-data.js"></script>
+<script data-optional src="js/premium-data.js"></script>
+<script src="js/autodesign.js"></script>
+<script src="js/levels.js"></script>
+<script src="js/comfort.js"></script>
+<script src="js/welcome.js"></script>
+<script src="js/app.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/ready.js"></script>
+</body>
+</html>

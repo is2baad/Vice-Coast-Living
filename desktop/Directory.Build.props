@@ -1,0 +1,24 @@
+<Project>
+  <!-- SPDX-FileCopyrightText: 2026 is2baad -->
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <FileVersion>0.1.0.0</FileVersion>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <InformationalVersion>0.1.0</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Company>is2baad</Company>
+    <Authors>is2baad</Authors>
+    <Product>Vice Coast Living</Product>
+    <Copyright>Copyright (C) 2026 is2baad. GNU GPL version 3 or later.</Copyright>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <PathMap>$(MSBuildThisFileDirectory)=/vcl-desktop/</PathMap>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,12 @@
+Additional permission under GNU GPL version 3 section 7
+
+If you modify this Program, or any covered work, by linking or combining it with Grand Theft Auto VI (or a modified version of that
+library), containing parts covered by the terms of its publisher's licence agreement, the licensors of this Program grant you additional
+permission to convey the resulting work.
+
+
+Notes (they are not part of the permission):
+
+- It applies to the files whose header names it: "GPL-3.0-or-later WITH GPL-3.0-linking-exception".
+- It gives no right on that game and no permission to distribute any part of it.
+- It names that game only: it does not extend to any other program, script or mod.

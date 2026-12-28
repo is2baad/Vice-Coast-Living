@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SPDX-FileCopyrightText: 2026 is2baad -->
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Vcl.Desktop</RootNamespace>
+    <AssemblyName>VCL</AssemblyName>
+    <AssemblyTitle>VCL Desktop</AssemblyTitle>
+    <Description>VCL Desktop</Description>
+    <ApplicationIcon>VCL.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <StartupObject>Vcl.Desktop.Start</StartupObject>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <TieredPGO>false</TieredPGO>
+    <AutoreleasePoolSupport>false</AutoreleasePoolSupport>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <WebView2EnableCsWinRTProjection>false</WebView2EnableCsWinRTProjection>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+    <ProjectReference Include="..\VCL.Core\VCL.Core.csproj" />
+    <Resource Include="VCL.ico" />
+    <Content Include="..\ui\**" LinkBase="ui" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\payload\**" LinkBase="payload" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- What the program never uses: the control for another kind of window, and the notes for developers -->
+  <Target Name="Lighter" AfterTargets="ResolveAssemblyReferences;ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.WinForms' Or '%(Extension)' == '.xml'" />
+    </ItemGroup>
+  </Target>
+</Project>

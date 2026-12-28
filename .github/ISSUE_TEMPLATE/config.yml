@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and answers
+    url: https://github.com/is2baad/Vice-Coast-Living/blob/main/FAQ.md
+    about: The most common questions, and where to look when something does not work.
+  - name: Security problem
+    url: https://github.com/is2baad/Vice-Coast-Living/blob/main/SECURITY.md
+    about: Something that can harm users is not for a public issue. How to report it in private.
+  - name: VISE itself
+    url: https://github.com/letilav0/VISE/issues
+    about: The script extender is another project. Report its own problems there.

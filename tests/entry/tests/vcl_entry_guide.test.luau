@@ -1,0 +1,35 @@
+-- SPDX-FileCopyrightText: 2026 is2baad
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- The Guide inside the real entry script: a new player, then the same player at his next start.
+local T = require("vise_test")
+local Ports = require("vcl_ports")
+
+T.test("the first launch: the card, then the first step, once, and the Guide in the menu", function()
+    T.storage_seed("vcl", { [Ports.TRIAL_KEY] = { on = true, balance = 1000000, blocks = {} } })
+    T.reload("vcl")
+    T.fake("PLAYER::PLAYER_PED_ID", "h", 1)
+    T.fake("ENTITY::DOES_ENTITY_EXIST", "b", true)
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 100, 200, 30)
+    T.wait(15000)
+    T.equal(T.log_count("VCL|GUIDE|"), 0, "nothing while the game settles")
+    T.wait(12000)
+    T.equal(T.log_count("VCL|GUIDE|card"), 1)
+    T.wait(6000)
+    T.logged("VCL|GUIDE|done|w")
+    T.press("O")                                    -- a menu: the card leaves
+    T.wait(1000)
+    T.logged("VCL|MENU|OPEN")
+    T.press("O")
+    T.wait(14000)
+    T.equal(T.log_count("VCL|GUIDE|said|b"), 1)
+    T.equal(T.log_count("VCL|GUIDE|ERROR"), 0)
+    T.equal(T.log_count("VCL|MENU|ERROR"), 0)
+end)
+
+T.test("the next start: no card again", function()
+    local cards = T.log_count("VCL|GUIDE|card")
+    T.reload("vcl")
+    T.wait(32000)
+    T.equal(T.log_count("VCL|GUIDE|card"), cards)
+    T.equal(T.log_count("VCL|GUIDE|ERROR"), 0)
+end)

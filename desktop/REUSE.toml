@@ -1,0 +1,15 @@
+version = 1
+
+# payload/licences/third-party holds the licence texts of other people, unchanged: they are under their own terms.
+
+[[annotations]]
+path = ["*.py", "*.ps1", "*.config", "*.props", ".gitignore", ".gitattributes", "REUSE.toml", "build/**", "installer/**", "src/**", "tests/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 is2baad"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = ["*.md", "docs/**", "payload/licences/VCL-DESKTOP-DEPENDENCIES.md"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 is2baad"
+SPDX-License-Identifier = "CC-BY-4.0"

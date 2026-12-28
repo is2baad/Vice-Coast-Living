@@ -1,0 +1,60 @@
+# Troubleshooting
+
+Start with `install\Check-VCL.cmd`: drop the game folder on it. It looks at everything below and changes nothing.
+
+## The installer refuses
+
+| The reason it gives | What to do |
+|---|---|
+| VISE was not found | You dropped another folder. It must hold `scripts\lib\ui_kit.luau`. Install VISE first |
+| VISE is too old | Update VISE, 0.9.7 at least. Copy your saves before |
+| "VCL was not tried in the game with VISE ..." | Not a refusal: VCL is installed. Read [docs/VISE-COMPATIBILITY.md](docs/VISE-COMPATIBILITY.md) and keep a copy of your save |
+| The game is running | Close it, and its launcher |
+| This copy of VCL is not complete | Extract the whole archive again, in a new folder |
+| A file cannot be written | Close the programs that use the folder. If the file is read-only, remove that in its properties. A game under `Program Files` may refuse: start the `.cmd` as administrator |
+| Windows forbids the script | A computer managed by a company or a school can do that. Install [by hand](INSTALLATION.md#by-hand) |
+
+When it stops, it puts back what was there. If it could not finish, run it again.
+
+## In the game
+
+| What you see | What to do |
+|---|---|
+| Nothing on `M` | Try `O`: another mod may use `M`. Are you in story mode, with your character on foot? |
+| Nothing at all | Open `vise.log` in the game folder. No `matched target image`: VISE does not know this version of the game. No line with `VCL`: VISE did not start the script. A line with `VCL` and `ERROR`: add it to your report |
+| "The game save is not read yet" | Wait a few seconds after loading |
+| "This save was made with a newer version" | Install the newer VCL again. The older one changes nothing in that save |
+| Stuck in a home | `O` > Homes at doors > **Leave this home** |
+| `E` does nothing at the door | Step back, then up to the door again, on foot. A rented home opens only when the tenant expects you: Tenants > the tenant > Ask to come over. Or end the lease |
+| A home is gone | Homes are in the save: load one made after you bought it. In trial mode (orange banner) your real homes are not shown |
+| Homes of another story after New Game | Settings > **I started a new game**: [KNOWN-ISSUES.md](KNOWN-ISSUES.md) |
+| "VCL cannot write its file on the disk" | The home was not created and nothing was taken. Look at the free space of the disk, and that `scripts\.data\vcl.json` is not read-only |
+| A payment "to verify" | The game stopped in the middle of a payment. Look in BuckMe's transactions, then answer where VCL asks: Inbox, Maintenance, or the page of the home in Development. Nothing is paid twice without your answer |
+| VCL stops after a while, with "memory" in the log | VISE gives 16 MB to each script. In `vise.ini`, `max_memory_bytes` can be raised to 33554432. Then start the game again |
+
+## vcl.json is damaged
+
+`<game>\scripts\.data\vcl.json` holds the homes made at doors, the settings and the exchange with the Studio. If it cannot be read, `vise.log` says `VCL|KEPT|UNREADABLE` and VCL leaves your
+bank alone. **Do not save over your last good save.**
+
+1. Close the game. Copy the damaged file somewhere else.
+2. Take the latest good copy: `vcl.json.before-<date>` beside it, or the one inside `vcl-backup-<date>` in the game folder. Put it in its place, under the name `vcl.json`.
+3. No copy: delete `vcl.json`. VCL starts again, but settings and homes at doors are lost.
+
+## The Studio
+
+| What you see | What to do |
+|---|---|
+| "Link the game" | Start it with `Start-VCL-Studio.cmd`, not `index.html`. Then drop `scripts\.data\vcl.json` on that file once. The file exists once VCL has run in the game |
+| Python was not found | The Studio works without it, except its link with the game. Install Python 3.8 or later from python.org for the link |
+| "VCL Studio is already running" | It is open in another window. Or use another port: `python studio/serve.py --port 8790` |
+| "The game is running" | Close the game to send a plan |
+| "Some files are missing next to this one" | Right-click the archive, **Extract All**, in a folder of this computer (not a network folder), and start the file from there |
+| The plan does not show in the game | Go **into that home**, then `O` > Furnishing > VCL Studio > Import. A plan goes only to the home it was made for |
+| The 3D view is empty | Use a recent desktop browser with graphics acceleration on |
+| Your projects are gone | They are kept by the browser, one set for `index.html`, another for `Start-VCL-Studio.cmd`, another for each port. Open the Studio the same way as before, or use Export and Import |
+
+## Report a problem
+
+Say the version of VCL, of VISE and of the game, what you did, and add the lines of `vise.log` with `VCL|`. **Read them first**: the log can hold the path of your folders.
+The issues page of the [repository](https://github.com/is2baad/Vice-Coast-Living/issues) has a form for bugs and one for compatibility reports.

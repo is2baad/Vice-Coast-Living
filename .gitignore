@@ -1,0 +1,26 @@
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+.DS_Store
+
+# The switch of a computer that has a room builder (see studio/js/edition.js)
+studio/js/edition-local.js
+core/vcl_builder.luau
+
+# Real shapes and views built from the player's own game files: game content, never committed
+studio/models/
+
+# Projects kept by VCL Studio before it replaces one in the game
+studio/backups/
+studio/storage-path.txt
+*.log
+vcl.json
+vcl.json.before-*
+# The package made by tools/build_package.py
+dist/
+# never a file of a game
+*.rpf
+*.ydr
+*.ytd
+*.dgtex

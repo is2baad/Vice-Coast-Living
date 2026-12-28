@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: 2026 is2baad -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VCL Desktop</title>
+<link rel="icon" type="image/svg+xml" href="img/mark.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="aurora" aria-hidden="true"></div>
+<main id="page" tabindex="-1"></main>
+<div id="layer" hidden></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<!-- the Studio's own modules: how a project is checked, drawn, named, wrapped in a file -->
+<script defer src="/js/vcl-project.js"></script>
+<script defer src="/js/vcl-share.js"></script>
+<script defer src="/js/library.js"></script>
+<script defer src="scene.js"></script>
+<script defer src="app.js"></script>
+<script defer src="projects.js"></script>
+<script defer src="pages.js"></script>
+<script defer src="about.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Vcl.Core</RootNamespace>
+    <AssemblyName>VCL.Core</AssemblyName>
+    <AssemblyTitle>VCL Desktop core</AssemblyTitle>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="VCL.Tests" />
+  </ItemGroup>
+</Project>
