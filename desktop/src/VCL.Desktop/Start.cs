@@ -18,10 +18,13 @@ static class Start
     public static string Payload { get; } = Path.Combine(Program, "payload");
     public static string Version { get; } = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
 
+    /// <summary>The new version to start once the window is closed and its locks are gone.</summary>
+    public static UpdatePlan? After { get; set; }
+
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Length > 0 && args[0].StartsWith("--", StringComparison.Ordinal) && Headless.Run(args) is { } code) return code;
+        if (args.Length > 0 && args[0].StartsWith("--", StringComparison.Ordinal) && (Relay.Run(args) ?? Headless.Run(args)) is { } done) return done;
         AppData data;
         try { data = AppData.Usual(Program); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -29,6 +32,13 @@ static class Start
             MessageBox.Show("VCL Desktop cannot write in its own folder:\n" + e.Message, "VCL Desktop", MessageBoxButton.OK, MessageBoxImage.Error);
             return 1;
         }
+        int code = Window(data, args);
+        if (code == 0 && After is { } plan) Relay.Begin(plan, data);
+        return code;
+    }
+
+    static int Window(AppData data, string[] args)
+    {
         var file = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
         if (file is not null) file = Path.GetFullPath(file);
         // the same data folder is used by one window at a time

@@ -3,7 +3,7 @@
 ## Read this first
 
 - Tried in the game by its author on 27 and 28 December 2026, **on one computer only**: game build 1.0.2.1, mostly in trial mode (simulated bank), and on a copy of a save.
-  Version 0.1.0 was played with VISE 0.9.7 and 1.1.0, version 0.1.1 with VISE 1.2.0 and 0.9.7.
+  Version 0.1.0 was played with VISE 0.9.7 and 1.1.0, version 0.1.1 with VISE 1.2.0 and 0.9.7. Version 0.1.2 has the same mod: only VCL Desktop changed.
 - **Seen working in the game, with 0.1.0**: the app on the tablet and the side menu; buying, entering and selling each of the twelve furnished homes; renting out, rents paid once,
   tenants who complain, talk or leave; the game's own bank, in a copy of a save, on VISE 0.9.7 (thirty operations, each checked to the dollar, and the same balance after a restart); a repair done by a contractor; plans sent from the Studio; furnishing; inner doors, light switches, blinds, television; sitting on
   chairs and sofas, lying down; painting and repairs by hand; everything still there after a restart.

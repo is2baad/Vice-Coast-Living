@@ -19,7 +19,7 @@ You do not need Python to install or to play. It is only for the trial mode belo
 **Backups** goes back to the version that was there before. **Settings** > **Remove** takes the mod out of the game and keeps a copy.
 
 **Windows may warn you**: the program is new and not signed. Compare the file with the SHA-256 on the page of the release: `Get-FileHash .\VCL-Setup.exe` in PowerShell. Another number: delete the file.
-Do not turn your antivirus off. Everything below is for the archive `Vice-Coast-Living-0.1.1.zip`, which needs no program.
+Do not turn your antivirus off. Everything below is for the archive `Vice-Coast-Living-0.1.2.zip`, which needs no program.
 
 ## Install from the archive
 
@@ -56,7 +56,7 @@ Drop the game folder on `install\Check-VCL.cmd`. It reads the versions, the file
 
 The release page of the [official repository](https://github.com/is2baad/Vice-Coast-Living) gives the SHA-256 of the archive. In a terminal opened where the archive is:
 
-    powershell -Command "(Get-FileHash .\Vice-Coast-Living-0.1.1.zip).Hash"
+    powershell -Command "(Get-FileHash .\Vice-Coast-Living-0.1.2.zip).Hash"
 
 The result must be the same, in capitals or not. Once extracted, `SHA256SUMS.txt` lists every file; the installer compares the files of the mod with it before it copies them.
 

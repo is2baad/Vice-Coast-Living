@@ -23,7 +23,7 @@ try {
     Check 'installs in a folder with a space and an accent' ($c -eq 0) $c
     Check 'every file is there and right' (@(Whole).Count -eq 0) (Whole)
     $e = Get-ItemProperty -LiteralPath $keys[0]
-    Check 'Windows knows the program, its version and its publisher' ($e.DisplayName -eq 'Vice Coast Living' -and $e.Publisher -eq 'is2baad' -and $e.DisplayVersion -eq '0.1.1') "$($e.DisplayName) $($e.Publisher) $($e.DisplayVersion)"
+    Check 'Windows knows the program, its version and its publisher' ($e.DisplayName -eq 'Vice Coast Living' -and $e.Publisher -eq 'is2baad' -and $e.DisplayVersion -eq '0.1.2') "$($e.DisplayName) $($e.Publisher) $($e.DisplayVersion)"
     Check '.vcl files open with it' ((Get-Item -LiteralPath 'HKCU:\Software\Classes\VCL.Project\shell\open\command').GetValue('') -eq "`"$app\VCL.exe`" `"%1`"")
     Check 'the game was not touched' (-not (Test-Path -LiteralPath "$game\scripts\vcl.luau"))
     $c = Install $Setup "/game=`"$game`""
@@ -39,12 +39,12 @@ try {
     Check 'refuses while VCL Desktop is open' ($c -ne 0) $c
     if ($newer = Get-Item -LiteralPath "$PSScriptRoot\run\VCL-Setup-newer.exe" -ErrorAction SilentlyContinue) {
         $c = Install $newer.FullName
-        Check 'a newer version takes the place of the old one' ($c -eq 0 -and (Get-ItemProperty -LiteralPath $keys[0]).DisplayVersion -eq '0.1.1' -and @(Whole).Count -eq 0) $c
+        Check 'a newer version takes the place of the old one' ($c -eq 0 -and (Get-ItemProperty -LiteralPath $keys[0]).DisplayVersion -eq '0.1.2' -and @(Whole).Count -eq 0) $c
     } else { 'skip  update: build tests\run\VCL-Setup-newer.exe first (see docs\BUILDING.md)' }
     $a = "$run\answer.txt"
     $p = Start-Process -FilePath "$app\VCL.exe" -ArgumentList '--where', '--answer', "`"$a`"" -PassThru -Wait
     $l = [IO.File]::ReadAllLines($a)
-    Check 'the program knows where the mod is' ($p.ExitCode -eq 0 -and $l[1] -eq $game -and $l[2] -eq '0.1.1') ($l -join ' | ')
+    Check 'the program knows where the mod is' ($p.ExitCode -eq 0 -and $l[1] -eq $game -and $l[2] -eq '0.1.2') ($l -join ' | ')
 } finally {
     if (Test-Path -LiteralPath "$app\unins000.exe") {
         [void](Start-Process -FilePath "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$run\uninstall.log`"" -PassThru -Wait)

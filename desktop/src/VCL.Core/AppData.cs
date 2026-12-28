@@ -14,6 +14,8 @@ public sealed class AppData
     public string Backups => Path.Combine(Root, "Backups");
     public string Sent => Path.Combine(Backups, "Sent");
     public string Library => Path.Combine(Backups, "Library");
+    /// <summary>A new version while it is prepared. Emptied at each start.</summary>
+    public string Updates => Path.Combine(Root, "Updates");
     public string Logs => Path.Combine(Root, "Logs");
     public string Browser => Path.Combine(Root, "WebView2");
     string SettingsFile => Path.Combine(Root, "settings.json");

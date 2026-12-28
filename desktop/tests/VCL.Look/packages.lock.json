@@ -11,7 +11,7 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Web.WebView2": "[1.0.4443.33, )",
-          "VCL.Core": "[0.1.1, )"
+          "VCL.Core": "[0.1.2, )"
         }
       },
       "vcl.core": {

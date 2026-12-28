@@ -41,7 +41,6 @@ static class Headless
             var steps = progress is null ? null : new Steps(progress);
             var installer = new ModInstaller(game, data.Log);
             var mod = Path.Combine(Start.Payload, "mod");
-            var backups = new DataBackups(Path.Combine(data.Backups, "Game"), data.Log);
             switch (args[0])
             {
                 case "--check-game":
@@ -51,8 +50,7 @@ static class Headless
                     var busy = GameFolder.FindRunning(game);
                     return busy is not null ? Say(false, $"Close the game first ({Path.GetFileNameWithoutExtension(busy)} is running).") : Say(true, game, text, c.State.ToString(), c.Version);
                 case "--install-mod":
-                    if (installer.Check().State != ModState.NotInstalled && File.Exists(GameFolder.Storage(game)) && GameFolder.FindRunning(game) is null) backups.Create(game, null, "before-update");
-                    var r = installer.Install(mod, steps);
+                    var r = PutMod(game, mod, data, steps);
                     data.Set("game", game);
                     return Say(true, [r.Version, r.Backup ?? "", .. r.Notes]);
                 default:
@@ -62,6 +60,14 @@ static class Headless
         }
         catch (InstallException e) { data.Log($"{args[0]} refused: {e.Message}"); return Say(false, e.Message); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { data.Log($"{args[0]} error: {e.Message}"); return Say(false, e.Message + "\r\nNothing else was changed."); }
+    }
+
+    /// <summary>The mod of this version in the game. What was there is copied first.</summary>
+    public static InstallReport PutMod(string game, string mod, AppData data, IProgress<InstallStep>? steps = null)
+    {
+        var installer = new ModInstaller(game, data.Log);
+        if (installer.Check().State != ModState.NotInstalled && File.Exists(GameFolder.Storage(game)) && GameFolder.FindRunning(game) is null) new DataBackups(Path.Combine(data.Backups, "Game"), data.Log).Create(game, null, "before-update");
+        return installer.Install(mod, steps);
     }
 
     /// <summary>The progress for the window of the installer: "42|Copying x", the last line counts.</summary>

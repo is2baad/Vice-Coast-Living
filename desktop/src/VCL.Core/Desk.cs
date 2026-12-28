@@ -18,6 +18,8 @@ public interface IShell
     /// <summary>Shows the Studio; "name" opens a project of the library, "text" a project file, neither the last one.</summary>
     void OpenStudio(string? name, string? text);
     void Tell(string name, JObj value);
+    /// <summary>Closes the window, then starts the new version. Refused while a work goes on.</summary>
+    void Update(UpdatePlan plan);
     string? WebView { get; }
 }
 
@@ -65,7 +67,7 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
     {
         try
         {
-            bool alone = !name.StartsWith("window.", StringComparison.Ordinal) && name is not ("studio.open" or "state");
+            bool alone = !name.StartsWith("window.", StringComparison.Ordinal) && name is not ("studio.open" or "state" or "updates.start" or "updates.cancel");
             if (alone) await one.WaitAsync();
             try { return new JObj { ["ok"] = true, ["value"] = await Task.Run(() => Do(name, args)) }; } finally { if (alone) one.Release(); }
         }
@@ -146,6 +148,20 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
                 data.Set("updates.last", DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture));
                 return UpdateState();
             case "updates.state": return UpdateState();
+            case "updates.start": return await PrepareUpdate();
+            case "updates.cancel": cancel?.Cancel(); return Ok();
+            case "updates.apply":
+            {
+                if (prepared is not { } p) throw new InstallException("The new version is not ready. Start the update again.");
+                if (p.Plan.Game is { } g && GameFolder.FindRunning(g, programs) is { } busy) throw new InstallException($"Close the game first ({Path.GetFileNameWithoutExtension(busy)} is running). Nothing was changed.");
+                if (Files.Hash(p.Plan.File) != p.Hash) { prepared = null; throw new InstallException("The file of the new version changed after it was checked. It is not used. Start the update again."); }
+                data.Set("updates.failed", null);
+                data.Set("updates.pending", p.Plan.Version);
+                try { shell.Update(p.Plan); } catch (InstallException) { data.Set("updates.pending", null); throw; }
+                data.Log($"update to {p.Plan.Version}: the window closes");
+                return Ok();
+            }
+            case "updates.result": return UpdateResult();
             case "updates.verify":
             {
                 if (releases is null) throw new InstallException("Check for updates first: the list of what was published is needed to compare.");
@@ -256,9 +272,76 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
         {
             ["version"] = version, ["packaged"] = Packaged, ["webview"] = shell.WebView, ["game"] = game, ["lost"] = g is null && said.Length > 0 ? said : null, ["mod"] = ModState(), ["saves"] = data.Text("saves") is { Length: > 0 } sv ? sv : null,
             ["backup"] = backups.List().FirstOrDefault() is { } b ? Card(b) : null, ["ready"] = data.Flag("welcome.done"), ["updates"] = UpdateState(), ["portable"] = File.Exists(Path.Combine(program, "portable.txt")),
-            ["settings"] = new JObj { ["updates.auto"] = data.Flag("updates.auto"), ["updates.channel"] = Channel, ["backups.keep"] = (long)data.Number("backups.keep", 10, 1, 100), ["motion.calm"] = data.Flag("motion.calm"), ["projects.view"] = data.Text("projects.view", "grid") },
+            ["settings"] = new JObj { ["updates.auto"] = data.Flag("updates.auto"), ["updates.asked"] = data.Flag("updates.asked"), ["updates.channel"] = Channel, ["backups.keep"] = (long)data.Number("backups.keep", 10, 1, 100), ["motion.calm"] = data.Flag("motion.calm"), ["projects.view"] = data.Text("projects.view", "grid") },
         };
     }
+    // ---- the new version ----
+    (UpdatePlan Plan, string Hash)? prepared;
+    CancellationTokenSource? cancel;
+    int preparing;
+
+    Release? Newest() => releases?.FirstOrDefault(r => Channel == "preview" || !r.Preview) is { } top && Updates.Compare(top.Version, version) > 0 ? top : null;
+    string UpdateFile => SelfUpdate.Installed(program) ? SelfUpdate.SetupName : SelfUpdate.ArchiveName;
+
+    /// <summary>The mod goes along when it is in the game, in order and older. A mod that needs a decision of the player is left as it is.</summary>
+    string? GameToUpdate(string to) => Game is { } g && Installer(g).Check() is { State: Core.ModState.Installed } c && Updates.Compare(c.Version, to) < 0 && GameFolder.JudgeVise(g).Fit != GameFolder.ViseFit.TooOld ? g : null;
+
+    /// <summary>Downloads the newest version of the chosen channel, checks it, and has it ready. A page never says which file or which version.</summary>
+    async Task<JObj> PrepareUpdate()
+    {
+        if (Interlocked.Exchange(ref preparing, 1) == 1) throw new InstallException("The new version is already being prepared.");
+        using var stop = cancel = new CancellationTokenSource();
+        try
+        {
+            prepared = null;
+            var release = Newest() ?? throw new InstallException("Check for updates first: there is no newer version in the list.");
+            var game = GameToUpdate(release.Version);
+            if (game is not null && GameFolder.FindRunning(game, programs) is { } busy) throw new InstallException($"Close the game first ({Path.GetFileNameWithoutExtension(busy)} is running). Nothing was changed.");
+            bool setup = SelfUpdate.Installed(program);
+            if (!setup) SelfUpdate.NeedsToWrite(program);
+            var folder = data.Updates;
+            Directory.CreateDirectory(folder);
+            var size = release.Files.FirstOrDefault(f => f.Name == UpdateFile)?.Size ?? 0;
+            if (new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < size * 6) throw new InstallException($"There is not enough room on the disk: the update needs about {Files.Size(size * 6)} for a moment.");
+            long last = 0;
+            void Say(double part, string text) => shell.Tell("updating", new JObj { ["part"] = part, ["text"] = text });
+            Say(0, "Downloading from GitHub");
+            var file = await updates.Download(release, UpdateFile, folder, new Now<(long Done, long All)>(p =>
+            {
+                if (p.Done != p.All && Environment.TickCount64 - last < 120) return;
+                last = Environment.TickCount64;
+                Say(p.Done / (double)p.All, $"{Files.Size(p.Done)} of {Files.Size(p.All)}");
+            }), stop.Token);
+            Say(1, "Checking the files");
+            if (!setup) { var root = SelfUpdate.Unpack(file, folder, release.Version); Files.Remove(file); file = Path.Combine(root, SelfUpdate.Exe); }
+            stop.Token.ThrowIfCancellationRequested();
+            prepared = (new UpdatePlan(release.Version, setup, file, game), Files.Hash(file));
+            data.Log($"update to {release.Version}: downloaded and checked");
+            return new JObj { ["version"] = release.Version, ["game"] = game is not null };
+        }
+        catch (OperationCanceledException) { throw new InstallException("The update was cancelled. Nothing was changed."); }
+        finally { cancel = null; preparing = 0; }
+    }
+    sealed class Now<T>(Action<T> to) : IProgress<T> { public void Report(T value) => to(value); }
+
+    /// <summary>What became of an update, told once after the restart; then what was downloaded is deleted.</summary>
+    JObj? UpdateResult()
+    {
+        var pending = data.Text("updates.pending");
+        var failed = data.Text("updates.failed");
+        if (pending.Length > 0) data.Set("updates.pending", null);
+        if (failed.Length > 0) data.Set("updates.failed", null);
+        if (preparing == 0 && prepared is null && Directory.Exists(data.Updates)) _ = Task.Run(async () =>
+        {
+            for (int i = 0; i < 20 && preparing == 0; i++)                                       // the setup, or the new copy, may still be closing
+                try { Directory.Delete(data.Updates, true); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await Task.Delay(1500); }
+        });
+        if (pending.Length == 0) return null;
+        bool done = pending == version;
+        data.Log(done ? $"update to {pending}: done" : $"update to {pending}: not done, still {version}");
+        return new JObj { ["version"] = pending, ["done"] = done, ["why"] = failed.Length > 0 ? failed : null };
+    }
+
     string Channel => data.Text("updates.channel") == "preview" ? "preview" : "stable";
 
     JObj UpdateState()
@@ -268,7 +351,7 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
         return new JObj
         {
             ["installed"] = version, ["game"] = inGame, ["channel"] = Channel, ["last"] = data.Text("updates.last") is { Length: > 0 } l ? l : null, ["test"] = updates.Test, ["checked"] = releases is not null, ["published"] = (long)(releases?.Count ?? 0),
-            ["newer"] = seen?.FirstOrDefault() is { } top && Updates.Compare(top.Version, version) > 0 ? top.Version : null,
+            ["newer"] = Newest()?.Version, ["ready"] = Newest()?.Files.FirstOrDefault(f => f.Name == UpdateFile) is { Sha256: not null } offered ? Files.Size(offered.Size) : null,
             ["releases"] = new JArr((seen ?? []).Take(10).Select(r => new JObj { ["version"] = r.Version, ["title"] = r.Title, ["notes"] = r.Notes.Length > 6000 ? r.Notes[..6000] + "\n..." : r.Notes, ["preview"] = r.Preview, ["date"] = r.Date,
                 ["files"] = new JArr(r.Files.Select(f => new JObj { ["name"] = f.Name, ["size"] = Files.Size(f.Size), ["known"] = f.Sha256 is not null })) })),
         };
@@ -322,7 +405,7 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
     {
         bool fine = key switch
         {
-            "updates.auto" or "motion.calm" or "welcome.done" => value is bool,
+            "updates.auto" or "updates.asked" or "motion.calm" or "welcome.done" => value is bool,
             "updates.channel" => value is "stable" or "preview",
             "projects.view" => value is "grid" or "list",
             "backups.keep" => value is long and >= 1 and <= 100,

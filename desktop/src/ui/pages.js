@@ -55,6 +55,29 @@
       dialog([el('h2', {}, 'The installation stopped'), ...e.message.split('\n').map((t) => el('p', {}, t))], [button('Close', () => { close(); App.show(); }), button('Try again', async () => { await App.refresh(); ready(); }, 'main')], { label: 'Stopped', wide: true });
     }
   }
+  // ---- a new version of VCL: downloaded and checked while the player looks, then VCL closes and opens again ----
+  App.update = async () => {
+    const u = App.state.updates, m = App.state.mod;
+    if (!u.newer || !u.ready) { App.go('updates'); return; }
+    const yes = await ask('Update to VCL ' + u.newer + '?', [
+      el('ul', {}, ['VCL downloads ' + u.ready + ' from its page on GitHub, and checks that the file is exactly the published one.', 'Then VCL closes, replaces itself and opens again. Your projects, settings and copies stay.', m.state === 'installed' ? 'VCL in your game is updated too, after a copy of what is there. Leave the game closed.' : null].filter(Boolean).map((t) => el('li', {}, t))),
+      note('VCL is not signed yet, so Windows may ask before it starts the new version. If your antivirus stops it, leave it on: nothing is lost, and you keep the version you have.')], 'Update', { wide: true });
+    if (!yes) return;
+    const bar = el('i'), text = el('p', {}, 'Starting');
+    dialog([el('h2', {}, 'Getting VCL ' + u.newer), text, el('div.bar', { role: 'progressbar', 'aria-label': 'Progress' }, bar), el('p.soft.small', {}, 'Nothing is replaced until the whole file is here and checked.')],
+      [button('Cancel', (e) => { e.currentTarget.disabled = true; call('updates.cancel').catch(() => {}); })], { locked: true, label: 'Getting the update', wide: true });
+    updating = (v) => { bar.style.width = Math.round(v.part * 100) + '%'; text.textContent = v.text; };
+    try {
+      await call('updates.start');
+      dialog([el('h2', {}, 'VCL closes now'), el('p', {}, 'It opens again by itself with version ' + u.newer + ', after a few seconds.')], [], { locked: true, label: 'VCL closes now' });
+      await call('updates.apply');
+    } catch (e) {
+      dialog([el('h2', {}, 'The update did not start'), el('p', {}, e.message)], [button('Open the release page', () => act(null, () => call('page.open', { which: 'releases' }))), button('Close', () => { close(); App.show(); }, 'main')], { label: 'The update did not start', wide: true });
+    } finally { updating = null; }
+  };
+  let updating = null;
+  App.on('updating', (v) => { if (updating) updating(v); });
+
   let progress = null;
   App.on('progress', (v) => { if (progress) progress(v); });
   App.guide = guide;
@@ -85,7 +108,7 @@
     art.append(say);
     const body = el('div.home', {}, el('div.facts', {}, modFact(), gameFact(), backupFact()));
     const u = App.state.updates;
-    if (u.newer) body.append(el('div.hint', {}, icon('in'), el('div', {}, 'VCL ' + u.newer + ' is available. ', el('button.link', { onclick: () => App.go('updates') }, 'See what is new'))));
+    if (u.newer) body.append(el('div.hint', {}, icon('in'), el('div', {}, 'VCL ' + u.newer + ' is available. ', u.ready ? el('button.link', { onclick: () => App.update() }, 'Update') : null, u.ready ? ' or ' : null, el('button.link', { onclick: () => App.go('updates') }, 'see what is new'))));
     body.append(el('div.head', {}, el('h2', {}, 'Recent projects'), el('div.gap'), cards.length ? button('All projects', () => App.go('projects'), 'plain') : null));
     body.append(cards.length ? el('div.grid', {}, cards.slice(0, 4).map(App.library.card)) : el('div.empty', {}, icon('studio'), el('h2', {}, 'Nothing drawn yet'), el('p', {}, 'The Studio opens with ready-made homes, from a small room to a penthouse. Change anything, and save: your plans appear here.')));
     return el('div', {}, art, body);
@@ -173,12 +196,12 @@
   pages.updates = async () => {
     const u = await call('updates.state'), s = App.state;
     const look = button('Check now', (e) => act(e.currentTarget, async () => { await call('updates.check'); App.show(); }), 'main', 'again');
-    const page = el('div.wrap', {}, el('div.top', {}, el('div', {}, el('h1', {}, 'Updates'), el('p', {}, 'VCL looks at the public list of its releases on GitHub when you ask. It downloads and starts nothing by itself.'))));
+    const page = el('div.wrap', {}, el('div.top', {}, el('div', {}, el('h1', {}, 'Updates'), el('p', {}, 'VCL looks at the public list of its releases on GitHub when you ask. It downloads a new version only when you press Update.'))));
     if (u.test) page.append(note([el('span.tag.test', {}, 'TEST DATA'), ' This list comes from a file of this computer, not from GitHub.'], 'warn'), el('div', { style: 'height:14px' }));
     const title = !u.checked ? 'VCL ' + u.installed : u.newer ? 'VCL ' + u.newer + ' is available' : !u.published ? 'Nothing is published yet' : 'You have the latest version';
     const text = [u.newer ? 'You have ' + u.installed + '.' : null, u.game && u.game !== u.installed ? 'The game has ' + u.game + '.' : null, !u.checked ? 'Not checked since VCL was opened.' : !u.published ? 'The project has no public release on GitHub for now.' : null, u.last ? 'Last check: ' + when(u.last.replace(' ', 'T')) + '.' : null].filter(Boolean).join(' ');
-    page.append(el('div.state', {}, el('div.ring' + (u.newer ? '.note' : ''), {}, icon(u.newer ? 'in' : u.checked && u.published ? 'good' : 'clock')), el('div', {}, el('h2', {}, title), el('p', {}, text)), el('div', {}, u.newer ? button('Open the release page', () => act(null, () => call('page.open', { which: 'releases' })), 'main') : look)));
-    if (u.newer) page.append(note('Download VCL-Setup.exe from that page, have it checked below, then run it: it copies the present version before it replaces it. Your projects and settings stay.'));
+    page.append(el('div.state', {}, el('div.ring' + (u.newer ? '.note' : ''), {}, icon(u.newer ? 'in' : u.checked && u.published ? 'good' : 'clock')), el('div', {}, el('h2', {}, title), el('p', {}, text)), el('div', {}, u.newer ? [button('Release page', () => act(null, () => call('page.open', { which: 'releases' }))), u.ready ? button('Update', () => App.update(), 'main', 'in') : null] : look)));
+    if (u.newer && !u.ready) page.append(note('This version cannot be put in place from here. Download it from its page, have it checked below, then run it. Your projects and settings stay.'));
     if (u.releases.length) page.append(el('section.section', {}, el('h2', {}, 'What is new'), el('div.lines', { style: 'margin-top:12px' }, u.releases.map((r) => el('div.release', {}, el('h3', {}, r.title === 'v' + r.version || r.title === r.version ? 'VCL ' + r.version : r.title, ' ', r.preview ? el('span.tag', {}, 'Preview') : null, ' ', r.version === u.installed ? el('span.tag.good', {}, 'Yours') : null), el('p.soft.small', {}, r.date), el('div.notes', {}, r.notes.replace(/^#+\s*/gm, '').replace(/\*\*|`/g, '').replace(/^\s*[-*] /gm, '• ').trim() || 'No description.'))))));
     const seg = (v, t) => el('button' + (u.channel === v ? '.on' : ''), { 'aria-pressed': String(u.channel === v), onclick: async () => { await App.set('updates.channel', v); App.show(); } }, t);
     page.append(el('section.section', {}, el('h2', {}, 'How'), el('div.lines', { style: 'margin-top:12px' },
@@ -210,7 +233,7 @@
     el('section.section', {}, el('h2', {}, 'About'), el('div.lines', { style: 'margin-top:12px' },
       row('Vice Coast Living ' + s.version, 'Created by ' + App.AUTHOR + '. Free software, GNU GPL version 3 or later. ' + App.UNOFFICIAL, button('About and credits', () => App.go('about')), button('Requirements', () => App.go('requirements'))),
       row("Player's guide", 'Everything you can do in the game, in plain words. It opens in your browser and needs no connection.', button('Open the guide', () => act(null, () => call('guide.open')))),
-      row('Privacy', 'No account, no statistics, nothing sent. The only connection is the check for updates, when you ask for it.'))));
+      row('Privacy', 'No account, no statistics, nothing sent. The only connections are to GitHub: the check for updates when you ask for it or allow it, and the download when you press Update.'))));
     return page;
   };
   async function removeMod() {
@@ -246,11 +269,24 @@
       once = true;
       const s = App.state;
       if (!s.ready && !s.game) setTimeout(welcome, 250);
+      call('updates.result').then((r) => {
+        if (!r) return;
+        if (r.done && !r.why) { toast('VCL is now ' + r.version + '.'); return; }
+        dialog([el('h2', {}, r.done ? 'VCL Desktop is now ' + r.version : 'The update to ' + r.version + ' did not finish'), el('p', {}, r.why || 'You still have VCL ' + s.version + ', and nothing is lost.'), r.done ? null : el('p.soft', {}, 'You can try again from Updates, or download the new version from its page.')], [r.done ? null : button('Open the release page', () => act(null, () => call('page.open', { which: 'releases' }))), button('Close', () => { close(); App.show(); }, 'main')], { label: 'The update', wide: true });
+      }, () => {});
       const last = s.updates.last ? Date.parse(s.updates.last.replace(' ', 'T')) : 0;
       if (s.settings['updates.auto'] && Date.now() - last > 864e5) setTimeout(() => call('updates.check').then((u) => { if (u.newer && App.page === 'home' && document.getElementById('layer').hidden) App.show(); }, () => {}), 4000);
     }
+    if (App.state.ready && !App.state.settings['updates.asked'] && !App.state.settings['updates.auto']) setTimeout(askUpdates, 600);
     return home();
   };
+  // Asked once, after the welcome: nothing connects before the player says yes.
+  async function askUpdates() {
+    if (App.page !== 'home' || !document.getElementById('layer').hidden || App.state.settings['updates.asked']) return;
+    const say = (yes) => act(null, async () => { close(); if (yes) await App.set('updates.auto', true); await App.set('updates.asked', true); if (yes) { await call('updates.check'); App.show(); } });
+    dialog([el('h2', {}, 'Tell you when a new version is out?'), el('p', {}, 'VCL can look at its list of releases on GitHub when it opens, once a day at most. GitHub sees the address of your connection, as for any page. Nothing else is sent, and nothing is downloaded until you press Update.'), el('p.soft', {}, 'You can change this at any time in Updates.')],
+      [button('No, I will look myself', () => say(false)), button('Yes, tell me', () => say(true), 'main')], { label: 'New versions', wide: true });
+  }
   async function welcome() {
     const needs = await call('requirements').catch(() => []), short = needs.filter((r) => /^(missing|old)$/.test(r.state));
     if (App.page !== 'home' || !document.getElementById('layer').hidden) return;

@@ -6,13 +6,13 @@ using System.Text.RegularExpressions;
 namespace Vcl.Core;
 
 public sealed record ReleaseFile(string Name, long Size, string? Sha256);
-public sealed record Release(string Version, string Title, string Notes, bool Preview, string Date, string Page, IReadOnlyList<ReleaseFile> Files);
+public sealed record Release(string Version, string Title, string Notes, bool Preview, string Date, string Page, IReadOnlyList<ReleaseFile> Files, string Tag = "");
 
 /// <summary>
-/// Looks at the public releases of VCL, when the player asks. It downloads the list only, never a program, and starts nothing: the
-/// player downloads from the page of the project, and can have the file compared here with what GitHub published.
+/// Looks at the public releases of VCL, when the player asks, and fetches one file of a release when the player presses "Update". The
+/// file is kept only when its size and its SHA-256 are the ones GitHub published. Nothing is started here.
 /// </summary>
-public sealed partial class Updates(string? testFile = null, HttpMessageHandler? network = null)
+public sealed partial class Updates(string? testFile = null, HttpMessageHandler? network = null, string? testFiles = null)
 {
     public const string Address = "https://api.github.com/repos/is2baad/Vice-Coast-Living/releases?per_page=30", Pages = "https://github.com/is2baad/Vice-Coast-Living/";
     [GeneratedRegex(@"\Av?([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(?:-([0-9A-Za-z.-]{1,40}))?(?:\+[0-9A-Za-z.-]*)?\z")] private static partial Regex VersionText();
@@ -53,7 +53,7 @@ public sealed partial class Updates(string? testFile = null, HttpMessageHandler?
                     files.Add(new(name, size, f.Get("digest") is string d && Digest().Match(d) is { Success: true } m ? m.Groups[1].Value.ToUpperInvariant() : null));
             var page = r.Get("html_url") as string ?? "";
             found.Add(new(tag.TrimStart('v'), r.Get("name") as string is { Length: > 0 } t ? t : tag, r.Get("body") as string ?? "", r.Get("prerelease") is true, (r.Get("published_at") as string ?? "").Split('T')[0],
-                page.StartsWith(Pages, StringComparison.Ordinal) ? page : Pages + "releases", files));
+                page.StartsWith(Pages, StringComparison.Ordinal) ? page : Pages + "releases", files, tag));
         }
         found.Sort((a, b) => Compare(b.Version, a.Version));
         return found;
@@ -77,6 +77,57 @@ public sealed partial class Updates(string? testFile = null, HttpMessageHandler?
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { throw new InstallException("GitHub could not be reached. Check your connection: VCL itself works without it."); }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { throw new InstallException("The list of the releases could not be read."); }
+    }
+
+    /// <summary>The largest file that is accepted: about five times what VCL weighs.</summary>
+    public const long Most = 300L << 20;
+    static readonly TimeSpan Silence = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// One file of a release, from the page of the project, into a folder of this program. The name on the disk is the final one only
+    /// once the whole file was compared with the size and the SHA-256 of the list; anything else is deleted.
+    /// </summary>
+    public async Task<string> Download(Release release, string name, string folder, IProgress<(long Done, long All)>? progress = null, CancellationToken stop = default)
+    {
+        if (Test && testFiles is null) throw new InstallException("This list is test data: nothing can be downloaded from it.");
+        var file = release.Files.FirstOrDefault(f => f.Name == name) ?? throw new InstallException($"VCL {release.Version} has no file {name}. Look at its page.");
+        if (file.Sha256 is null || file.Size is <= 0 or > Most) throw new InstallException($"GitHub gives no fingerprint for {name}, so it cannot be checked. Download it from its page.");
+        Directory.CreateDirectory(folder);
+        string part = Path.Combine(folder, name + ".part"), done = Path.Combine(folder, name);
+        Files.Remove(part); Files.Remove(done);
+        try
+        {
+            using var http = network is null ? new HttpClient() : new HttpClient(network, false);
+            http.Timeout = Silence;                                                                  // until the answer begins; then for each piece, below
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("VCL-Desktop");
+            using var answer = Test ? null : await http.GetAsync($"{Pages}releases/download/{Uri.EscapeDataString(release.Tag)}/{Uri.EscapeDataString(name)}", HttpCompletionOption.ResponseHeadersRead, stop);
+            if (answer is { IsSuccessStatusCode: false }) throw new InstallException($"GitHub did not give the file ({(int)answer.StatusCode}). Try again later. Nothing was changed.");
+            await using var from = answer is null ? File.OpenRead(Path.Combine(testFiles!, name)) : await answer.Content.ReadAsStreamAsync(stop);
+            long got = 0;
+            await using (var to = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, true))
+            {
+                var piece = new byte[1 << 16];
+                using var quiet = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                while (true)
+                {
+                    quiet.CancelAfter(Silence);
+                    int n = await from.ReadAsync(piece, quiet.Token);
+                    if (n == 0) break;
+                    if ((got += n) > file.Size) break;                                               // never more than what was announced
+                    await to.WriteAsync(piece.AsMemory(0, n), stop);
+                    progress?.Report((got, file.Size));
+                }
+                to.Flush(true);
+            }
+            if (got != file.Size) throw new InstallException("The download is not complete. Check your connection and try again. Nothing was changed.");
+            if (Files.Hash(part) != file.Sha256) throw new InstallException("The file that arrived is not the one GitHub published. It was deleted, and nothing was changed.");
+            File.Move(part, done);
+            return done;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw new InstallException("The update was cancelled. Nothing was changed."); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { throw new InstallException("The download stopped: GitHub could not be reached. Nothing was changed."); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InstallException("The download could not be written: " + e.Message + " Nothing was changed."); }
+        finally { try { Files.Remove(part); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     }
 
     /// <summary>A downloaded file against the list: the release it belongs to when it is exactly what was published.</summary>

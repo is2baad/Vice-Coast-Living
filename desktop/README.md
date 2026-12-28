@@ -22,5 +22,5 @@ Needs Windows 10 or 11 (x64) and the WebView2 Runtime. To play: your own copy of
 
 ## Privacy
 
-No account, no statistics. The application connects to the Internet only to read the public list of releases on GitHub, when you press "Check now" in Updates, or once a day if you turn on "Check when VCL opens" (off at first). It downloads and installs nothing by itself.
+No account, no statistics. The application connects to the Internet only to reach GitHub: to read the public list of releases, when you press "Check now" in Updates or once a day if you said yes to it (asked once, off until then), and to download a new version, when you press "Update". It downloads and installs nothing without that press.
 Links open in your browser. Its projects, copies and settings are in `%LOCALAPPDATA%\VCL Desktop`, or in the folder `Data` beside `VCL.exe` for the portable copy.

@@ -41,6 +41,8 @@ home must be neither rented nor up for rent. You can cancel and get a part back.
 
 **An inner door of my plan is not there. Why?** Something would keep it from opening by at least 60 degrees, so VCL leaves the way free. **Check** in the Studio names it. Move the furniture, or turn the door the other way.
 
+**How do I update?** Close the game, then press **Update** in VCL Desktop. The button exists since 0.1.2: from 0.1.0 or 0.1.1, install the new version over the old one by hand, one last time. Your homes are kept.
+
 **What does 0.1.1 change?** It is a version of repairs: doors, fridge, television, floors, light switches and more. [CHANGELOG.md](CHANGELOG.md) says which were seen in the game. To update, close the game and install over the old version: your homes are kept.
 
 **Can a tenant attack me?** At the worst of a conflict, yes, after a warning. To never see it: `M` > Settings > Hostile events, off.

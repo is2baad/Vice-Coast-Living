@@ -47,8 +47,9 @@ sealed class Host : IShell, IDisposable
         this.window = window; this.data = data; ui = window.Dispatcher;
         var search = Environment.GetEnvironmentVariable("VCL_DESKTOP_SEARCH") is { Length: > 0 } s ? s.Split('|') : null;
         var list = Environment.GetEnvironmentVariable("VCL_DESKTOP_UPDATES") is { Length: > 0 } f && File.Exists(f) ? f : null;
+        var files = Answers is not null && Environment.GetEnvironmentVariable("VCL_DESKTOP_UPDATES_FILES") is { Length: > 0 } w ? w : null;
         service = new StudioService(Path.Combine(Start.Payload, "studio"), pages, Origin);
-        desk = new Desk(Start.Program, Start.Payload, data, service, this, Start.Version, new Updates(list), null, search);
+        desk = new Desk(Start.Program, Start.Payload, data, service, this, Start.Version, new Updates(list, null, files), null, search);
         desk.Link();
         service.Sent += () => ui.BeginInvoke(() => Tell("changed", []));
     }
@@ -336,6 +337,12 @@ sealed class Host : IShell, IDisposable
     /// <summary>Only the few addresses that <see cref="Desk"/> names.</summary>
     public void OpenPage(string address) { if (Answers is null && address.StartsWith("https://", StringComparison.Ordinal)) using (Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })) { } }
     public void OpenGuide(string file) { if (Answers is null && File.Exists(file) && file.StartsWith(Start.Payload, StringComparison.OrdinalIgnoreCase) && Path.GetExtension(file) == ".html") using (Process.Start(new ProcessStartInfo(file) { UseShellExecute = true })) { } }
+    public void Update(UpdatePlan plan)
+    {
+        if (Busy) throw new InstallException("VCL is still working. Wait for the end, then try again.");
+        Start.After = plan;
+        ui.BeginInvoke(window.Close);
+    }
     public void OpenStudio(string? name, string? text) => ui.BeginInvoke(() => ShowStudio(name, text));
     public void Tell(string name, JObj value) { if (ui.CheckAccess()) Post(shell, new JObj { ["event"] = name, ["value"] = value }); else ui.BeginInvoke(() => Tell(name, value)); }
 

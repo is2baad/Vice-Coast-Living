@@ -1,6 +1,6 @@
 # Roadmap
 
-Wishes, without dates or promises. This is a hobby project, and what players report can change the order. Nothing below is in 0.1.1.
+Wishes, without dates or promises. This is a hobby project, and what players report can change the order. Nothing below is in 0.1.2.
 
 ## Next: repairs
 
@@ -20,7 +20,7 @@ These exist in development builds. They are not finished, and they were tried by
 - **Garages**: buy the driveway of a furnished home you own, leave a car there and find it again after a restart, with its colours, rims, plate and fuel. In these builds, three homes have one.
 - **Live Editing**: change a home in the Studio and see it change in the running game.
 - **VCL Runtime**: a dedicated runtime, for greater control over storage, better use of resources, a closer link with the Studio and more ambitious gameplay. It is derived from VISE by letilav0,
-  under its MIT licence and with its credits. VCL 0.1.1 runs on VISE itself.
+  under its MIT licence and with its credits. VCL 0.1.2 runs on VISE itself.
 - **A harder economy**: homes and works cost more, and a difficulty level no longer changes a price.
 
 ## Experimental

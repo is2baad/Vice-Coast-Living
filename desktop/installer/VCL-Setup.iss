@@ -148,6 +148,12 @@ begin
   Result := GetEnv('VCL_DESKTOP_TEST') = '1';
 end;
 
+{ Started by VCL Desktop itself (/update=1): it closed for this, so it is opened again at the end, whatever happened. }
+function ForUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:update}') = '1';
+end;
+
 function WantsGame: Boolean;
 begin
   if WizardSilent then Result := ExpandConstant('{param:game}') <> '' else Result := WhatPage.SelectedValueIndex <> 1;
@@ -268,6 +274,16 @@ end;
 function GetCustomSetupExitCode: Integer;
 begin
   if WizardSilent and WantsGame and not GameDone then Result := 10 else Result := 0;
+end;
+
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+  Program1: String;
+begin
+  if not ForUpdate then Exit;
+  Program1 := AddBackslash(ExpandConstant('{param:dir}')) + 'VCL.exe';
+  if FileExists(Program1) then Exec(Program1, '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 { ---- removal ---- }

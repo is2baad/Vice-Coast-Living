@@ -1,6 +1,7 @@
 # Privacy
 
 **Nothing is sent anywhere.** No account, no statistics, no cookie, no advertising, no update check, in the mod or in the Studio.
+VCL Desktop makes two kinds of connection, both to GitHub: it reads the list of versions when you press "Check now", or once a day if you said yes to it, and it downloads a new version when you press "Update". GitHub sees the address of your connection, as for any page. Nothing else is sent.
 
 | What | Where it stays | How to remove it |
 |---|---|---|

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.2 (updates from inside VCL Desktop)
+
+The mod and the Studio are those of 0.1.1, unchanged. Only VCL Desktop is new. If you use the ZIP without the application, you do not need this version.
+
+- **"Update" button.** When a newer version is out, VCL Desktop downloads it from the releases of this project, checks that the file is exactly the published one (size and SHA-256), closes, replaces itself and opens again.
+  VCL in your game goes along when it is older and in order, and the game is closed. What was there is copied first. If you changed files of the mod by hand, they are left to you.
+- **If it fails, you keep the version you had.** In the portable copy, a file that cannot be replaced brings all the former ones back.
+- **One question, asked once**: may VCL look for new versions when it opens, once a day at most? Nothing connects before you say yes. Nothing is downloaded before you press "Update".
+- **Coming from 0.1.0 or 0.1.1**, download this version by hand one last time: those have no "Update" button.
+
+Tested outside the game: updates of the installed and of the portable application from the button to the new version, wrong, cut and unexpected files, a cancelled download, a full disk, a file in use.
+The applications are still not signed: Windows may ask before it starts the new version.
+
 ## 0.1.1 (repairs)
 
 Repairs only. Homes, leases and saves of 0.1.0 are kept as they are. Close the game, then install over 0.1.0.

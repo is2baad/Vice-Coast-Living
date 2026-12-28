@@ -34,9 +34,15 @@ try {
   await press('Install', '#layer');
   await until('installed', async () => (await dialogText()).includes('is in your game'));
   await shot('04-setup-done');
-  check('the mod is there', existsSync(join(game, 'scripts/vcl.luau')) && JSON.parse(readFileSync(join(game, 'vcl-installed.json'), 'utf8')).version === '0.1.1');
+  check('the mod is there', existsSync(join(game, 'scripts/vcl.luau')) && JSON.parse(readFileSync(join(game, 'vcl-installed.json'), 'utf8')).version === '0.1.2');
   await press('Done', '#layer');
   await until('the home page', async () => (await text()).includes('Installed, all files in order'));
+  await until('the question about new versions', async () => (await dialogText()).includes('Tell you when a new version is out?'));
+  await shot('30-new-versions');
+  check('nothing connects before the answer', await p.run(`App.state.updates.checked === false && App.state.updates.last === null && !App.state.settings['updates.auto']`));
+  await press('No', '#layer'); await until('the answer', () => p.run(`App.state.settings['updates.asked'] === true`));
+  await p.run('App.show()'); await wait(900);
+  check('"No" is kept, asked once, and nothing connects', await p.run(`document.getElementById('layer').hidden && !App.state.settings['updates.auto'] && App.state.updates.last === null`));
   check('no error on the pages', p.said.length === 0, p.said);
 
   // ---- nothing gets out ----

@@ -38,6 +38,14 @@ export class App {
     a.gone = new Promise((ok) => a.child.on('exit', (c) => { a.code = c; ok(c); }));
     return a;
   }
+  /** The same program, opened again by itself after an update: found by its place on the disk. What the setup asks of VCL.exe without a window does not count. */
+  static async again(old, exe, ms = 60000) {
+    const find = () => { const t = execFileSync('powershell', ['-NoProfile', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter "Name='VCL.exe'" | Where-Object { $_.ExecutablePath -eq '${exe.replace(/'/g, "''")}' -and $_.CommandLine -notmatch ' --' } | ForEach-Object ProcessId`]).toString().trim(); return t ? Number(t.split(/\s+/)[0]) : 0; };
+    const a = new App(), pid = await until('VCL opens again', async () => find(), ms), alive = () => { try { process.kill(pid, 0); return true; } catch (e) { return false; } };
+    a.folder = old.folder; a.port = old.port; a.child = { pid, kill: () => { try { process.kill(pid); } catch (e) { /* gone */ } } };
+    a.gone = (async () => { while (alive()) await wait(100); a.code = 0; return 0; })();
+    return a;
+  }
   async targets() { return (await (await fetch(`http://127.0.0.1:${this.port}/json`)).json()).filter((t) => t.type === 'page'); }
   async page(desktop) {
     const t = await until(desktop ? 'the pages' : 'the Studio', async () => (await this.targets()).find((x) => x.url.startsWith('https://studio.vcl.example') && x.url.includes('/desktop/') === desktop), 25000);

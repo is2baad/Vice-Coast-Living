@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.1-ff3d8b" alt="Version 0.1.1"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.2-ff3d8b" alt="Version 0.1.2"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-7a3cff" alt="Windows 10 or 11"></a>
   <a href="docs/VISE-COMPATIBILITY.md"><img src="https://img.shields.io/badge/VISE-0.9.7%2B%20%C2%B7%20tested%20on%200.9.7,%201.1.0%20%26%201.2.0-2fc9ba" alt="VISE 0.9.7+, tested on 0.9.7, 1.1.0 and 1.2.0"></a>
   <a href="#faq"><img src="https://img.shields.io/badge/story%20mode-only-ff9a4d" alt="Story mode only"></a>
@@ -70,7 +70,7 @@ Repaint a wall with the mouse in your hand and the roller on the screen. Tighten
 
 Applicants come with a job, an income, an offer and a reputation. Rent arrives while you play. So do the messages: a leak, a request for a new colour, a late payment, sometimes a real argument. Look after them and they stay. Ignore them and they leave, or worse.
 
-### Everything in 0.1.1
+### Everything in 0.1.2
 
 | | |
 |---|---|
@@ -95,7 +95,7 @@ Homes, furniture and leases are kept in your story save and come back after a re
 |---|---|---|
 | **Recommended** | [`VCL-Setup.exe`](https://github.com/is2baad/Vice-Coast-Living/releases/latest/download/VCL-Setup.exe) | Installs VCL Desktop, which puts the mod in your game |
 | Portable | [`VCL-Desktop-Portable.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest/download/VCL-Desktop-Portable.zip) | The same application, with nothing to install: extract it, start `VCL.exe` |
-| Manual | [`Vice-Coast-Living-0.1.1.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest) | No application: scripts you can read, and the Studio in your browser |
+| Manual | [`Vice-Coast-Living-0.1.2.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest) | No application: scripts you can read, and the Studio in your browser |
 
 > **The two applications are not signed**, so Windows will probably warn you. Before you go on, compare the file with the SHA-256 written on the release page: `Get-FileHash .\VCL-Setup.exe` in PowerShell. If the numbers differ, delete the file. Never turn your antivirus off.
 
@@ -157,7 +157,7 @@ With the portable version, start `VCL.exe`, choose the same folder and press **I
 
 | | VCL Desktop | ZIP |
 |---|---|---|
-| **Update** | Run the new `VCL-Setup.exe` over the old one | Run the new `Install-VCL.cmd` over the old version |
+| **Update** | Press **Update** in VCL Desktop. From 0.1.0 or 0.1.1, run the new `VCL-Setup.exe` over the old one | Run the new `Install-VCL.cmd` over the old version |
 | **Go back to the version before** | **Backups** > **Go back to it** | `install\Restore-VCL.cmd` |
 | **Copy your homes** | **Backups** > **Make a copy now**. Choose the folder of your story saves in **Settings** first, or they are not in the copy | [docs/BACKUP.md](docs/BACKUP.md) |
 | **Look for a problem** | **Diagnostics** | `install\Check-VCL.cmd` |
@@ -246,7 +246,7 @@ The full list is in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
 
 ## What's next
 
-No dates, and no promises. What is listed here is **not** in 0.1.1.
+No dates, and no promises. What is listed here is **not** in 0.1.2.
 
 | | Status | |
 |---|---|---|
@@ -312,7 +312,7 @@ It was started beside other scripts without an error, but no list of mods was te
 <details>
 <summary><strong>Do I need an Internet connection? Does it work online?</strong></summary>
 
-No connection is needed. The mod and the Studio never connect. VCL Desktop looks for a new version on GitHub only when you press "Check now", or once a day if you turn that on. There is no account and no statistics: [PRIVACY.md](PRIVACY.md).
+No connection is needed. The mod and the Studio never connect. VCL Desktop reaches GitHub only to look for a new version, when you press "Check now" or once a day if you said yes to it, and to download that version when you press "Update". There is no account and no statistics: [PRIVACY.md](PRIVACY.md).
 
 VCL is for story mode only. It has no online function and will not get one.
 </details>

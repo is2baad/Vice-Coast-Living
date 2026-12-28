@@ -24,7 +24,7 @@ VCL-Setup.exe  (Inno Setup)  copies the program, then asks VCL.exe to install th
 
 **No local server, not even a port.** The Studio keeps projects in the storage of its *origin*, and a port is part of an origin: with a free port chosen at each start, the projects would seem lost. So both views show one invented address, `https://studio.vcl.example` (`.example` is reserved, it can never exist on the Internet), and the program answers every request itself (`WebResourceRequested`). No port can be busy, and no other program can speak to the service. **This address must never change**: the projects of the players are kept under it.
 
-**The Studio is not modified.** Its files are those of 0.1.1, compared by hash. `src/ui/studio-adapter.js` runs beside them: it changes four help texts that speak of Python, tells the window the name of the plan, opens a project when asked, hands over a copy of the library, and stills three endless background movements of the Studio, which used 44 % of a processor core at rest.
+**The Studio is not modified.** Its files are those of the package, compared by hash. `src/ui/studio-adapter.js` runs beside them: it changes four help texts that speak of Python, tells the window the name of the plan, opens a project when asked, hands over a copy of the library, and stills three endless background movements of the Studio, which used 44 % of a processor core at rest.
 
 **The credits are the project's own `CREDITS.md`**, shown as it is by `about.js`: nothing to copy by hand, nobody left out. `Requirements.cs` says what is found, too old or missing; it never downloads.
 
@@ -39,7 +39,8 @@ VCL-Setup.exe  (Inno Setup)  copies the program, then asks VCL.exe to install th
 - **Links** open in the player's browser, on a click, and only from the list in `Links.cs`, https only. The player's guide is a file of the program, opened the same way.
 - **Writing for the game** happens only while the game is known to be closed. "I could not tell" counts as running.
 - **Host objects** and, in the published build, **developer tools** are off. The browser profile is VCL's own; no personal profile is touched. Crash reports are not sent to Microsoft. The SmartScreen setting of WebView2 is left as it is.
-- **The one connection** is the check for updates: a request to `api.github.com`, on a click, or once a day when the player turned it on.
+- **The only connections** are to GitHub: the check for updates (`api.github.com`, on a click, or once a day when the player said yes), and the download of a new version, on a click.
+- **An update** (`Updates.cs`, `SelfUpdate.cs`, `Relay.cs`): the page names neither a file nor a version. The program takes the newest release of the chosen channel, never an older one, from the address of the project, and keeps the file only if its size and its SHA-256 are those GitHub gives. It compares it again just before it closes. An installed copy is replaced by `VCL-Setup.exe`; a copy from the archive by the new `VCL.exe`, which checks every file against `files.sha256`, puts the old ones aside and brings them back if anything fails. The file carries the usual mark of a download, so that SmartScreen and the antivirus look at it. This proves that the file is the published one; it is not a signature.
 - Variables such as `VCL_DESKTOP_DATA`, `VCL_DESKTOP_SEARCH`, `VCL_DESKTOP_TEST` exist for the tests. Who can set them can already run anything as this user.
 
 ## What is protected, and how
