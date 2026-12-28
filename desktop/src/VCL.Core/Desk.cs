@@ -1,0 +1,335 @@
+// SPDX-FileCopyrightText: 2026 is2baad
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Text;
+
+namespace Vcl.Core;
+
+/// <summary>What only the window can do for the pages: Windows' own dialogs, the folders, the Studio.</summary>
+public interface IShell
+{
+    string? PickFolder(string title, string? start);
+    IReadOnlyList<string> PickFiles(string title, string filter, bool several);
+    string? SaveFile(string title, string name, string filter);
+    void OpenFolder(string path);
+    /// <summary>One of the pages of the project, in the browser of the player.</summary>
+    void OpenPage(string address);
+    /// <summary>The player's guide, a page of the program's own folder, in the browser of the player.</summary>
+    void OpenGuide(string file);
+    /// <summary>Shows the Studio; "name" opens a project of the library, "text" a project file, neither the last one.</summary>
+    void OpenStudio(string? name, string? text);
+    void Tell(string name, JObj value);
+    string? WebView { get; }
+}
+
+/// <summary>
+/// The calls that the pages of the application may make, and nothing else: each has a name, checks what it is given, and never runs
+/// a program or reads a path that came from a page. It works without a window, so that it can be tested.
+/// </summary>
+public sealed class Desk(string program, string payload, AppData data, StudioService studio, IShell shell, string version, Updates updates, Func<IReadOnlyList<RunningProgram>>? programs = null, IEnumerable<string>? search = null)
+{
+    /// <summary>The texts of the credits page: the files that come with the program, by name.</summary>
+    public static readonly IReadOnlyDictionary<string, string> Texts = new Dictionary<string, string>
+    {
+        ["CREDITS.md"] = "CREDITS.md", ["THIRD-PARTY-NOTICES.md"] = "THIRD-PARTY-NOTICES.md", ["DEPENDENCIES.md"] = "DEPENDENCIES.md", ["AUTHORS.md"] = "AUTHORS.md", ["DISCLAIMER.md"] = "DISCLAIMER.md", ["TRADEMARKS.md"] = "TRADEMARKS.md",
+        ["PRIVACY.md"] = "PRIVACY.md", ["VCL-DESKTOP-DEPENDENCIES.md"] = "VCL-DESKTOP-DEPENDENCIES.md", ["LICENSE"] = "LICENSE", ["LICENSE-EXCEPTION.txt"] = "LICENSE-EXCEPTION.txt", ["LICENSES/MIT.txt"] = "texts/MIT.txt", ["LICENSES/CC-BY-4.0.txt"] = "texts/CC-BY-4.0.txt", ["LICENSES/CC0-1.0.txt"] = "texts/CC0-1.0.txt",
+        ["three.js"] = "third-party/three.js-LICENSE.txt", ["dotnet"] = "third-party/dotnet-runtime-LICENSE.txt", ["dotnet-notices"] = "third-party/dotnet-runtime-THIRD-PARTY-NOTICES.txt", ["dotnet-library"] = "third-party/dotnet-library-LICENSE.txt",
+        ["wpf"] = "third-party/dotnet-windowsdesktop-LICENSE.txt", ["webview"] = "third-party/WebView2-LICENSE.txt", ["webview-notices"] = "third-party/WebView2-NOTICE.txt", ["inno"] = "third-party/InnoSetup-LICENSE.txt",
+    };
+    readonly DataBackups backups = new(Path.Combine(data.Backups, "Game"), data.Log);
+    readonly LibraryCopies library = new(data.Library);
+    readonly SemaphoreSlim one = new(1, 1);
+    List<Release>? releases;
+    string Mod => Path.Combine(payload, "mod");
+    public DataBackups GameBackups => backups;
+
+    /// <summary>The folder of the game when it is set and still there.</summary>
+    public string? Game => data.Text("game") is { Length: > 0 } g && GameFolder.HasVise(g) ? g : null;
+    public string Packaged => File.ReadLines(Path.Combine(Mod, "VERSION")).First().Trim();
+    ModInstaller Installer(string game) => new(game, data.Log, programs);
+    string Need() => Game ?? throw new InstallException("Choose the folder of the game first.");
+    SavesFolder? Saves(bool must = false)
+    {
+        if (data.Text("saves") is not { Length: > 0 } said) return must ? throw new InstallException("Say first where the folder of your story saves is.") : null;
+        var (saves, why) = ModInstaller.ReadSaves(said, Game);
+        return saves ?? throw new InstallException("The folder of the story saves cannot be used: " + why);
+    }
+
+    /// <summary>Tells the service of the Studio where the exchange file is.</summary>
+    public void Link() { studio.Storage = Game is { } g ? GameFolder.Storage(g) : ""; studio.Kept = data.Sent; }
+
+    static string Str(JObj a, string key, int most = 400) => a.Get(key) is string { Length: > 0 } s && s.Length <= most ? s : throw new ArgumentException(key);
+    static JObj Ok() => [];
+
+    /// <summary>One call of a page. A refusal is an answer, never a crash: { ok, value } or { ok: false, error }.</summary>
+    public async Task<JObj> Call(string name, JObj args)
+    {
+        try
+        {
+            bool alone = !name.StartsWith("window.", StringComparison.Ordinal) && name is not ("studio.open" or "state");
+            if (alone) await one.WaitAsync();
+            try { return new JObj { ["ok"] = true, ["value"] = await Task.Run(() => Do(name, args)) }; } finally { if (alone) one.Release(); }
+        }
+        catch (InstallException e) { data.Log($"{name} refused: {e.Message}"); return new JObj { ["ok"] = false, ["error"] = e.Message }; }
+        catch (ArgumentException e) { data.Log($"{name}: bad call ({e.Message})"); return new JObj { ["ok"] = false, ["error"] = "This action is not known." }; }
+        catch (Exception e) { data.Log($"{name} error: {e.GetType().Name}: {e.Message}"); return new JObj { ["ok"] = false, ["error"] = StudioService.PlainError(e) }; }
+    }
+
+    async Task<object?> Do(string name, JObj a)
+    {
+        switch (name)
+        {
+            case "state": return State();
+            // ---- the game ----
+            case "game.find": return new JArr(GameFolder.Candidates(search));
+            case "game.pick": return shell.PickFolder("Choose the folder of the game (it holds the \"scripts\" folder of VISE)", data.Text("game")) is { } picked ? UseGame(picked) : null;
+            case "game.use": return UseGame(Str(a, "path"));
+            case "game.forget": data.Set("game", null); Link(); return State();
+            case "saves.pick":
+                if (shell.PickFolder("Choose the folder of your story saves", data.Text("saves")) is not { } s) return null;
+                var (saves, why) = ModInstaller.ReadSaves(s, Game);
+                if (saves is null) throw new InstallException(why!);
+                data.Set("saves", saves.Path);
+                return State();
+            case "saves.forget": data.Set("saves", null); return State();
+            // ---- the mod ----
+            case "mod.check": return ModState();
+            case "mod.install": return Install();
+            case "mod.restore": { var g = Need(); Keep(g, "before-restore"); return Report(Installer(g).Restore(a.Get("name") as string, Progress())); }
+            case "mod.remove":
+            {
+                var g = Need();
+                var (copied, left) = Installer(g).Uninstall(Mod, a.Get("saves") is true ? Saves(true) : null, Progress());
+                return new JObj { ["copied"] = copied, ["left"] = new JArr(left) };
+            }
+            // ---- copies ----
+            case "backups.list": return BackupsList();
+            case "backups.create": return Card(backups.Create(Need(), Saves(), "manual"));
+            case "backups.verify": return new JArr(backups.Verify(Str(a, "id")));
+            case "backups.restore":
+            {
+                var g = Need();
+                bool withSaves = a.Get("saves") is true;
+                var safety = backups.Restore(Str(a, "id"), g, withSaves ? Saves(true) : null, a.Get("data") is true, withSaves, programs);
+                return new JObj { ["safety"] = safety?.Id };
+            }
+            case "backups.delete": backups.Delete(Str(a, "id")); return Ok();
+            case "backups.export":
+            {
+                var id = Str(a, "id");
+                if (backups.Read(id) is null) throw new InstallException("There is no such copy.");
+                if (shell.SaveFile("Export this copy", $"VCL-backup-{id}.zip", "ZIP archive (*.zip)|*.zip") is not { } to) return null;
+                backups.Export(id, to);
+                return Ok();
+            }
+            case "exchange.restore": return new JObj { ["safety"] = backups.RestoreExchange(Need(), Str(a, "name"), programs)?.Id };
+            case "library.save": return a.Get("keys") is JObj keys && library.Save(keys);
+            case "library.read": return library.Read(Str(a, "name")) ?? throw new InstallException("This copy cannot be read.");
+            // ---- homes ----
+            case "homes": return Homes();
+            // ---- projects: files the player chooses ----
+            case "file.open":
+            {
+                var o = new JArr();
+                foreach (var f in shell.PickFiles("Import projects", "Projects of VCL Studio (*.vcl;*.json)|*.vcl;*.json", true)) o.Add(ReadProject(f));
+                return o;
+            }
+            case "file.save":
+            {
+                var text = Str(a, "text", 4 << 20);
+                if (shell.SaveFile("Export the project", SafeName(Str(a, "name")), "Project of VCL Studio (*.vcl)|*.vcl|Project file (*.json)|*.json") is not { } to) return null;
+                Files.WriteWhole(to, Encoding.UTF8.GetBytes(text));
+                return Ok();
+            }
+            // ---- updates ----
+            case "updates.check":
+                releases = await updates.Check();
+                data.Set("updates.last", DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+                return UpdateState();
+            case "updates.state": return UpdateState();
+            case "updates.verify":
+            {
+                if (releases is null) throw new InstallException("Check for updates first: the list of what was published is needed to compare.");
+                if (shell.PickFiles("Choose the file you downloaded", "All files (*.*)|*.*", false).FirstOrDefault() is not { } file) return null;
+                var (from, hash, named) = Updates.Verify(file, releases);
+                return new JObj { ["file"] = Path.GetFileName(file), ["hash"] = hash, ["release"] = from?.Version, ["named"] = named };
+            }
+            // ---- diagnostics ----
+            case "diagnostics.run": return new JArr(Findings().Select(f => new JObj { ["id"] = f.Id, ["name"] = f.Name, ["state"] = f.State.ToString().ToLowerInvariant(), ["text"] = f.Text, ["help"] = f.Help }));
+            case "report.preview": return Diagnostics.Report(version, Findings(), data, Game);
+            case "report.save":
+            {
+                if (shell.SaveFile("Save the report", "VCL-support-report.txt", "Text (*.txt)|*.txt") is not { } to) return null;
+                Files.WriteWhole(to, Encoding.UTF8.GetBytes(Diagnostics.Report(version, Findings(), data, Game)));
+                return Ok();
+            }
+            // ---- the rest ----
+            case "settings.set": return Set(Str(a, "key"), a.Get("value"));
+            case "folder.open":
+                shell.OpenFolder(Str(a, "which") switch { "game" => Need(), "backups" => Made(data.Backups), "logs" => Made(data.Logs), "data" => data.Root, "licences" => Path.Combine(payload, "licences"), var w => throw new ArgumentException(w) });
+                return Ok();
+            case "page.open":
+                shell.OpenPage(Links.Find(Str(a, "which")) ?? throw new ArgumentException("which"));
+                return Ok();
+            case "guide.open": shell.OpenGuide(Path.Combine(payload, "guide", "PLAYER-GUIDE.html")); return Ok();
+            case "text.read": return File.ReadAllText(Path.Combine(payload, "licences", Texts.TryGetValue(Str(a, "name"), out var t0) ? t0 : throw new ArgumentException("name")));
+            case "links": return new JArr(Links.All.Values);
+            case "requirements":
+                return new JArr(Requirement.Look(data.Text("game"), shell.WebView, search).Select(r => new JObj { ["id"] = r.Id, ["name"] = r.Name, ["what"] = r.What, ["state"] = r.State, ["text"] = r.Text, ["link"] = r.Link, ["linkText"] = r.LinkText }));
+            case "studio.open":
+                shell.OpenStudio(a.Get("name") is string { Length: <= 200 } n ? n : null, a.Get("text") is string { Length: <= 4 << 20 } t ? t : null);
+                return Ok();
+            default: throw new ArgumentException(name);
+        }
+    }
+
+    static string Made(string folder) { Directory.CreateDirectory(folder); return folder; }
+    static string SafeName(string name)
+    {
+        var s = new string(name.Select(c => c < ' ' || Path.GetInvalidFileNameChars().Contains(c) ? '-' : c).ToArray()).Trim(' ', '.');
+        return s.Length == 0 ? "project.vcl" : s.Length > 100 ? s[..100] : s;
+    }
+
+    /// <summary>A project file that the player chose or double-clicked: its name and its text, never more than 2 MB.</summary>
+    public static JObj ReadProject(string file)
+    {
+        var o = new JObj { ["file"] = Path.GetFileName(file) };
+        if (Path.GetExtension(file).ToLowerInvariant() is not (".vcl" or ".json")) return o.With("error", "This is not a project of the Studio (.vcl or .json).");
+        try
+        {
+            if (new FileInfo(file).Length > 2 << 20) return o.With("error", "This file is too big to be a project.");
+            return o.With("text", File.ReadAllText(file, Encoding.UTF8));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return o.With("error", "This file could not be read."); }
+    }
+
+    object? UseGame(string said)
+    {
+        var (path, why) = GameFolder.Find(said);
+        if (path is null) throw new InstallException(why!);
+        data.Set("game", path);
+        Link();
+        data.Log("game folder set");
+        return State();
+    }
+
+    IProgress<InstallStep> Progress() => new Direct(s => shell.Tell("progress", new JObj { ["part"] = s.Part, ["text"] = s.Text }));
+    sealed class Direct(Action<InstallStep> to) : IProgress<InstallStep> { public void Report(InstallStep value) => to(value); }
+
+    /// <summary>What the player has is copied before the files of the mod change. When there is nothing to copy, there is nothing to keep.</summary>
+    void Keep(string game, string reason)
+    {
+        if (GameFolder.FindRunning(game, programs) is { } busy) throw new InstallException($"Close the game first ({Path.GetFileNameWithoutExtension(busy)} is running). Nothing was changed.");
+        var saves = data.Text("saves").Length > 0 ? ModInstaller.ReadSaves(data.Text("saves"), game).Saves : null;
+        if (File.Exists(GameFolder.Storage(game)) || saves is not null) backups.Create(game, saves, reason, data.Number("backups.keep", 10, 1, 100));
+    }
+
+    JObj Install()
+    {
+        var g = Need();
+        var c = Installer(g).Check();
+        if (c.State != Core.ModState.NotInstalled) Keep(g, c.State == Core.ModState.Installed && c.Version != Packaged ? "before-update" : "before-repair");
+        return Report(Installer(g).Install(Mod, Progress()));
+    }
+    static JObj Report(InstallReport r) => new() { ["version"] = r.Version, ["files"] = (long)r.Files, ["written"] = (long)r.Written, ["backup"] = r.Backup, ["notes"] = new JArr(r.Notes) };
+
+    JObj ModState()
+    {
+        if (Game is not { } g) return new JObj { ["state"] = "nogame" };
+        var c = Installer(g).Check();
+        return new JObj { ["state"] = c.State.ToString().ToLowerInvariant(), ["version"] = c.Version, ["files"] = (long)c.Files, ["wrong"] = new JArr(c.Missing.Concat(c.Changed).Take(20)), ["packaged"] = Packaged,
+            ["newer"] = c.Version.Length > 0 && Updates.Compare(c.Version, Packaged) > 0, ["update"] = c.Version.Length > 0 && Updates.Compare(c.Version, Packaged) < 0 };
+    }
+
+    public JObj State()
+    {
+        var said = data.Text("game");
+        var g = Game;
+        bool? running = null;
+        if (g is not null) try { running = GameFolder.FindRunning(g, programs) is not null; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        JObj? game = null;
+        if (g is not null)
+        {
+            var (fit, text) = GameFolder.JudgeVise(g);
+            game = new JObj { ["path"] = g, ["vise"] = text, ["viseState"] = fit.ToString().ToLowerInvariant(), ["running"] = running, ["linked"] = File.Exists(GameFolder.Storage(g)) };
+        }
+        return new JObj
+        {
+            ["version"] = version, ["packaged"] = Packaged, ["webview"] = shell.WebView, ["game"] = game, ["lost"] = g is null && said.Length > 0 ? said : null, ["mod"] = ModState(), ["saves"] = data.Text("saves") is { Length: > 0 } sv ? sv : null,
+            ["backup"] = backups.List().FirstOrDefault() is { } b ? Card(b) : null, ["ready"] = data.Flag("welcome.done"), ["updates"] = UpdateState(), ["portable"] = File.Exists(Path.Combine(program, "portable.txt")),
+            ["settings"] = new JObj { ["updates.auto"] = data.Flag("updates.auto"), ["updates.channel"] = Channel, ["backups.keep"] = (long)data.Number("backups.keep", 10, 1, 100), ["motion.calm"] = data.Flag("motion.calm"), ["projects.view"] = data.Text("projects.view", "grid") },
+        };
+    }
+    string Channel => data.Text("updates.channel") == "preview" ? "preview" : "stable";
+
+    JObj UpdateState()
+    {
+        var inGame = Game is { } g ? GameFolder.ReadObject(Path.Combine(g, GameFolder.Record))?.Get("version") as string : null;
+        var seen = releases?.Where(r => Channel == "preview" || !r.Preview).ToList();
+        return new JObj
+        {
+            ["installed"] = version, ["game"] = inGame, ["channel"] = Channel, ["last"] = data.Text("updates.last") is { Length: > 0 } l ? l : null, ["test"] = updates.Test, ["checked"] = releases is not null, ["published"] = (long)(releases?.Count ?? 0),
+            ["newer"] = seen?.FirstOrDefault() is { } top && Updates.Compare(top.Version, version) > 0 ? top.Version : null,
+            ["releases"] = new JArr((seen ?? []).Take(10).Select(r => new JObj { ["version"] = r.Version, ["title"] = r.Title, ["notes"] = r.Notes.Length > 6000 ? r.Notes[..6000] + "\n..." : r.Notes, ["preview"] = r.Preview, ["date"] = r.Date,
+                ["files"] = new JArr(r.Files.Select(f => new JObj { ["name"] = f.Name, ["size"] = Files.Size(f.Size), ["known"] = f.Sha256 is not null })) })),
+        };
+    }
+
+    List<Finding> Findings() => Diagnostics.Run(program, payload, data, data.Text("game"), shell.WebView, programs);
+
+    static JObj Card(DataBackup b) => new() { ["id"] = b.Id, ["at"] = b.At, ["reason"] = b.Reason, ["vcl"] = b.Vcl, ["vise"] = b.Vise, ["data"] = b.HasData, ["saves"] = (long)b.Saves, ["size"] = Files.Size(b.Bytes) };
+    JObj BackupsList()
+    {
+        var g = Game;
+        var mods = new JArr();
+        if (g is not null)
+        {
+            var i = Installer(g);
+            foreach (var n in i.Backups()) { var (v, files, wrong) = i.ReadBackup(n); mods.Add(new JObj { ["name"] = n, ["version"] = v, ["files"] = (long)files.Count, ["whole"] = wrong.Count == 0 }); }
+        }
+        return new JObj
+        {
+            ["data"] = new JArr(backups.List().Select(Card)), ["versions"] = mods,
+            ["library"] = new JArr(library.List().Select(n => new JObj { ["name"] = n, ["size"] = Files.Size(new FileInfo(Path.Combine(data.Library, n)).Length) })),
+            ["exchange"] = new JArr(g is null ? [] : DataBackups.ExchangeCopies(g).Select(x => new JObj { ["name"] = x.Name, ["size"] = Files.Size(x.Bytes), ["readable"] = x.Readable })),
+            ["damaged"] = g is not null && File.Exists(GameFolder.Storage(g)) && GameFolder.ReadObject(GameFolder.Storage(g)) is null,
+        };
+    }
+
+    /// <summary>What the exchange file says of the homes. Rents, values and tenants live in the story saves, which are not read.</summary>
+    JObj Homes()
+    {
+        if (Game is not { } g) return new JObj { ["state"] = "nogame" };
+        var file = GameFolder.Storage(g);
+        if (!File.Exists(file)) return new JObj { ["state"] = "nothing" };
+        var all = GameLink.Load(file);
+        var remote = GameLink.GetRemote(all);
+        var box = GameLink.Box(all);
+        var names = studio.BuildingNames();
+        JObj Plain(JObj side) { var o = new JObj(); foreach (var (id, p) in side) if (Projects.Check(p) is null) o[id] = p; return o; }
+        JObj places = [];
+        void Place(string id) { if (names.TryGetValue(id, out var n)) places[id] = new JObj { ["name"] = n.Name, ["district"] = n.District }; }
+        foreach (var (_, h) in (JObj)remote["homes"]!) if (((JObj)h!).Get("site") is string site) Place(site);
+        foreach (var id in GameLink.GetLayouts(all).Keys) Place(id);
+        foreach (var id in GameLink.Outbox(box).Keys.Concat(GameLink.Inbox(box).Keys)) Place(id.Split('@')[0]);
+        return new JObj
+        {
+            ["state"] = "ok", ["trial"] = GameLink.TrialOn(all), ["changed"] = File.GetLastWriteTime(file).ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), ["homes"] = remote["homes"], ["orders"] = remote["orders"], ["status"] = remote["status"],
+            ["exported"] = Plain(GameLink.Outbox(box)), ["waiting"] = Plain(GameLink.Inbox(box)), ["layouts"] = GameLink.GetLayouts(all), ["places"] = places,
+        };
+    }
+
+    JObj Set(string key, object? value)
+    {
+        bool fine = key switch
+        {
+            "updates.auto" or "motion.calm" or "welcome.done" => value is bool,
+            "updates.channel" => value is "stable" or "preview",
+            "projects.view" => value is "grid" or "list",
+            "backups.keep" => value is long and >= 1 and <= 100,
+            _ => false,
+        };
+        if (!fine) throw new ArgumentException(key);
+        data.Set(key, value);
+        return State();
+    }
+}

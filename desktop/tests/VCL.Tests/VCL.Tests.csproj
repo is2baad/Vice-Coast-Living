@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A plain program: no test framework to download. "dotnet run" prints what failed and returns 1. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Vcl.Tests</RootNamespace>
+    <AssemblyName>VCL.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VCL.Core\VCL.Core.csproj" />
+  </ItemGroup>
+</Project>

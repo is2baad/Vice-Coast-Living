@@ -1,0 +1,14 @@
+bin/
+obj/
+/dist/
+/.tools/
+/tests/run/
+/reports/
+# made by make_payload.py from the package of the mod
+/payload/mod/
+/payload/studio/
+/payload/guide/
+/payload/licences/*
+!/payload/licences/third-party/
+/payload/licences/third-party/three.js-LICENSE.txt
+!/payload/licences/VCL-DESKTOP-DEPENDENCIES.md
