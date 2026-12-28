@@ -15,6 +15,7 @@
   <a href="docs/VISE-COMPATIBILITY.md"><img src="https://img.shields.io/badge/VISE-0.9.7%2B%20%C2%B7%20tested%20on%200.9.7,%201.1.0%20%26%201.2.0-2fc9ba" alt="VISE 0.9.7+, tested on 0.9.7, 1.1.0 and 1.2.0"></a>
   <a href="#faq"><img src="https://img.shields.io/badge/story%20mode-only-ff9a4d" alt="Story mode only"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-4b2a7b" alt="License: GPL 3.0 or later"></a>
+  <a href="https://fluxer.gg/AEbmsRSW"><img src="https://img.shields.io/badge/community-Fluxer-ff3d8b" alt="Join the community on Fluxer"></a>
 </p>
 
 <p align="center">
@@ -23,7 +24,8 @@
   <a href="#vcl-studio">VCL Studio</a> ·
   <a href="#known-issues">Known issues</a> ·
   <a href="#whats-next">What's next</a> ·
-  <a href="#faq">FAQ</a>
+  <a href="#faq">FAQ</a> ·
+  <a href="https://fluxer.gg/AEbmsRSW"><strong>Join us on Fluxer</strong></a>
 </p>
 
 Vice Coast Living (VCL) is a free, open-source real estate mod for the story mode of Grand Theft Auto VI. Draw an apartment on your PC without starting the game, walk through it in 3D, then open its door in Vice City. Buy it, furnish it, rent it out, and pick up the wrench when the tap starts to drip.
@@ -329,6 +331,7 @@ More answers in [FAQ.md](FAQ.md).
 
 - Something does not work: [TROUBLESHOOTING.md](TROUBLESHOOTING.md) first, then [open an issue](https://github.com/is2baad/Vice-Coast-Living/issues).
 - An idea: [open an issue](https://github.com/is2baad/Vice-Coast-Living/issues) too. I read them.
+- A question, a home to show, or just to talk: [join us on Fluxer](https://fluxer.gg/AEbmsRSW). Please keep bug reports in the issues, so that none gets lost.
 - A security problem: [SECURITY.md](SECURITY.md).
 
 The ZIP also holds `PLAYER-GUIDE.html`, the whole mod in plain words on one page. In VCL Desktop it is under **Settings** > **Open the guide**.
