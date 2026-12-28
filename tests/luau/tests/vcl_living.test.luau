@@ -29,7 +29,7 @@ local function world(opts)
     end
     local P = {}
     W.port = P
-    function P.where() call("where") if W.nobody then return nil end return W.x, W.y, W.z, W.h end
+    function P.where() call("where") if W.nobody then return nil end return W.x, W.y, W.z, W.h, W.who end
     function P.move(x, y, z, h) call("move") W.x, W.y, W.z, W.h = x, y, z, h W.moves = W.moves + 1 end
     function P.hold(on) call("hold") W.frozen = on end
     function P.collide(on) call("collide") W.solid = on end
@@ -710,6 +710,7 @@ end)
 T.test("the port calls the game with the documented forms", function()
     T.reset()
     T.fake("PLAYER::PLAYER_PED_ID", "h", 1)
+    T.fake("ENTITY::DOES_ENTITY_EXIST", "b", true)
     T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 1, 2, 3)
     T.fake("ENTITY::GET_ENTITY_HEADING", "f32", 0.5)
     local P = L.game(nil)
@@ -738,7 +739,78 @@ T.test("the port calls the game with the documented forms", function()
     T.fake("PED::IS_PED_IN_ANY_VEHICLE", "b", true)
     T.equal(P.well(), false)
     T.reset()
-    T.equal(P.stop(true), false)            -- nobody to act on: said, not hidden
+    T.equal(L.game(nil).stop(true), false)  -- nobody to act on: said, not hidden
+end)
+
+T.test("the player takes the other character while the first one sits: what was done is undone on the first, not on the second", function()
+    T.reset()
+    T.fake("ENTITY::DOES_ENTITY_EXIST", "b", true)
+    T.fake("PLAYER::PLAYER_PED_ID", "h", 1)
+    local P = L.game(nil)
+    local _, _, _, _, first = P.where()
+    P.start({ scenario = "sit_chair", how = "at" }, 1, 2, 3, 0)
+    T.fake("PLAYER::PLAYER_PED_ID", "h", 2)
+    local _, _, _, _, second = P.where()
+    T.truthy(first ~= second, "another character, another word")
+    P.stop(true)
+    local sat = T.calls("TASK::TASK_START_SCENARIO_AT_POSITION", "h,u32,v3,f32,i32,b,b,i32,f32,b")[1][1]
+    T.equal(T.calls("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b")[1][1], sat)
+    -- The next one who sits is the second.
+    P.start({ scenario = "sit_chair", how = "at" }, 1, 2, 3, 0)
+    P.stop(true)
+    T.truthy(T.calls("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b")[2][1] ~= sat)
+    -- One who is gone needs nothing, and that is no failure.
+    T.fake("ENTITY::DOES_ENTITY_EXIST", "b", false)
+    T.truthy(P.stop(true) ~= false)
+    T.assert_called("TASK::CLEAR_PED_TASKS_IMMEDIATELY", 2)
+    T.reset()
+end)
+
+-- Whatever stops him, at whatever moment, for each thing he can do: controls, place, pose, furniture and prompt are back.
+local STOPS = {
+    death = { function(W) W.well = false end, function(W) W.well = true end },
+    ["another character"] = { function(W) W.who, W.pose, W.x, W.y = "lucia", nil, 200, 200 end, function(W) W.who, W.x, W.y, W.z = nil, 10, 9.2, FLOOR + 1 end, moved = true },
+    ["another character beside him"] = { function(W) W.who, W.pose, W.x, W.y, W.z = "lucia", nil, 10.6, 9.3, FLOOR + 1 end, function(W) W.who, W.x, W.y = nil, 10, 9.2 end, moved = true },
+    nobody = { function(W) W.nobody = true end, function(W) W.nobody = nil end },
+    menu = { function(W) W.busy = true end, function(W) W.busy = false end },
+    ["home gone"] = { function(W) W.kept, W.pieces = W.pieces, {} end, function(W) W.pieces = W.kept end },
+    ["taken elsewhere"] = { function(W) W.x, W.y, W.pose = 400, 400, nil end, function(W) W.x, W.y, W.z = 10, 9.2, FLOOR + 1 end, moved = true },
+    unload = { function(W) W.L:unload() end, function() end },
+}
+T.test("each thing one sits or lies on, stopped at each moment in each way: all is given back, and offered again", function()
+    local THINGS = { { "prop_am_chair_modern_12a", 9.2 }, { "prop_am_sofa_07a_3s", 9.2 }, { "prop_am_bed_queen_02a", 0 } }
+    local n = 0
+    for _, thing in ipairs(THINGS) do
+        for why, stop in pairs(STOPS) do
+            -- The moments: the key, the pose asked, taken, sat for a while, getting up.
+            for step, at in ipairs({ 0.05, 0.1, 0.3, 2, 4.1 }) do
+                local W = world()
+                W.pieces[1] = piece(thing[1], 10, 10)
+                if thing[2] == 0 then W.x, W.y, W.h = 8.6, 8.8, -math.pi / 2 end
+                W.run(0.2)
+                local name = thing[1] .. " / " .. why .. " / " .. step
+                T.truthy(W.hint ~= nil, name .. ": offered")
+                W.press()
+                T.truthy(W.L:active(), name .. ": begun")
+                W.run(math.min(at, 4))
+                if at > 4 then W.press() W.run(0.1) end
+                stop[1](W)
+                local x, y, moves = W.x, W.y, W.moves
+                W.run(1)
+                T.equal(W.L:active(), false, name)
+                T.equal(W.frozen, false, name) T.equal(W.solid, true, name) T.equal(W.pose, nil, name)
+                T.equal(W.L.owing, nil, name)
+                if stop.moved then T.truthy(W.x == x and W.y == y and W.moves == moves, name .. ": somebody else, or elsewhere, is never moved") end
+                stop[2](W)
+                if thing[2] == 0 then W.x, W.y, W.z, W.h = 8.6, 8.8, FLOOR + 1, -math.pi / 2 else W.x, W.y, W.z, W.h = 10, 9.2, FLOOR + 1, 0 end
+                W.run(1.5)
+                T.truthy(W.hint ~= nil, name .. ": offered again")
+                n = n + 1
+                T.wait(1)
+            end
+        end
+    end
+    T.equal(n, 3 * 8 * 5)
 end)
 
 T.test("every move key and the exit keys are read", function()

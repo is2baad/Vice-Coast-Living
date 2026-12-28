@@ -172,14 +172,15 @@ local function begun(self, id, uid)
     if self.tenants and uid and uid ~= 0 then pcall(self.tenants.work_started, self.tenants, id, uid) end
 end
 
-function L:hire(id)
+-- expected: the price he said yes to (optional): another one is refused, nothing is taken.
+function L:hire(id, expected)
     local a = self:agreed(id)
     if not a then return false, "nothing_agreed" end
     if record(self, id, "job") then return false, "begun" end
     local change = L.change_of(a)
     if not change then return false, "by_hand" end
     if not self.development then return false, "not_ready" end
-    local ok, job = self.development:order(id, change)
+    local ok, job = self.development:order(id, change, expected)
     if ok and self:agreed(id) then begun(self, id, a.uid) end           -- free works are done already
     return ok, job
 end
@@ -212,15 +213,16 @@ end
 
 -- The player paints the walls himself: he buys the paint, then goes from one stretch to the next. to: a colour of
 -- vcl_finishes. uid: the wish it answers, 0 for his own idea.
-function L:paint_by_hand(id, to, uid)
+function L:paint_by_hand(id, to, uid, expected)
     if record(self, id, "job") or self.development and self.development:job(id) then return false, "begun" end
     if not self:can_paint(id, to) then return false, "cannot_paint" end
     if (uid or 0) == 0 and self.rentals:status(id) then return false, "let" end
     local e, why = nil, "not_ready"
     if self.development then e, why = self.development:estimate(id, { finish = { walls = to } }) end
     if not e then return false, why end
-    local rec = { m = "paint", u = uid or 0, t = to }
-    local ok, code = pay_for(self, id, "job", "mat", rec, math.floor(e.cost * L.MATERIAL + 0.5), "paint-" .. to)
+    local rec, amount = { m = "paint", u = uid or 0, t = to }, math.floor(e.cost * L.MATERIAL + 0.5)
+    if expected ~= nil and expected ~= amount then return false, "changed" end
+    local ok, code = pay_for(self, id, "job", "mat", rec, amount, "paint-" .. to)
     if not ok then return false, code end
     ok, code = self.paint:start(id, to)
     if not ok then self.log("VCL|LETTING|PAINT|" .. id .. "|not started|" .. tostring(code)) end        -- tried again by tick
@@ -243,15 +245,15 @@ function L:buy_piece(id)
     return true, rec.p
 end
 
--- By hand, whatever was agreed.
-function L:start(id)
+-- By hand, whatever was agreed. expected: as for hire.
+function L:start(id, expected)
     local a = self:agreed(id)
     if not a then return false, "nothing_agreed" end
     if a.kind == "piece" then return self:buy_piece(id) end
     local change = L.change_of(a)
     local to = a.kind == "paint" and change and change.finish and change.finish.walls
     if not to then return false, "contractor_only" end
-    return self:paint_by_hand(id, to, a.uid)
+    return self:paint_by_hand(id, to, a.uid, expected)
 end
 
 -- { mode, uid, to, want, paid, done, total } of the work by hand under way, or nil.
@@ -272,6 +274,7 @@ end
 function L:give_up(id)
     local r = record(self, id, "job")
     if not r then return false, "none" end
+    if r.a then return false, "verify_first" end        -- paid or not? Given up now, what was paid would be lost without a word
     if r.m == "paint" and self.paint then self.paint:abandon(id) end
     self.sig = nil
     self.log("VCL|LETTING|GIVEN_UP|" .. id .. "|" .. tostring(r.m))
@@ -350,7 +353,12 @@ end
 function L:place(id, needs)
     if needs then
         for _, it in ipairs(self.items(id)) do
-            if kind_of(self, it.model) == needs then return { x = it.x, y = it.y, z = it.z } end
+            if kind_of(self, it.model) == needs then
+                -- A kitchen is three metres wide: its tap, not its middle.
+                local tx, ty = Fixtures.tap(it.model)
+                local x, y = G.to_world({ x = it.x, y = it.y, z = it.z, heading = it.h }, tx, ty, 0, 0)
+                return { x = x, y = y, z = it.z }
+            end
         end
     end
     local f, h = self.frame(id), self.home(id)
@@ -454,7 +462,7 @@ local function reload(self)
         for _, key in ipairs({ "job", "fix" }) do
             local r = record(self, id, key)
             local wait = self.pay:to_verify()
-            if r and r.a and not (wait and wait.id == id) then
+            if r and r.a and not (wait and wait.id == id and wait.kind == (key == "job" and "mat" or "fix")) then
                 -- No bill waits for an answer: it went through and only this record was not brought up to date, or the
                 -- game stopped before the bill was written. The ticket says which ; a record without one is of an older
                 -- version, which took it for paid.

@@ -93,6 +93,21 @@ function Fixtures.kind(model)
     return kind or nil
 end
 
+-- Where the tap of a sink is, from the origin of its model: { along, away from the wall }, metres. Only the wide ones: the
+-- origin of the others is within a hand of their tap. Measured on their 3D shapes. With several taps: the one nearest the middle.
+Fixtures.TAPS = {
+    mint_kitchen_01a = { -0.89, -0.18 }, mint_kitchen_low_01a = { 0.20, -0.18 },
+    mint_office_kitchen_01a = { -1.25, -0.17 }, mint_office_kitchen_02a = { -0.43, -0.17 }, mint_office_kitchen_03a = { -0.26, -0.19 },
+    mint_office_kitchen_04a = { 0.56, -0.15 }, mint_office_kitchen_05a = { -0.50, -0.19 },
+    mint_sink_04a = { 0.45, -0.2 }, mint_sink_unit_03a = { 0.45, -0.2 }, mint_sink_unit_07a = { 0.44, -0.2 }, mint_sink_unit_08a = { -0.51, -0.18 },
+    mint_sink_steel_02a = { 0.39, -0.12 },
+    mint_underbar_sink_01a = { 0.62, -0.3 }, mint_underbar_sink_01b = { -0.61, -0.3 }, mint_underbar_sink_01c = { -0.62, -0.3 },
+}
+function Fixtures.tap(model)
+    local t = Fixtures.TAPS[model]
+    return t and t[1] or 0, t and t[2] or 0
+end
+
 -- items: { { model = ..., ... }, ... } (or names). Returns { { kind, model, item, index }, ... } in the same order: only what
 -- is an equipment. A name is looked at once, however many times it is there.
 function Fixtures.list(items)

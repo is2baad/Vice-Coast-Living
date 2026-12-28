@@ -472,7 +472,7 @@ function W:_pose(j)
     if j.held == nil and j.asked then
         if j.pole then j.held = port.grip(nil, self.dt) else j.held = port.grip(grip(j), self.dt) end
     end
-    if j.held and j.pole then port.pole(j.wall.x, j.wall.y, j.wall.h) end
+    if j.held and j.pole then port.pole(j.wall.x, j.wall.y, j.wall.h) elseif j.held and port.hold then port.hold() end
     if not way then return end
     if way.dict then
         if j.clip == 0 then

@@ -414,8 +414,11 @@ function Remote.definition(h)
         name = h.name,
         kind = "apartment",
         district = "",
-        description = string.format((Remote.sale(h) and "Furnished" or "Private") .. " home, %.1f x %.1f m (%d m2). " .. (h.place and "It stands right there: walk in." or "Reached from its door."), h.w, h.d,
+        description = string.format((Remote.sale(h) and "Furnished" or "Private") .. " home, %.1f x %.1f m (%d m2). " ..
+            (h.place and "It stands right there: walk in." or "Reached from its door."), h.w, h.d,
             math.floor(h.w * h.d + 0.5)),
+        -- Sold by its owner, it is empty until somebody buys it again: said while it is for sale, or a visitor wonders.
+        for_sale = Remote.sale(h) and "Its furniture comes with the purchase." or nil,
         price = Remote.price(h),
         entry = { x = h.x, y = h.y, z = h.z },
         -- As everywhere in VCL, the frame stands one metre above the floor (the height the game reports for a

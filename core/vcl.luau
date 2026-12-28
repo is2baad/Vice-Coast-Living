@@ -303,8 +303,15 @@ do
             door_other = function(x, y, z, h)
                 local best, other = living and living:_look(x, y, z, h), wall.cost(x, y, z, h)
                 if best and (not other or best.cost < other) then other = best.cost end
+                local t = telly.tv and telly.tv:_look(x, y, z, h, false)
+                if t and (not other or t.cost < other) then other = t.cost end
+                -- Somebody to talk to comes before a door more than a step away.
+                for _, q in ipairs(life and life.people and life.people:present((furnish.where())) or {}) do
+                    if q.x and (q.x - x) ^ 2 + (q.y - y) ^ 2 < 3.6 then other = math.min(other or 1.5, 1.5) end
+                end
                 return other
             end,
+            door_people = function(id) return life and life.people and life.people:present(id) or nil end,
         })
     end)
     if ok then furnish = res else vise.log("VCL|INT|START_ERROR|" .. tostring(res)) end
@@ -400,6 +407,8 @@ if okRemote and okRemoteRt then
         tone = function(id) if wall.switch and core:owns(id) then return wall.switch:tone(id) end end,
         sunlight = function(id) return wall.blinds and wall.blinds:daylight(id) or 1 end,
         hour = function() return travel.hour() end,
+        -- (the free view of the edit mode holds him too)
+        seated = function() return living ~= nil and living:active() or furnish ~= nil and furnish.direct ~= nil and furnish.direct:locked() end,
         pressed = function()
             return travel.pressed() and not busyUI() and not (living and living:active()) and not (life and life.hand and life.hand:active()) and not wall.active()
         end,
@@ -1686,7 +1695,7 @@ if life and furnish then
         here = function() return travel.where() end,
         props = Ports.props(), claims = claims,
         hand_port = heard(require("vcl_handwork_port").new(Ports.props(), { claims = claims, log = vise.log })),
-        people_port = heard(require("vcl_people_port").new({ ray = travel.ray })),
+        people_port = heard(require("vcl_people_port").new({ ray = travel.ray, log = vise.log })),
         note = { get = function() return vise.storage.get(shared("vcl_people_late")) end,
             set = function(list) vise.storage.set(shared("vcl_people_late"), list) end },
         busy = function() return busyUI() or remote ~= nil and remote.job ~= nil end,
@@ -1704,7 +1713,7 @@ if life and furnish then
     if ok then
         -- Works chosen under "Materials and light" are ordered and paid like any other.
         looks.quote = function(id, finish) return life:quote(id, finish) end
-        looks.order = function(id, finish) return life:order(id, finish) end
+        looks.order = function(id, finish, cost) return life:order(id, finish, cost) end
         vise.log("VCL|LIFE|READY|mode=" .. life.rules:mode().id)
         if trial then
             trialTools = require("vcl_trial_tools").new({ life = life, core = core, rentals = rentals, move = travel.move,
@@ -1726,7 +1735,7 @@ if trial then                                       -- what the script holds, in
     telly.heap = require("vcl_memory").log(vise.log)
     telly.heap:moment("load")
 end
-vise.on_tick(function(dt)
+telly.main = function(dt)
     if telly.heap then telly.heap:tick(dt) end
     if carry then carry = nil Compat.carry(vise) end
     if prompt then                                  -- first: what follows reads the key
@@ -1898,6 +1907,9 @@ vise.on_tick(function(dt)
     -- phone must not move under them. Seen in game on 24 Dec 2026: without this the phone followed the arrows.
     if not screen:is_open() and ((UI.busy ~= nil and UI.busy() == true) or (furnish and furnish.busy and furnish.busy()) or big:is_open()) then
         pcall(function() if phonePort.find() then phonePort.block() end end)
+        -- With no phone in the hand the arrows still brought the game's health bars and money over the side menu
+        -- (seen in game on 28 Dec 2026).
+        pcall(Ports.no_arrow_action)
     end
     -- While our app is up, Enter and Space must not make the character act (same list as in the edit mode, seen
     -- working in game there).
@@ -1923,7 +1935,8 @@ vise.on_tick(function(dt)
         big.failed = true
         vise.log("VCL|PHONE|BIG|ERROR|" .. tostring(errB))
     end
-end)
+end
+require("vcl_memory").kept({ run = telly.main, on_tick = vise.on_tick, log = vise.log })    -- one tick too long is not the end of all of the above
 -- A handler of its own, which goes on when the one above is stopped for good: nobody stays frozen or unseen.
 vise.on_tick(function() bigPort.guard() end)
 -- The model of the tablet is loaded ahead, so that the first opening is as quick as the others. A fault stops only this.

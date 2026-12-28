@@ -185,7 +185,7 @@ function Menu.looks_page(UI, row, looks, done)
                 UI.confirm("Order these works?", row.name .. "\n" .. what .. "\n" .. Menu.money(cost) .. " from BuckMe, about " .. days
                     .. (days == 1 and " day." or " days."), function(yes)
                     if not yes then return end
-                    local okO, say = looks.order(row.id, all)
+                    local okO, say = looks.order(row.id, all, cost)
                     done(okO and ("The builders start at " .. row.name .. ".") or say)
                 end)
                 return

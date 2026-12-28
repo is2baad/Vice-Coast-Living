@@ -852,6 +852,23 @@ T.test("what is switched off meanwhile: attack, aim, moves, phone, wheels, chara
     T.truthy(seen)
 end)
 
+-- Seen in game on 28 December 2026: the down arrow of the app showed the health bars and the money behind the tablet.
+T.test("the arrows of the app: what they do in the game is off in the three groups with all that shares their key, every tick", function()
+    local W = world()
+    local P = wired(W, {})
+    for _ = 1, 2 do
+        T.reset()
+        P.block()
+        local last = {}
+        for _, c in ipairs(T.calls(BLOCK, "i32,u32,b")) do last[c[1] .. ":" .. c[2]] = c[3] end
+        for _, name in ipairs({ "DROP_WEAPON", "FRONTEND_DOWN", "PLAYER_MENU", "QUICK_USE_ITEM", "CONTEXT", "TALK", "PHONE" }) do
+            local h = vise.joaat("INPUT_" .. name)
+            if h < 0 then h += 4294967296 end
+            for pad = 0, 2 do T.equal(last[pad .. ":" .. h], true, name .. " in group " .. pad) end
+        end
+    end
+end)
+
 T.test("the main handler stops for good while the app is open: the other one gives everything back", function()
     local store, W = {}, world()
     local P = wired(W, store)

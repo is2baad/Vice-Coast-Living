@@ -80,6 +80,33 @@ T.test("beside an opening: one plate on each face, at the end the hinge is not a
     T.truthy(#S.beside({ w = 10, d = 8, walls = { e } }, 1, 1)[1].spots > 0)
 end)
 
+T.test("no room at the handle: farther on that side, then the side of the hinge, never behind the leaf nor in the next room", function()
+    -- the front door, with a partition 1.1 m to the right of it, as in Ocean Beach Walk-up: 1.5 is free, but in the next room
+    local o = { w = 8.5, d = 7.5, side = 1, walls = { wall(1.1, 0, 1.1, 7.5) } }
+    local q = S.front(o)
+    T.equal(#q.spots, 0)
+    T.equal(#q.far, 4)
+    for _, p in ipairs(q.far) do T.truthy(p.x < 0) end
+    T.near(q.far[1].x, -0.92, 1e-9)
+    -- with nothing in the way: farther at the handle first
+    T.near(S.front({ w = 10, d = 8, side = 1, walls = {} }).far[1].x, 1.25, 1e-9)
+    -- an opening at the end of its wall: only the hinge has wall beside it
+    for _, swing in ipairs({ "in", "out" }) do
+        local w = wall(-5, 4, 0.2, 4, { { at = 4, width = 1.1, door = { model = "oak", hinge = "left", swing = swing, open = false } } })
+        local both = S.beside({ w = 10, d = 8, walls = { w } }, 1, 1)
+        local covered, clear = both[swing == "in" and 1 or 2], both[swing == "in" and 2 or 1]
+        T.equal(#covered.spots, 0) T.equal(#covered.far, 0, "the leaf opens over it")
+        T.equal(#clear.spots, 0) T.equal(#clear.far, 4)
+        for _, p in ipairs(clear.far) do T.truthy(p.x < -1 - 0.13) end
+    end
+    -- a leaf that opens both ways covers both faces
+    local w = wall(-5, 4, 0.2, 4, { { at = 4, width = 1.1, door = { model = "oak", hinge = "left", swing = "both", open = false } } })
+    for _, p in ipairs(S.beside({ w = 10, d = 8, walls = { w } }, 1, 1)) do T.equal(#p.far, 0) end
+    -- a partition that meets this one between the opening and the place: another room
+    local a, t = wall(-5, 4, 5, 4, { { at = 4, width = 1.1, door = door("left") } }), wall(0.45, 4, 0.45, 8)
+    for _, p in ipairs(S.beside({ w = 10, d = 8, walls = { a, t } }, 1, 1)[1].far) do T.truthy(p.x < 0.45) end
+end)
+
 T.test("the plate faces the room, stands on the floor, and is the game's", function()
     for _, heading in ipairs({ 0, 1.1, 4 }) do
         local w = world({ frame = { x = 100, y = -50, z = 20, heading = heading } })
@@ -241,7 +268,10 @@ T.test("furniture before the plate: the next place, or none and the room keeps i
     w.front() w.run(3)
     T.truthy(w.fake.at(PLATE, 1.06, S.PROUD, 0))
     T.truthy(w.m:serves("a", 1)) T.truthy(not w.m:serves("a", 2))
-    w.boxes[1].hx, w.stuff = 1, 2
+    w.boxes[1].hx, w.stuff = 1, 2               -- a wide one: the other side of the door
+    w.run(3)
+    T.equal(w.count(PLATE), 1) T.truthy(w.fake.at(PLATE, -0.92, S.PROUD, 0)) T.truthy(w.m:serves("a", 1))
+    w.boxes[1].hx, w.stuff = 3, 4               -- and one all along the wall
     w.run(3)
     T.equal(w.count(PLATE), 0) T.truthy(not w.m:serves("a", 1)) T.equal(w.hint, nil)
     w.boxes[1].zmax, w.stuff = 0.8, 3           -- a low cupboard: the plate is over it

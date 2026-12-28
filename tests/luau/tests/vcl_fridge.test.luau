@@ -8,76 +8,7 @@ local Port = require("vcl_fridge_port")
 
 local HOT, F03, F04 = "prop_am_fridge_nb15b_hot1b_01a", "prop_am_fridge_03a", "prop_am_fridge_04a"
 
--- opts: model ; takes(name) -> the game plays this way ; no_prop ; joint (the bone of a hinge) ; no_door_clip ; slow (a pose ends late)
-local ticks = 0
-local function world(opts)
-    opts = opts or {}
-    local w = { x = 0, y = -1.9, z = 11, h = 0, who = "jason", hp = 100, well = true, t = 0, home = "a", broken = {}, lines = {}, started = {},
-        props = {}, doors = {}, sounds = {}, lights = 0, ratio = 0, pick = nil }
-    w.pieces = { { id = "a", uid = 1, model = opts.model or HOT, x = 0, y = 0, z = 10, h = 0, e = "fridge1" } }
-    local P = {}
-    w.port = P
-    local function call(name) if w.broken[name] or w.broken.all then error("the game refused " .. name) end end
-    function P.where() call("where") if w.nobody then return nil end return w.x, w.y, w.z, w.h, w.who end
-    function P.turn(h) call("turn") w.h = h end
-    function P.stand(x, y, z, h) call("stand") w.x, w.y, w.h = x, y, h end
-    function P.well() call("well") return w.well end
-    function P.health() call("health") return w.hp end
-    function P.heal(part) call("heal") local was = w.hp w.hp = math.min(200, w.hp + 200 * part) w.healed = (w.healed or 0) + 1 return was, w.hp end
-    function P.pressed() call("pressed") return w.e == true end
-    function P.next() return w.g == true end
-    function P.cancel() return w.back == true end
-    function P.moving() return w.walk == true end
-    function P.fits(way) call("fits") return not way.jason and not way.lucia or way.jason == true and w.who == "jason" or way.lucia == true and w.who == "lucia" end
-    function P.ready(way) call("ready") return not opts.never_loads end
-    function P.start(way, clip)
-        table.insert(w.started, way.name .. "/" .. tostring(clip))
-        if not opts.takes or opts.takes(way.name) then w.pose = clip or way.name end
-        call("start")
-        return true
-    end
-    function P.playing() call("playing") return w.pose ~= nil end
-    function P.stop(hard) call("stop") if hard or not opts.slow then w.pose = nil end return true end
-    function P.tool(m) call("tool") table.insert(w.props, m) if opts.no_prop then return false end w.comes = w.t + 0.2 w.model = m return true end
-    function P.grip() call("grip") if w.comes and w.t >= w.comes then w.hand = w.model return true end return nil end
-    function P.drop() call("drop") w.hand, w.comes = nil, nil return true end
-    function P.sweep() end
-    function P.ray() if w.wall then return 0, 0, 0 end return nil end
-    function P.light() call("light") w.lights += 1 end
-    function P.sound(name) call("sound") table.insert(w.sounds, name) end
-    function P.door_play(e, dict, clip) call("door_play") table.insert(w.doors, clip) if not opts.no_door_clip then w.door = clip end return true end
-    function P.door_playing() call("door_playing") return w.door ~= nil end
-    function P.door_joint() call("door_joint") return opts.joint end
-    function P.door_turn(e, j, r) call("door_turn") w.ratio, w.widest = r, math.max(w.widest or 0, r) return true end
-    function P.door_ratio() return w.ratio end
-    function P.door_shut() call("door_shut") w.door, w.ratio = nil, 0 return true end
-    w.fridge = Fridge.new({ port = P, log = function(s) table.insert(w.lines, s) end, home = function() return w.home end,
-        pieces = function() local out = {} for _, p in ipairs(w.pieces) do table.insert(out, table.clone(p)) end return out end,
-        busy = function() return w.busy == true end, taken = function() return w.taken == true end, rival = function() return w.rival end,
-        broken = function() return w.out_of_order == true end, hint = function(a, b, x, y, z) w.hint, w.more, w.at = a, b, { x, y, z } end })
-    function w.run(seconds, each)
-        for i = 1, math.max(1, math.floor(seconds / 0.05 + 0.5)) do
-            ticks += 1
-            if ticks % 40 == 0 then T.wait(1) end
-            w.t += 0.05
-            w.fridge:step(0.05)
-            if each then each() end
-            w.e, w.g, w.back = false, false, false
-        end
-    end
-    function w.press() w.run(0.3) w.e = true w.run(0.05) end
-    function w.until_(test, limit)
-        for _ = 1, (limit or 40) * 20 do if test() then return true end w.run(0.05) end
-        return test()
-    end
-    function w.stage() return w.fridge.job and w.fridge.job.stage end
-    function w.has(text) for _, s in ipairs(w.lines) do if s:find(text, 1, true) then return true end end return false end
-    function w.free(why)
-        T.equal(w.fridge:active(), false, why)
-        T.equal(w.pose, nil, why) T.equal(w.hand, nil, why) T.equal(w.door, nil, why) T.equal(w.ratio, 0, why)
-    end
-    return w
-end
+local world = require("vcl_fridge_world")
 
 T.test("the fridges of the catalogue are known, and what is not a fridge is not", function()
     for _, m in ipairs({ HOT, F03, F04, "prop_am_fridge_01a", "prop_am_fridge_half_01b", "prop_am_bar_fridge_03a", "mint_fridge_com_02a" }) do
@@ -89,8 +20,37 @@ T.test("the fridges of the catalogue are known, and what is not a fridge is not"
     T.equal(Fridge.shape(nil), nil)
 end)
 
-T.test("E: he walks to it, opens, takes a drink, shuts the door, drinks it, gets a little health and is free", function()
-    local w = world()
+T.test("E: he walks to it, his hand goes to the handle, takes a drink, drinks it, gets a little health and is free", function()
+    local w = world({ model = F04 })
+    w.run(0.3)
+    T.equal(w.hint, "E   Open the fridge") T.equal(w.more, "G   Take: a cold soda")
+    w.press()
+    T.equal(w.hint, "Backspace - Stop")
+    local began, handed, lit_after, hand_shut = w.t, nil, nil, nil
+    w.until_(function()
+        if w.hand then handed = handed or w.t end
+        if w.stage() == "use" then lit_after = lit_after or w.lights hand_shut = w.hand end
+        return w.stage() == nil
+    end)
+    -- The handle of 04a is on his right: he stands so that his right hand is before it, and the middle of him before the door.
+    T.near(w.x, 0.16, 0.01) T.near(w.y, -0.71 - Fridge.BEFORE, 0.01) T.near(w.h, 0, 1e-6)
+    T.equal(table.concat(w.started, " "), "hand/r_hand_sweep hand/r_hand_sweep can_jason/chug_c")
+    T.equal(#w.doors, 0) T.equal(table.concat(w.sounds, " "), "open close")
+    T.equal(hand_shut, "prop_am_drinkable_ecola_can_01a_open")
+    T.truthy(handed and handed - began < 2.5, "in his hand after " .. tostring(handed and handed - began))
+    T.truthy(w.lights > 20) T.equal(w.lights, lit_after)
+    T.equal(w.hp, 110) T.equal(w.healed, 1)
+    w.run(1) w.free()
+    for _, s in ipairs({ "BEGIN|prop_am_fridge_04a|soda|walk=", "WAY|hand|r_hand_sweep", "WAY|can_jason|chug_c", "|in his hand", "|soda|done" }) do T.truthy(w.has(s), s) end
+    -- Another fridge has its handle on his left, and one with two doors in the middle.
+    for m, x in pairs({ prop_am_fridge_01a = -0.34, [F03] = 0 }) do
+        w = world({ model = m }) w.press() w.run(2)
+        T.near(w.x, x, 0.01, m)
+    end
+end)
+
+T.test("with the clips made for that model: from where they were made, with their door", function()
+    local w = world({ made = true })
     w.run(0.3)
     T.equal(w.hint, "E   Open the fridge") T.equal(w.more, "G   Take: a cold soda")
     T.truthy(w.at[3] > 10.5 and w.fridge:has_key())
@@ -101,7 +61,7 @@ T.test("E: he walks to it, opens, takes a drink, shuts the door, drinks it, gets
         if w.stage() == "use" then lit_after = lit_after or w.lights hand_shut = w.hand end
         return w.stage() == nil
     end)
-    T.near(w.x, 0, 0.01) T.near(w.y, -0.97 - Fridge.BEFORE, 0.01)
+    T.near(w.x, -0.38, 0.01) T.near(w.y, -0.97 - 0.69, 0.01)
     T.equal(table.concat(w.started, " "), "hot1b/enter_rf hot1b/base_drink hot1b/exit can_jason/chug_c")
     T.equal(table.concat(w.doors, " "), "enter_rf_fridge base_drink_fridge exit_fridge")
     T.equal(hand_shut, "prop_am_drinkable_ecola_can_01a_open")
@@ -123,7 +83,7 @@ T.test("G changes what he takes, and each thing has its own way of being eaten",
         T.equal(w.more, "G   Take: " .. Fridge.ITEMS[n + 1].title)
         w.press()
         w.until_(function() return w.stage() == nil end)
-        table.insert(seen, w.started[4])
+        table.insert(seen, w.started[3])
         T.truthy(w.has("|" .. Fridge.ITEMS[n + 1].key .. "|done"))
         w.run(1) w.free()
     end
@@ -136,15 +96,42 @@ T.test("Lucia has her own clips, and somebody else the common ones", function()
         w.who = who
         w.press()
         w.until_(function() return w.stage() == nil end)
-        T.equal(w.started[4], first)
+        T.equal(w.started[3], first)
     end
 end)
 
+T.test("a pose that carries him into the fridge is cut, he is put back, and he has his drink all the same", function()
+    for _, made in ipairs({ true, false }) do
+        for _, clip in ipairs(made and { "enter_rf", "base_drink", "exit", "chug_c" } or { "r_hand_sweep", "chug_c" }) do
+            local w = world({ made = made, into = { [clip] = true } })
+            w.press()
+            local held
+            w.until_(function() held = held or w.hand return w.stage() == nil end)
+            T.truthy(w.has("|carries him|"), clip) T.truthy(w.has("|soda|done"), clip) T.truthy(held, clip)
+            T.truthy(w.nearest > 0.25, clip .. " " .. w.nearest)
+            T.near(w.y, -0.97 - (made and 0.69 or Fridge.BEFORE), 0.02, clip)
+            w.run(1) w.free(clip)
+        end
+    end
+end)
+
+T.test("he cannot be brought to his place: he does it from where he stands, and the time is counted", function()
+    local w = world({ model = F04, stuck = true })
+    w.press()
+    T.truthy(w.until_(function() return w.stage() == nil end, 15))
+    T.truthy(w.has("SHORT|") and w.has("|soda|done")) T.equal(w.healed, 1)
+    w.run(1) w.free()
+    -- Hit while he is at it: the log says how much, and how near he was.
+    w = world({ model = F04 })
+    w.press() w.run(1.5) w.hp = 90 w.run(0.1)
+    T.truthy(w.has("HURT|100.0 to 90.0|side=0.16|gap=0.55"), table.concat(w.lines, " / ")) w.run(1) w.free()
+end)
+
 T.test("clips the game refuses: the next ones, and with none he still has his drink", function()
-    local w = world({ takes = function(n) return n == "reach" or n == "stand_drink" end })
+    local w = world({ made = true, takes = function(n) return n == "hand" or n == "stand_drink" end })
     w.press()
     w.until_(function() return w.stage() == nil end)
-    T.truthy(w.has("REFUSED|hot1b|not played") and w.has("REFUSED|tall") and w.has("WAY|reach") and w.has("WAY|stand_drink"))
+    T.truthy(w.has("REFUSED|hot1b|not played") and w.has("WAY|hand") and w.has("WAY|stand_drink"))
     T.truthy(w.has("|done"))
     w.run(1) w.free()
     w = world({ takes = function() return false end })
@@ -160,7 +147,7 @@ T.test("clips the game refuses: the next ones, and with none he still has his dr
     w = world({ never_loads = true })
     w.press()
     T.truthy(w.until_(function() return w.stage() == nil end))
-    T.truthy(w.has("REFUSED|hot1b|not loaded"))
+    T.truthy(w.has("REFUSED|hand|not loaded"))
     w.run(1) w.free()
 end)
 
@@ -193,12 +180,52 @@ T.test("the door: its hinge where no clip was made for the model, and shut when 
     w.until_(function() return w.stage() == nil end)
     T.truthy(w.has("|joint|none") and w.has("|done") and w.lights > 20)
     T.equal(w.widest, nil)
+    -- No clip is asked of a fridge while the clips made for it are off.
+    w = world() w.press() w.run(3) T.equal(#w.doors, 0)
     -- The clip refused by the fridge: the hinge is tried.
-    w = world({ no_door_clip = true, joint = 9 })
+    w = world({ made = true, no_door_clip = true, joint = 9 })
     w.press()
     w.until_(function() return w.stage() == nil end)
     T.truthy(w.has("|clip|refused") and w.widest and w.has("|done"))
     w.run(1) w.free()
+end)
+
+T.test("the leaf turns bit by bit and never touches him: he steps out of its way first, whatever its hinge, and it is shut before he drinks", function()
+    for _, m in ipairs({ F04, F03, HOT, "prop_am_fridge_01a", "prop_am_fridge_half_01b" }) do
+        local s = Fridge.shape(m)
+        local q = s.hinge
+        local far = math.sqrt(q[3] ^ 2 + (s.front - q[2]) ^ 2) + 0.28           -- the end of the leaf, and half a body
+        local w, was, most, opened, shut = world({ model = m, joint = 10 }), 0, 0, nil, nil
+        w.y = -s.front - 0.9
+        w.press()
+        w.until_(function()
+            if w.ratio > 0 then
+                T.truthy(math.sqrt((w.x - q[1]) ^ 2 + (w.y + q[2]) ^ 2) >= far, m .. " touched at " .. w.ratio)
+                opened = opened or w.t
+            end
+            if w.hand and not shut then T.near(w.widest or 0, Fridge.OPEN, 1e-9, m .. ": taken before the door is open") end
+            if w.stage() == "use" then shut = true T.equal(w.ratio, 0, m) end
+            most, was = math.max(most, math.abs(w.ratio - was)), w.ratio
+            return w.stage() == nil
+        end)
+        T.truthy(opened and shut and most <= Fridge.OPEN * 0.05 / 0.5 + 1e-6, m .. " turns by " .. most)
+        T.truthy(-w.y - s.front <= Fridge.BACK and w.nearest > 0.5, m)
+        T.equal(table.concat(w.started, " "), "hand/r_hand_sweep hand/r_hand_sweep hand/r_hand_sweep can_jason/chug_c")
+        T.equal(table.concat(w.sounds, " "), "open close") T.truthy(w.has("|soda|done"))
+        w.run(1) w.free(m)
+    end
+end)
+
+T.test("no room behind him, a step the game refuses, a hinge that is not known: the door stays shut and he takes it all the same", function()
+    local wall = function(x, y, z, x2, y2) if y2 < -0.71 - 0.6 then return x2, -0.71 - 0.6, z end end
+    for name, w in pairs({ wall = world({ model = F04, joint = 10, ray = wall }), stuck = world({ model = F04, joint = 10, stuck = true }),
+        unknown = world({ model = "prop_am_fridge_02a", joint = 10 }) }) do
+        if name == "wall" then w.y = -0.71 - 0.56 elseif name == "stuck" then w.y = -0.71 - 0.5 end
+        w.press()
+        w.until_(function() return w.stage() == nil end)
+        T.equal(w.widest, nil, name) T.truthy(w.has("|soda|done"), name)
+        w.run(1) w.free(name)
+    end
 end)
 
 T.test("whatever stops him, at any moment, gives him back", function()
@@ -208,9 +235,9 @@ T.test("whatever stops him, at any moment, gives him back", function()
         no_player = function(w) w.nobody = true end, gone = function(w) w.pieces = {} end,
     }
     for why, stop in pairs(stops) do
-        for _, at in ipairs({ 1.2, 3, 5.5, 8, 12, 15 }) do
+        for _, at in ipairs({ 0.9, 1.2, 1.5, 2.1, 3, 3.6, 5.5, 8, 12, 15 }) do
             for _, slow in ipairs({ false, true }) do
-                local w = world({ slow = slow, model = at > 6 and HOT or F04, joint = 10 })
+                local w = world({ slow = slow, model = at > 6 and HOT or F04, made = at > 6, joint = 10 })
                 w.press()
                 w.run(at)
                 T.truthy(w.fridge.job, why .. at)
@@ -238,7 +265,7 @@ end)
 
 T.test("a call that fails, any of them, at any moment: he ends free, and nothing raises", function()
     for _, name in ipairs({ "where", "turn", "stand", "well", "health", "heal", "pressed", "fits", "ready", "start", "playing", "stop", "tool", "grip", "drop",
-        "light", "sound", "door_play", "door_playing", "door_joint", "door_turn", "door_shut", "all" }) do
+        "light", "sound", "shift", "door_play", "door_playing", "door_joint", "door_turn", "door_shut", "all" }) do
         for _, at in ipairs({ 0, 1, 4, 7, 10, 14 }) do
             local w = world({ model = at % 2 == 0 and HOT or F04, joint = 10 })
             w.press()
@@ -254,7 +281,7 @@ T.test("a call that fails, any of them, at any moment: he ends free, and nothing
 end)
 
 T.test("what the game does not take back at once is asked again; unload and another save cut everything", function()
-    local w = world()
+    local w = world({ made = true })
     w.press() w.run(9)
     T.truthy(w.hand and w.pose)
     w.broken = { drop = true, stop = true, door_shut = true }
@@ -266,7 +293,7 @@ T.test("what the game does not take back at once is asked again; unload and anot
     w.free()
     for _, how in ipairs({ "unload", "forget" }) do
         for _, at in ipairs({ 1, 4, 9, 14 }) do
-            w = world({ slow = true })
+            w = world({ slow = true, made = true })
             w.press() w.run(at)
             T.truthy(w.fridge.job)
             w.fridge[how](w.fridge)
@@ -357,6 +384,37 @@ local function base()
     T.fake("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "i32", 9)
 end
 
+-- Seen in game on 28 Dec 2026: on 04a the hinge reads 1 when the door is shut, and VCL shut it at 0, wide open.
+T.test("the port: a door is shut where its hinge stood before, whichever end that is, and one that stands in between is left alone", function()
+    local READ, SNAP = "OBJECT::_GET_CURRENT_OBJECT_JOINT_OPEN_RATIO", "OBJECT::_SNAP_OBJECT_JOINT_TO_RATIO"
+    local function asked()
+        local all = T.calls(SNAP, "h,i32,f32")
+        local last = all[#all]
+        return tonumber(last[#last])
+    end
+    for _, end_ in ipairs({ 1, 0 }) do
+        base()
+        local P = Port.new(view())
+        T.fake("OBJECT::_HAS_ENTITY_OBJECT_JOINT", "b", true)
+        T.fake(READ, "f32", end_)
+        T.equal(P.door_joint(H(5)), 9)
+        T.equal(P.door_ratio(H(5), 9), 0)
+        P.door_turn(H(5), 9, 0.75)
+        T.equal(asked(), end_ == 1 and 0.25 or 0.75)
+        T.fake(READ, "f32", end_ == 1 and 0.25 or 0.75)
+        T.equal(P.door_ratio(H(5), 9), 0.75)
+        T.equal(P.door_shut({ kind = "joint", e = H(5), joint = 9 }), false)      -- it still reads open
+        T.equal(asked(), end_)
+        T.fake(READ, "f32", end_)
+        T.equal(P.door_shut({ kind = "joint", e = H(5), joint = 9 }), true)
+        T.equal(asked(), end_)
+    end
+    base()
+    T.fake("OBJECT::_HAS_ENTITY_OBJECT_JOINT", "b", true)
+    T.fake(READ, "f32", 0.4)
+    T.equal(Port.new(view()).door_joint(H(5)), nil)
+end)
+
 T.test("the port: the door by a clip and by its hinge, shut again, and nothing asked of a fridge that is gone", function()
     base()
     local v = view()
@@ -370,8 +428,6 @@ T.test("the port: the door by a clip and by its hinge, shut again, and nothing a
     T.assert_called("ENTITY::STOP_ENTITY_ANIM", 1)
     T.equal(P.door_joint(H(5)), nil)                   -- the game says there is no hinge
     T.fake("OBJECT::_HAS_ENTITY_OBJECT_JOINT", "b", true)
-    T.equal(P.door_joint(H(5)), nil)                   -- off as delivered
-    Port.JOINT = true
     T.equal(P.door_joint(H(5)), 9)
     P.door_turn(H(5), 9, 0.2) P.door_turn(H(5), 9, 0.4)
     T.assert_called("OBJECT::_UNLATCH_OBJECT_JOINT", 1)
@@ -379,13 +435,22 @@ T.test("the port: the door by a clip and by its hinge, shut again, and nothing a
     T.equal(P.door_shut({ kind = "joint", e = H(5), joint = 9 }), true)
     T.assert_called("OBJECT::_LATCH_OBJECT_JOINT", 1)
     T.assert_called("OBJECT::_SNAP_OBJECT_JOINT_TO_RATIO", 3)
+    -- Still open when it is read after that: not done, and asked again with its latch off.
+    P.door_turn(H(5), 9, 0.4)
+    T.fake("OBJECT::_GET_CURRENT_OBJECT_JOINT_OPEN_RATIO", "f32", 0.4)
+    T.equal(P.door_shut({ kind = "joint", e = H(5), joint = 9 }), false)
+    T.fake("OBJECT::_GET_CURRENT_OBJECT_JOINT_OPEN_RATIO", "f32", 0)
+    T.equal(P.door_shut({ kind = "joint", e = H(5), joint = 9 }), true)
+    T.assert_called("OBJECT::_UNLATCH_OBJECT_JOINT", 3)
+    T.assert_called("OBJECT::_SNAP_OBJECT_JOINT_TO_RATIO", 6)
     v.gone = true
     T.equal(P.door_play(d.e, d.dict, d.clip), false) T.equal(P.door_joint(H(5)), nil) T.equal(P.door_turn(H(5), 9, 0.4), false) T.equal(P.door_shut(d), true)
     T.assert_called("TASK::PLAY_ENTITY_SCRIPTED_ANIM", 1)
-    T.assert_called("OBJECT::_SNAP_OBJECT_JOINT_TO_RATIO", 3)
+    T.assert_called("OBJECT::_SNAP_OBJECT_JOINT_TO_RATIO", 6)
     v.gone = false
-    Port.JOINT = false
+    Port.JOINT = false                                  -- the switch that keeps every door shut
     T.equal(P.door_joint(H(5)), nil)
+    Port.JOINT = true
     T.reset()
 end)
 

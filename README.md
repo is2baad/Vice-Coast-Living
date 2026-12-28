@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.0-ff3d8b" alt="Version 0.1.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.1-ff3d8b" alt="Version 0.1.1"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-7a3cff" alt="Windows 10 or 11"></a>
-  <a href="docs/VISE-COMPATIBILITY.md"><img src="https://img.shields.io/badge/VISE-0.9.7%2B%20%C2%B7%20tested%20on%200.9.7%20%26%201.1.0-2fc9ba" alt="VISE 0.9.7+, tested on 0.9.7 and 1.1.0"></a>
+  <a href="docs/VISE-COMPATIBILITY.md"><img src="https://img.shields.io/badge/VISE-0.9.7%2B%20%C2%B7%20tested%20on%200.9.7,%201.1.0%20%26%201.2.0-2fc9ba" alt="VISE 0.9.7+, tested on 0.9.7, 1.1.0 and 1.2.0"></a>
   <a href="#faq"><img src="https://img.shields.io/badge/story%20mode-only-ff9a4d" alt="Story mode only"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-4b2a7b" alt="License: GPL 3.0 or later"></a>
 </p>
@@ -70,7 +70,7 @@ Repaint a wall with the mouse in your hand and the roller on the screen. Tighten
 
 Applicants come with a job, an income, an offer and a reputation. Rent arrives while you play. So do the messages: a leak, a request for a new colour, a late payment, sometimes a real argument. Look after them and they stay. Ignore them and they leave, or worse.
 
-### Everything in 0.1.0
+### Everything in 0.1.1
 
 | | |
 |---|---|
@@ -93,9 +93,9 @@ Homes, furniture and leases are kept in your story save and come back after a re
 
 | | File | For whom |
 |---|---|---|
-| **Recommended** | [`VCL-Setup.exe`](https://github.com/is2baad/Vice-Coast-Living/releases/download/v0.1.0/VCL-Setup.exe) | Installs VCL Desktop, which puts the mod in your game |
-| Portable | [`VCL-Desktop-Portable.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/download/v0.1.0/VCL-Desktop-Portable.zip) | The same application, with nothing to install: extract it, start `VCL.exe` |
-| Manual | [`Vice-Coast-Living-0.1.0.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/download/v0.1.0/Vice-Coast-Living-0.1.0.zip) | No application: scripts you can read, and the Studio in your browser |
+| **Recommended** | [`VCL-Setup.exe`](https://github.com/is2baad/Vice-Coast-Living/releases/latest/download/VCL-Setup.exe) | Installs VCL Desktop, which puts the mod in your game |
+| Portable | [`VCL-Desktop-Portable.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest/download/VCL-Desktop-Portable.zip) | The same application, with nothing to install: extract it, start `VCL.exe` |
+| Manual | [`Vice-Coast-Living-0.1.1.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest) | No application: scripts you can read, and the Studio in your browser |
 
 > **The two applications are not signed**, so Windows will probably warn you. Before you go on, compare the file with the SHA-256 written on the release page: `Get-FileHash .\VCL-Setup.exe` in PowerShell. If the numbers differ, delete the file. Never turn your antivirus off.
 
@@ -110,7 +110,7 @@ Homes, furniture and leases are kept in your story save and come back after a re
 | What | | Notes |
 |---|---|---|
 | Grand Theft Auto VI, story mode | Required | Your own copy. VCL was made on build 1.0.2.1. At the date of this version the game has no official PC version: VCL does not provide the game and gives no help with getting or running it |
-| [VISE](https://github.com/letilav0/VISE/releases) 0.9.7 or later | Required | The script extender VCL runs on, by letilav0. Install it first, with its own instructions. Played with [0.9.7](https://github.com/letilav0/VISE/releases/tag/v0.9.7) and [1.1.0](https://github.com/letilav0/VISE/releases/tag/v1.1.0) |
+| [VISE](https://github.com/letilav0/VISE/releases) 0.9.7 or later | Required | The script extender VCL runs on, by letilav0. Install it first, with its own instructions. Played with [0.9.7](https://github.com/letilav0/VISE/releases/tag/v0.9.7), [1.1.0](https://github.com/letilav0/VISE/releases/tag/v1.1.0) and [1.2.0](https://github.com/letilav0/VISE/releases/tag/v1.2.0) |
 | Windows 10 or 11, 64 bits | Required for VCL Desktop | Tried on Windows 11 only |
 | [WebView2](https://developer.microsoft.com/microsoft-edge/webview2) | Required for VCL Desktop | A part of Windows 11, and of most Windows 10 computers. The installer tells you if it is missing |
 | A recent desktop browser | Manual version only | For the Studio. Tested on Chrome |
@@ -124,7 +124,7 @@ Homes, furniture and leases are kept in your story save and come back after a re
 | | Played | Tested outside the game only | Not tried |
 |---|---|---|---|
 | Game | Build 1.0.2.1, story mode | - | Any other build |
-| VISE | 0.9.7. 1.1.0 with a pretend balance | 0.9.8, 0.9.10, 1.0.1 | 0.9.9, 1.0.0, 1.2.0 and later. Before 0.9.7: refused |
+| VISE | 0.9.7. 1.1.0 with a pretend balance. 1.2.0 with a pretend balance, and one purchase with the game's bank in a copy of a save | 0.9.8, 0.9.10, 1.0.1 | 0.9.9, 1.0.0, and anything after 1.2.0. Before 0.9.7: refused |
 | Windows | 11 | - | 10 |
 | Controls | Keyboard and mouse | - | Gamepad |
 
@@ -202,7 +202,7 @@ For a home you already own, go in once, save and close the game. The Studio then
 |---|---|
 | `M` | The app, on the tablet |
 | `O` | The side menu: the same pages, and the furniture |
-| `E` | Go in or out, and use what is in front of you |
+| `E` | Go in or out, and use what is in front of you. While a door waits for you to step aside: leave it open |
 | `G` | The second choice: another channel, another colour |
 | Backspace | Go back, or stop a work |
 | `Ctrl+Z` | Undo, in Edit mode and in the Studio |
@@ -223,43 +223,45 @@ The Studio draws furniture as simplified shapes with the right size, because the
 
 ## Known issues
 
-This is a first release. These are the faults you are most likely to meet:
+This is an early version. What 0.1.1 repaired is no longer in this list: see [CHANGELOG.md](CHANGELOG.md). These are the faults you can still meet:
 
 | | What happens |
 |---|---|
-| **Fridge** | The character walks partly into it and does not take what you chose. Seen with a cola and with a sandwich |
-| **Window blinds** | They go up and down as they should, but the character drops to the floor and gets up again during the gesture |
-| **Interior doors** | In some layouts a door is missing or does not work. VCL leaves a door out, and the way open, when furniture or a wall would keep it from opening. **Check** in the Studio shows those. If nothing is in the way, please report it |
-| **Television** | The picture is laid over the screen. When you turn the camera it can shift, or disappear from some angles |
-| **Kitchen tap** | The repair can take place about one metre away from the tap |
-| **Tenants in person** | Somebody who should come to see you does not always appear |
+| **Minimap** | It stays visible behind the tablet. Harmless |
+| **Television** | One picture at a time: several sets near you show the same channel, or the farther one stays dark |
+| **Fridge** | On a few models the door stays closed, and the hand can pass above a low one |
+| **Gestures** | Seen on one computer, with keyboard and mouse. A few can still look a little off, depending on the furniture around |
+| **Tenants in person** | Somebody who should come to see you does not always appear. VCL now asks again; the cause is not known |
+| **A home that does not load** | Seen by one player: floor pieces were missing. VCL now puts them back, or puts you back at the door; the cause is not known |
 
 And the limits that matter before you start:
 
 - Homes at doors are private rooms placed elsewhere in the world. You go in through a door that opens or a short fade, and **one of them stands at a time**.
 - All your homes share the room in your save: about 900 to 1,500 pieces of furniture in total. VCL tells you before you pay.
 - Most of the 240 street addresses and 167 buildings were found by computation and never visited. A door can be missing: take another one.
+- An inner door is left out, and the way open, when furniture or a wall would keep it from turning. **Check** in the Studio shows those.
 - One level per home. English only.
 
 The full list is in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
 
 ## What's next
 
-No dates, and no promises. What is listed here is **not** in 0.1.0.
+No dates, and no promises. What is listed here is **not** in 0.1.1.
 
 | | Status | |
 |---|---|---|
-| **Fixes** | Next | The fridge, the blinds, the television, interior doors, performance, and what you report |
+| **Garages** | In development | Buy the driveway of a home you own, leave your car there and find it again after a restart, with its colours, its rims and its plate. It works in my development builds, for three homes |
+| **Grab & Pay** | Planned, after the garages | Walk into a store, look at the shelves, take what you want and pay at the counter |
+| **Fixes** | All the time | The minimap behind the tablet, fridge gestures, performance, and what you report |
 | **Live Editing** | In development | Change a home in the Studio and see it change in the running game. It works in my development builds and needs more testing |
 | **VCL Runtime** | In development | A dedicated runtime for VCL, for greater control over storage, better use of resources, a closer link with the Studio and more ambitious gameplay. It is derived from VISE, under its MIT licence and with its credits |
 | **A harder economy** | In development | Homes and works that cost more, so that a penthouse is something to earn |
 | **Extended storage** | Experimental | More homes, and richer interiors, than a save can hold today |
 | **Inside the towers** | Experimental | An apartment that really stands in the empty floors of a building, like the one that started all this |
-| **Grab & Pay** | Planned | Walk into a store, look at the shelves, take what you want and pay at the counter |
 | **Community creations** | Planned | A place to find and share homes. Today you can already exchange `.vcl` files |
 | **Immersion** | Planned | More furniture to use, everyday activities, better gestures, smoother ways in and out |
-| **VCL Desktop improvements** | Planned | A signed application, a lighter 3D view |
-| **Controls and languages** | Planned | Gamepad, other keys for `M` and `O`, the other character, translations |
+| **VCL Desktop improvements** | Planned | A signed application |
+| **Controls and languages** | Planned | Gamepad, other keys for `M` and `O`, every gesture with both characters, translations |
 
 The order can change with what players tell me: [ROADMAP.md](ROADMAP.md).
 

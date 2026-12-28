@@ -120,7 +120,7 @@ try {
     }
     if ($Part -eq 3) {
     # ---- the version of VISE ----
-    foreach ($case in @('', 'could not be read', 0), @('1.0.0', 'was not tried in the game with VISE 1.0.0', 0), @('1.2', 'was not tried in the game', 0), @('1.1.0', 'VCL 0.1.0 is installed', 0), @('0.10.0-beta.2', 'was not tried in the game', 0), @('0.9.6', 'too old', 1), @('soon', 'could not be read', 0)) {
+    foreach ($case in @('', 'could not be read', 0), @('1.0.0', 'was not tried in the game with VISE 1.0.0', 0), @('1.3', 'was not tried in the game', 0), @('1.2', 'VCL 0.1.1 is installed', 0), @('1.2.0', 'VCL 0.1.1 is installed', 0), @('1.1.0', 'VCL 0.1.1 is installed', 0), @('0.10.0-beta.2', 'was not tried in the game', 0), @('0.9.6', 'too old', 1), @('soon', 'could not be read', 0)) {
         $v = New-Game ("vise [$($case[0])]") $case[0]
         $out = Run -Target $v
         Check "VISE '$($case[0])': $($case[1])" ($code -eq $case[2] -and $out -match $case[1] -and (Test-Path -LiteralPath "$v\scripts\vcl.luau") -eq ($case[2] -eq 0))

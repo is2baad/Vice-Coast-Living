@@ -142,7 +142,7 @@ end
 
 -- WISHES AND RENT ---------------------------------------------------------------------------------------------
 local ANSWERS = {
-    accept = "Agreed. Now order the work: the new rent starts once it is done.", refuse = "The answer is no.", think = "Your tenant wants to think about it.",
+    accept = "Agreed. Now order it under Estate, Renovations. The new rent starts once it is done.", refuse = "The answer is no.", think = "Your tenant wants to think about it.",
     drop = "Your tenant gives up the idea.",
 }
 
@@ -196,7 +196,7 @@ function Pages:deal_page(c, id, w)
     end
     rows[#rows + 1] = UI.action("Agree, same rent", function()
         local answer, code = T:propose(id, rent)
-        c.done(answer == "accept" and "Agreed at the same rent. Now order the work." or ANSWERS[answer] or talk_say(code))
+        c.done(answer == "accept" and "Agreed at the same rent. Now order it under Estate, Renovations." or ANSWERS[answer] or talk_say(code))
     end)
     rows[#rows + 1] = UI.action("Not now", function()
         local ok, code = T:postpone(id)
@@ -250,7 +250,7 @@ function Pages:work_page(c, id, a)
             local label = a.kind == "piece" and "Buy it, " or "Do it myself, "
             rows[#rows + 1] = UI.action(label .. money(cost.self), function()
                 ask(c, a.kind == "piece" and "Buy the piece?" or "Buy the materials?", self:_home(c, id) .. "\n" .. money(cost.self) .. " from BuckMe.", function()
-                    local ok, code = L:start(id)
+                    local ok, code = L:start(id, cost.self)
                     if ok then c.gps(id, self:_home(c, id)) end
                     c.done(ok and (a.kind == "piece" and "Delivered. Go in and place it where you like." or "The paint is there. Go in and press E at a wall.")
                         or Letting.say(code))
@@ -260,7 +260,7 @@ function Pages:work_page(c, id, a)
         if cost.pro then
             rows[#rows + 1] = UI.action("Send a contractor, " .. money(cost.pro), function()
                 ask(c, "Send a contractor?", self:_home(c, id) .. "\n" .. money(cost.pro) .. " from BuckMe, about " .. days(math.max(1, math.ceil(cost.days or 1))) .. ".", function()
-                    local ok, code = L:hire(id)
+                    local ok, code = L:hire(id, cost.pro)
                     c.done(ok and "The builders start today." or Letting.say(code))
                 end)
             end)
@@ -301,7 +301,7 @@ function Pages:own_page(c, id)
                 if cost and cost.self then
                     rows[#rows + 1] = c.UI.action("Paint it " .. string.lower(k[2]) .. " myself, " .. money(cost.self), function()
                         ask(c, "Buy the paint?", self:_home(c, id) .. "\n" .. money(cost.self) .. " from BuckMe.", function()
-                            local ok, code = L:paint_by_hand(id, k[1], 0)
+                            local ok, code = L:paint_by_hand(id, k[1], 0, cost.self)
                             c.done(ok and "The paint is there. Go in and press E at a wall." or Letting.say(code))
                         end)
                     end)
@@ -358,18 +358,7 @@ function Pages:tenant_page(c, t)
     local UI, rows, id = c.UI, {}, t.id
     local lease, p = self.rentals:status(id), t.person or t
     if not lease then return nil end
-    self:conflict_rows(c, id, rows)
-    rows[#rows + 1] = UI.info("Home", self:_home(c, id))
-    rows[#rows + 1] = UI.info("Who", (p.age and (p.age .. ", ") or "") .. tostring(p.job or "-") .. ((p.household or 1) > 1 and (", household of " .. p.household) or ""))
-    if p.income then rows[#rows + 1] = UI.info("Income a month", money(p.income)) end
-    rows[#rows + 1] = UI.info("Rent", money(lease.rent) .. " every " .. math.floor(self.rentals.PERIOD / 60) .. " min of play")
-    rows[#rows + 1] = UI.info("Next rent", lease.paused and "On hold: a repair is waiting" or ("in " .. minutes(lease.left)))
-    rows[#rows + 1] = UI.info("Rents paid", lease.count .. ", " .. money(lease.earned))
-    rows[#rows + 1] = UI.info("Likes the home", mood(lease.satisfaction))
-    rows[#rows + 1] = UI.info("Trust", mood(t.trust))
-    rows[#rows + 1] = UI.info("Respect", mood(t.respect))
-    rows[#rows + 1] = UI.info("Anger", math.floor((t.anger or 0) + 0.5) .. " / 100")
-    if t.risk then rows[#rows + 1] = UI.info("May leave", t.risk >= 60 and "Likely" or t.risk >= 30 and "Possible" or "Unlikely") end
+    self:conflict_rows(c, id, rows)         -- what can be done comes first: a page opens at its top
     local held = lease.held or 0
     if held > 0 then rows[#rows + 1] = UI.info("Late rent", money(held) .. ", promised in " .. minutes(lease.held_for)) end
     if lease.owed > held then rows[#rows + 1] = UI.info("Rent waiting (BuckMe full)", money(lease.owed - held)) end
@@ -387,6 +376,17 @@ function Pages:tenant_page(c, t)
             c.done(ok and "You are expected. The GPS is set." or Letting.say(code))
         end)
     end
+    rows[#rows + 1] = UI.info("Home", self:_home(c, id))
+    rows[#rows + 1] = UI.info("Who", (p.age and (p.age .. ", ") or "") .. tostring(p.job or "-") .. ((p.household or 1) > 1 and (", household of " .. p.household) or ""))
+    if p.income then rows[#rows + 1] = UI.info("Income a month", money(p.income)) end
+    rows[#rows + 1] = UI.info("Rent", money(lease.rent) .. " every " .. math.floor(self.rentals.PERIOD / 60) .. " min of play")
+    rows[#rows + 1] = UI.info("Next rent", lease.paused and "On hold: a repair is waiting" or ("in " .. minutes(lease.left)))
+    rows[#rows + 1] = UI.info("Rents paid", lease.count .. ", " .. money(lease.earned))
+    rows[#rows + 1] = UI.info("Likes the home", mood(lease.satisfaction))
+    rows[#rows + 1] = UI.info("Trust", mood(t.trust))
+    rows[#rows + 1] = UI.info("Respect", mood(t.respect))
+    rows[#rows + 1] = UI.info("Anger", math.floor((t.anger or 0) + 0.5) .. " / 100")
+    if t.risk then rows[#rows + 1] = UI.info("May leave", t.risk >= 60 and "Likely" or t.risk >= 30 and "Possible" or "Unlikely") end
     if type(t.history) == "table" and #t.history > 0 then
         local past = {}
         for _, h in ipairs(t.history) do past[#past + 1] = UI.info(tostring(h.label or "Event"), tostring(h.value or h.text or "")) end
@@ -462,8 +462,23 @@ function Pages:inbox(c)
         rows[#rows + 1] = c.tag(c.UI.submenu(tostring(m.name) .. " - " .. tostring(m.home), c.UI.menu(tostring(m.name), sub)), "message",
             { key = "talk:" .. tostring(m.key), title = tostring(m.name), home = tostring(m.home), note = (Talk.EVENTS[m.event] or {}).label, severity = m.severity or 1, tenant = m.name })
     end
-    for _, it in ipairs(self.incidents:list()) do rows[#rows + 1] = self:repair_page(c, it) end
-    return rows
+    -- What still waits for the owner comes first, the most serious on top; a repair already under way comes last.
+    -- Seen in game on 28 Dec 2026: an urgent water leak stood below three read-and-forget messages.
+    local waiting, under_way = {}, {}
+    for i, it in ipairs(self.incidents:list()) do
+        local to = it.state == "booked" and under_way or waiting
+        to[#to + 1] = { it = it, i = i }
+    end
+    table.sort(waiting, function(a, b)
+        local x, y = a.it.severity or 1, b.it.severity or 1
+        if x ~= y then return x > y end
+        return a.i < b.i
+    end)
+    local out = {}
+    for _, w in ipairs(waiting) do out[#out + 1] = self:repair_page(c, w.it) end
+    for _, r in ipairs(rows) do out[#out + 1] = r end
+    for _, w in ipairs(under_way) do out[#out + 1] = self:repair_page(c, w.it) end
+    return out
 end
 
 -- MONEY -------------------------------------------------------------------------------------------------------

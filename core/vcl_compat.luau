@@ -14,8 +14,8 @@
 
 local Compat = {}
 
--- The version VCL is made on. Also played, on 27 Dec 2026: 1.1.0; but nothing tells it from the ones after it, so the note is
--- given there too, and names both. VISE does not tell its version, so it is known by what it does NOT have yet:
+-- The version VCL is made on. Also played: 1.1.0 (27 Dec 2026) and 1.2.0 (28 Dec); but nothing tells them from the ones after,
+-- so the note is given there too, and names the three. VISE does not tell its version, so it is known by what it does NOT have yet:
 -- the first mark found, from the newest, tells the age of the host.
 Compat.TESTED = "0.9.7"
 Compat.PLUGIN = "0.2.0"
@@ -123,7 +123,7 @@ end
 Compat.SAY = {
     missing = "Vice Coast Living is off: this VISE lacks something it needs. Homes and money are untouched.",
     game = "Vice Coast Living is off: VISE does not know this version of the game. Homes and money are untouched.",
-    untested = "Vice Coast Living was played with VISE 0.9.7 and 1.1.0. With another version, keep a copy of your save.",
+    untested = "Vice Coast Living was played with VISE 0.9.7, 1.1.0 and 1.2.0. With another version, keep a copy of your save.",
     bank = "Homes cannot be bought or sold: this VISE cannot reach your bank account.",
 }
 

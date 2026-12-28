@@ -169,3 +169,43 @@ T.test("a handle the game gave to an object of its own, far away, is not deleted
     T.equal(s.w.count(), 1)
     T.truthy(s.w.objects[first] ~= nil)
 end)
+
+T.test("the work of a tick that VISE stopped for good goes on in a spare handler", function()
+    local handlers, said, done, fail = {}, {}, 0, false
+    Memory.kept({ on_tick = function(fn) handlers[#handlers + 1] = fn end, log = function(t) said[#said + 1] = t end,
+        run = function(dt) if fail then error("too long") end done = done + dt end })
+    T.equal(#handlers, Memory.MOST + 1)                         -- all of them asked for at the start: later VISE refuses
+    -- As VISE does: a handler that raises is never called again.
+    local function tick(n)
+        for _ = 1, n do
+            for i = 1, #handlers do if handlers[i] and not pcall(handlers[i], 1) then handlers[i] = false end end
+        end
+    end
+    tick(100)
+    T.equal(done, 100)                                          -- once a tick, whatever the number of handlers
+    T.equal(#said, 0)
+    for n = 1, Memory.MOST do
+        fail = true
+        tick(1)
+        fail = false
+        local before = done
+        tick(Memory.STILL - 2)
+        T.equal(done, before)                                   -- a short pause is not a stop
+        tick(6)
+        T.truthy(done > before)
+        T.equal(#said, n)
+        T.truthy(said[n]:find("goes on|" .. n .. " of " .. Memory.MOST, 1, true))
+    end
+    fail = true
+    tick(1)
+    fail = false
+    local before = done
+    tick(500)
+    T.equal(done, before)                                       -- the last one is not replaced
+    T.equal(#said, Memory.MOST)
+end)
+
+T.test("VCL keeps room for the handlers of others: VISE takes 8 for a script", function()
+    -- the entry: the work and its spare, the guard of the tablet, its model, the people, the cinema
+    T.truthy(Memory.MOST + 1 + 4 <= 6)
+end)

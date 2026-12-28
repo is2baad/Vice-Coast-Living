@@ -14,6 +14,11 @@ test('every home sold has its file, and the file says what the plan says (else: 
   assert.deepEqual(files.sort(), Object.keys(B.HOMES).sort());
 });
 
+test('the plans the game tests open every door of are the plans of the Studio (else: node tools/build_door_plans.js)', () => {
+  const D = require(path.join(root, 'tools', 'build_door_plans.js'));
+  assert.equal(fs.readFileSync(D.where, 'utf8').replace(/\r\n/g, '\n'), D.file());
+});
+
 test('its size and its number of pieces are those of the list the player reads', () => {
   for (const r of table) {
     const [plan, density] = B.HOMES[r[0]], sent = P.toRemote(P.Plans.make(plan, '', true, density), 'remote.0', 'x');

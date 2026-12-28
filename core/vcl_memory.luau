@@ -55,4 +55,32 @@ function Log:tick(dt)
     if self.left <= 0 then line(self, used) end
 end
 
+-- KEPT RUNNING. A tick that needs more steps than VISE allows (120 000), or an error nobody caught, stops its handler for good:
+-- the rest of VCL would stay on the screen, dead, until the script is loaded again. VISE takes handlers only while the script
+-- starts, and 8 at most for a script: so a spare one is there from the start, which only watches, and does the work itself once
+-- the first has stopped. MOST spares, one after the other: what fails each time is not tried for ever.
+-- o.run(dt): the work of a tick ; o.on_tick(fn): vise.on_tick ; o.log(text)
+M.STILL = 60                -- ticks without the work before it is said to be stopped
+M.MOST = 1
+function M.kept(o)
+    local at, beat, seen, still = 0, 0, 0, 0
+    for i = 0, M.MOST do
+        o.on_tick(function(dt)
+            if at == i then
+                beat = beat + 1
+                return o.run(dt)
+            end
+            if at ~= i - 1 then return end              -- each one watches the one before it
+            if beat ~= seen then
+                seen, still = beat, 0
+                return
+            end
+            still = still + 1
+            if still < M.STILL then return end
+            at, still = i, 0
+            o.log("VCL|CORE|STOPPED|goes on|" .. i .. " of " .. M.MOST)
+        end)
+    end
+end
+
 return M

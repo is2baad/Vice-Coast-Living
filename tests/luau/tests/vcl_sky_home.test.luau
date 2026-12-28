@@ -124,7 +124,7 @@ T.test("the lamps of a home with windows are stronger by day; without windows, o
         local night, n = {}, 0
         for e, i in pairs(lit) do night[e] = i n = n + 1 end
         T.truthy(n > 0, "lamps")
-        local function all(factor, say) for e, i in pairs(night) do T.truthy(near(lit[e], i * (factor and Lighting.stronger(w.objects[e].m, 1, 30) or 1), 0.1), say .. ": " .. lit[e] .. " for " .. i) end end
+        local function all(factor, say) for e, i in pairs(night) do T.truthy(near(lit[e], i * (factor and Lighting.stronger(w.objects[e].m, 1, 30, Lighting.share(case[1])) or 1), 0.1), say .. ": " .. lit[e] .. " for " .. i) end end
         hour = 13 w.run(2) all(case[2], "noon")
         hour = 23 w.run(2) all(false, "night again")
         hour = 13 w.run(2)

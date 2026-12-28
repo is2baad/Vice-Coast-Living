@@ -37,6 +37,8 @@ Repairs that wait, promises not kept or refusals add up. A conflict has four lev
 at the worst it can end in a fist fight or an ambush by friends, one of whom may be armed. You are warned before. **Talk it over**, **Offer money**, **Promise the
 repairs**, **Lower the rent** or **End the lease**. A tenant who no longer likes the home leaves.
 
+Somebody should have come and you see nobody? The game does not always bring them. Stay in the home: VCL asks again by itself.
+
 You do not want fights? `M` > **Settings** > **Hostile events**: off.
 
 ## Get the home back

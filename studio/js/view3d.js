@@ -160,7 +160,7 @@
     function swing(s, open) {
       if (!s.d.usable) return;
       s.open = open; s.from = open && state.mode === 'walk' ? [state.walk.x, state.walk.y] : null;
-      s.t.go(open ? D.openAngle(s.d, s.from) : 0, calm()); stand(s);
+      s.t.go(open ? D.openAngle(s.d, s.from) : 0, calm()); stand(s); wake();
     }
     // One door the other way; without a key, all of them: open, or closed when they all are open. Returns how many swing.
     function doors(key) {
@@ -178,6 +178,7 @@
     }
     // The outline of each selected piece: its own box, turned with it.
     function marked() {
+      wake();
       scene.remove(marks); dispose(marks);
       marks = new THREE.Group();
       for (const it of api.getDoc().items) {
@@ -251,6 +252,7 @@
 
     // Everything that stands for an item is put where the document says it is.
     function follow() {
+      wake();
       tagTurn++;
       const byId = new Map(api.getDoc().items.map((it) => [it.id, it]));
       const put = (node, it) => { node.position.set(it.x, it.z, -it.y); node.rotation.y = P.rad(it.angle || 0); };
@@ -260,6 +262,7 @@
     }
 
     function rebuild() {
+      wake();
       scene.remove(world); dispose(world);
       world = new THREE.Group();
       itemNodes = new Map(); lamps = new Map(); hits = []; sides = []; partitions = new Map(); before = swings; swings = new Map(); around = null;
@@ -730,10 +733,26 @@
       state.raf = root.requestAnimationFrame(tick);
       paint(now);
     }
+    // AT REST. A picture is drawn again when the eye moved or when something was changed (wake), and once a second otherwise,
+    // for what nobody announced: a home one only looks at does not keep the graphics card at work.
+    const REST = 1000, FEW = 3;
+    let due = FEW, drawn = -REST;
+    const eyeWas = new Float64Array(32);
+    function wake() { due = FEW; }
+    function resting(now, seen) {
+      const a = seen.matrixWorld.elements, b = seen.projectionMatrix.elements;
+      let moved = false;
+      for (let i = 0; i < 16; i++) { if (eyeWas[i] !== a[i] || eyeWas[i + 16] !== b[i]) moved = true; eyeWas[i] = a[i]; eyeWas[i + 16] = b[i]; }
+      if (moved) wake();
+      if (due <= 0 && now - drawn < REST && now >= drawn) return true;
+      if (due > 0) due--;
+      drawn = now;
+      return false;
+    }
     function paint(now) {
       const dt = Math.min((now - state.last) / 1000 || 0, 0.05);
       state.last = now;
-      for (const s of swings.values()) if (s.t.step(dt)) stand(s);
+      for (const s of swings.values()) if (s.t.step(dt)) { stand(s); wake(); }
       if (state.mode === 'walk') {
         const w = state.walk, k = state.keys;
         let f = 0, s = 0;
@@ -768,6 +787,7 @@
       const shot = state.shot = state.film ? state.film(now, camera) : null, seen = shot ? wide : camera, fov = shot ? shot.fov : 60;
       if (wide.fov !== fov) { wide.fov = fov; wide.updateProjectionMatrix(); }
       if (shot) { wide.position.set(shot.eye[0], shot.eye[2], -shot.eye[1]); wide.lookAt(shot.look[0], shot.look[2], -shot.look[1]); wide.updateMatrixWorld(); }
+      if (resting(now, seen)) return;
       hideWalls();
       if (fill.intensity) { fill.position.copy(seen.position); seen.getWorldDirection(fill.target.position).add(seen.position); fill.target.updateMatrixWorld(); }
       placeGizmo();
@@ -776,6 +796,7 @@
     }
 
     function resize() {
+      wake();
       const w = container.clientWidth || 1, h = container.clientHeight || 1;
       renderer.setSize(w, h, false);
       wide.aspect = w / h;
@@ -786,7 +807,7 @@
     // a right drag or Shift+drag pans the orbit, the wheel zooms it; a click without a drag chooses a piece
     let drag = null;
     const canvas = renderer.domElement;
-    const hover = (name) => { if (name !== state.hover) { state.hover = name; gizmo.light(name); canvas.style.cursor = name ? 'grab' : 'default'; } };
+    const hover = (name) => { if (name !== state.hover) { wake(); state.hover = name; gizmo.light(name); canvas.style.cursor = name ? 'grab' : 'default'; } };
     canvas.addEventListener('pointerdown', (e) => {
       try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* not captured: the drag still works inside the view */ }
       const g = e.button === 0 ? grip() : null;
@@ -853,7 +874,7 @@
     // window may take its picture before it has put a 3D canvas on the page).
     let copy = null;
     function still() {
-      paint(state.last);
+      wake(); paint(state.last);
       const c = renderer.domElement;
       if (copy) copy.remove();
       copy = root.document.createElement('canvas'); copy.width = c.width; copy.height = c.height;
@@ -867,7 +888,7 @@
       const n = state.opts, before = JSON.stringify([n.walls, n.ceiling, n.roof, n.solids, n.soft, n.lamps]);
       for (const k of Object.keys(OPTIONS)) if (o && typeof o[k] === typeof OPTIONS[k] && (k !== 'walls' || ['auto', 'all', 'none'].includes(o.walls))) n[k] = o[k];
       if (!(n.cut >= 0)) n.cut = 0;
-      choose(); setCut();
+      choose(); setCut(); wake();
       if (state.running && JSON.stringify([n.walls, n.ceiling, n.roof, n.solids, n.soft, n.lamps]) !== before) rebuild();
       if (state.running && api.still) still();
     }
@@ -878,6 +899,7 @@
         state.mode = mode;
         choose(); rebuild(); resize();
         if (!state.running || changed) frame();
+        wake();
         if (!state.running) { state.running = true; state.last = performance.now(); state.raf = root.requestAnimationFrame(tick); }
         if (api.still) still();
       },

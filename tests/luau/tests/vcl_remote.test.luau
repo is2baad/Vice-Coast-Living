@@ -304,29 +304,33 @@ T.test("near its door the room is built ahead, and the key takes the player in a
     T.truthy(count(w) == 16, "the room stays while he is near")
 end)
 
-T.test("the passage waits for a slow room behind the curtain and never moves the player before it is whole", function()
+T.test("the passage waits for a slow room in the light and never moves the player before it is whole", function()
     local _, rows = home()
     local w = world({ delay = 3 })
     local rt = runtime(w, rows)
     run(w, rt, 0.3)
     w.press = true
     run(w, rt, 2)
-    T.truthy(rt.job ~= nil and #w.moves == 0 and w.curtain >= 1, "waiting in the dark, not moved")
+    T.truthy(rt.job ~= nil and #w.moves == 0 and w.curtain == 0 and not w.held, "waiting at the door, in the light, free")
+    T.truthy(w.hint == "Preparing Bay loft...", "and told so: " .. tostring(w.hint))
     run(w, rt, 14)
     T.truthy(rt.inside == "remote.1" and #w.moves == 1, "in, once the room is whole")
 end)
 
 T.test("a room the game cannot make is not entered: the player stays at the door and is told", function()
     local _, rows = home()
-    local w = world({ refuse = function(model) return model == Shell.FLOOR.name end })
+    local w = world({ refuse = function(model)
+        for _, m in ipairs(Shell.INSTEAD) do if m.model == model then return true end end
+        return model == Shell.FLOOR.name
+    end })
     local rt = runtime(w, rows)
     run(w, rt, 1)
     w.press = true
     run(w, rt, 3)
     T.truthy(rt.inside == nil and #w.moves == 0 and not w.held and w.curtain == 0, "not moved, free, curtain gone")
-    T.truthy(w.notes[1] == "This home cannot be opened right now.", "told")
+    T.truthy(w.notes[1] == "Unable to load the floor of this home. Please try again.", "told: " .. tostring(w.notes[1]))
     T.truthy(logged(w, "VCL|REMOTE|FAILED|remote.1|the room is not whole"), "logged")
-    T.truthy(count(w) == 16 - 4 and rt.job == nil, "no piece twice, whatever was tried: " .. count(w))
+    T.truthy(count(w) == 0 and rt.job == nil, "nothing half made stays: " .. count(w))
 end)
 
 T.test("a home he may not enter: no passage, the reason is explained", function()

@@ -265,8 +265,11 @@ function Life:quote(id, finish)
     if not e then return nil, require("vcl_letting").say(code) end
     return e.cost, math.max(1, math.ceil(e.days or 1))
 end
-function Life:order(id, finish)
-    local ok, code = self.o.development:order(id, self:change_to(id, finish))
+-- expected: the price he said yes to ; another one is refused.
+function Life:order(id, finish, expected)
+    local change = self:change_to(id, finish)
+    if not change then return false, require("vcl_letting").say("changed") end
+    local ok, code = self.o.development:order(id, change, expected)
     return ok, not ok and require("vcl_letting").say(code) or nil
 end
 

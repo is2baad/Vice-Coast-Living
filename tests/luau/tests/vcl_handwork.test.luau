@@ -491,7 +491,10 @@ local function view(list)
     v.request = function(...) table.insert(v.asked, { ... }) return true end
     v.same = function() return v.list end
     v.solid = function() end
-    v.exists = function() return true end
+    v.exists = function(e)
+        for _, g in ipairs(v.gone) do if g == e then return false end end          -- what was deleted is no longer there
+        return true
+    end
     v.delete = function(e) table.insert(v.gone, e) end
     return v
 end
@@ -560,6 +563,58 @@ T.test("the port: the calls and their forms; never a freeze, a hiding, a move or
     v.list = { H(93) }
     T.equal(P.grip({}, 0.05), false)
     T.equal(v.gone[3], H(93))
+    T.reset()
+end)
+
+T.test("what he holds is never seen to fall: out of sight and still before the hand opens, and asked for again when the game keeps it", function()
+    T.reset()
+    T.fake("PLAYER::PLAYER_PED_ID", "h", 1)
+    T.fake("ENTITY::DOES_ENTITY_EXIST", "b", true)
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 1, 2, 3)
+    T.fake("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "i32", 7)
+    local v, said, kept = view(), {}, true
+    v.show = function(_, on) table.insert(said, on and "shown" or "hidden") end
+    v.freeze = function(_, on) table.insert(said, on and "still" or "loose") T.assert_called("ENTITY::DETACH_ENTITY", #said > 2 and 1 or 0) end
+    local delete = v.delete
+    v.delete = function(e) table.insert(said, "deleted") if not kept then delete(e) end end
+    local P = Port.new(v)
+    P.tool("prop_am_drinkable_ecola_can_01a_open")
+    v.list = { H(94) }
+    T.equal(P.grip({}, 0.05), true)
+    for i = #said, 1, -1 do said[i] = nil end
+    T.equal(P.drop(), false)                       -- the game kept it: still owed
+    T.equal(table.concat(said, " "), "hidden still still deleted")
+    kept = false
+    v.freeze = function() end
+    T.equal(P.drop(), true)
+    T.equal(v.gone[1], H(94))
+    T.equal(P.drop(), true)
+    T.reset()
+end)
+
+T.test("what he holds and the game lets go of is fastened again, never more than so many times", function()
+    T.reset()
+    T.fake("PLAYER::PLAYER_PED_ID", "h", 1)
+    T.fake("ENTITY::DOES_ENTITY_EXIST", "b", true)
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 1, 2, 3)
+    T.fake("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "i32", 7)
+    T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "b", true)
+    local v = view()
+    local P = Port.new(v)
+    T.equal(P.hold(), false)                        -- nothing in his hand
+    P.tool("prop_am_drinkable_ecola_can_01a_open")
+    v.list = { H(95) }
+    T.equal(P.grip({}, 0.05), true)
+    T.equal(P.hold(), true)
+    T.assert_called("ENTITY::ATTACH_ENTITY_TO_ENTITY", 1)
+    T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "b", false)
+    T.equal(P.hold(), true)
+    T.assert_called("ENTITY::ATTACH_ENTITY_TO_ENTITY", 2)
+    for _ = 1, 40 do P.hold() end
+    T.equal(P.hold(), false)
+    T.assert_called("ENTITY::ATTACH_ENTITY_TO_ENTITY", 1 + Port.PINS)
+    T.equal(P.drop(), true)
+    T.equal(P.hold(), false)
     T.reset()
 end)
 

@@ -34,7 +34,7 @@ local function setup(opts)
     function s.start()
         s.d = Doors.new({ world = s.w.port, architect = s.a, frames = frames, room = room, ids = function() return { "flat" } end,
             zones = function() return { { x = 100, y = 100, hx = 6, hy = 9, zmin = 48, zmax = 53 } } end, owned = function() return true end,
-            reach = opts.reach, claims = s.claims, furniture = function() if s.boxes == "error" then error("no catalog") end return s.boxes end,
+            reach = opts.reach, people = function() return s.people end, editing = function() return s.editing end, tell = function(t) s.told = t end, claims = s.claims, furniture = function() if s.boxes == "error" then error("no catalog") end return s.boxes end,
             pressed = function() local p = s.press s.press = false return p end, busy = function() return s.busy end,
             hint = function(t) s.hint = t end, log = function(t) s.logs[#s.logs + 1] = t end })
     end
@@ -236,7 +236,7 @@ T.test("a leaf that opens towards the player waits for him, without collision, a
     T.near(G.delta(o.h, 0), math.pi / 2, 1e-6) T.equal(o.solid, true)
 end)
 
-T.test("closing: refused with the player in the arc, taken back when he walks into it, never solid on him", function()
+T.test("closing with the player in the arc: it waits, closes once he is out, gives way when he walks back in, never solid on him", function()
     T.wait(1)
     local s = setup({ door = door("wide", "left", "in", true) })
     s.run(1)
@@ -245,18 +245,20 @@ T.test("closing: refused with the player in the arc, taken back when he walks in
     s.go(100.1, 103)                                      -- in the doorway
     s.run(0.1)
     s.key()
-    T.equal(s.hint, "Step out of the way of the door")
+    T.equal(s.hint, "Step aside and the door will close")
     s.run(1)
     T.near(G.delta(o.h, 0), math.pi / 2, 1e-6)
-    s.go(100, 102.2)                                      -- clear of it: it starts, and he walks back in
-    s.run(2)
-    s.key()
-    s.run(0.25)
+    s.go(100, 102.2)                                      -- clear of it: it starts by itself, and he walks back in
+    s.run(0.6)
     T.truthy(G.delta(o.h, 0) < math.pi / 2 - 0.1)
     s.go(100, 103.1)
     local check = watch(s)
     s.run(2, check)
-    T.near(G.delta(o.h, 0), math.pi / 2, 1e-6)            -- open again
+    T.near(G.delta(o.h, 0), math.pi / 2, 1e-6)            -- open again, and still asked to close
+    s.go(100, 102.2) s.run(1.3)
+    T.near(G.delta(o.h, 0), 0, 1e-6) T.equal(o.solid, true) T.equal(s.hint, "E   Open the door")
+    s.key() s.run(1)
+    T.near(G.delta(o.h, 0), math.pi / 2, 1e-6)
     -- he stands in the open leaf (put there by something else): it gives way until he is out of it
     s.d.homes.flat.doors[1].solid = nil
     s.go(99.4, 103.8)
@@ -265,6 +267,159 @@ T.test("closing: refused with the player in the arc, taken back when he walks in
     s.go(100, 101.5)
     s.run(0.1)
     T.equal(o.solid, true)
+end)
+
+T.test("asked to close while he is in the arc: E takes it back, and it is given up when he waits too long, walks away or furnishes", function()
+    T.wait(1)
+    local function asked()
+        local s = setup({ door = door("wide", "left", "in", true) })
+        s.run(1) s.go(100.1, 103) s.run(0.1) s.key()
+        T.equal(s.hint, "Step aside and the door will close")
+        return s, s.d.homes.flat.doors[1]
+    end
+    local function stays(s, r, why)
+        T.equal(r.wish, nil, why) T.truthy(s.logged("CLOSE|dropped|flat|" .. why), why)
+        s.go(100, 102.2) s.run(1.5)
+        T.near(G.delta(s.leaf().h, 0), math.pi / 2, 1e-6, why)
+    end
+    local s, r = asked()
+    s.run(Doors.SAY_FOR + 0.1)
+    T.equal(s.hint, "E   Leave the door open")
+    s.key()
+    T.equal(s.hint, "E   Close the door")
+    stays(s, r, "key")
+    T.wait(1)
+    s, r = asked()
+    s.run(Doors.WISH)
+    T.equal(s.hint, "The door stays open")
+    stays(s, r, "late")
+    T.wait(1)
+    s, r = asked()                                        -- (in one step: he never leaves the arc on foot)
+    s.go(100, 103 + Doors.GONE + 0.1) s.run(0.05)
+    stays(s, r, "gone")
+    T.wait(1)
+    s, r = asked()
+    s.editing = true s.run(0.1) s.editing = false
+    stays(s, r, "furnishing")
+    T.wait(1)
+    s, r = asked()                                        -- he leaves the home: nothing is left of it
+    s.go(400, 400) s.run(1)
+    T.equal(r.wish, nil)
+    -- a chair put there meanwhile
+    T.wait(1)
+    s, r = asked()
+    s.boxes = { { x = 100.2, y = 103.8, hx = 0.25, hy = 0.25, heading = 0, zmin = 49, zmax = 50 } }
+    s.run(1) s.go(100, 102.2) s.run(0.5)
+    T.equal(s.hint, "Something is in the way of the door")
+    stays(s, r, "blocked")
+end)
+
+T.test("E pressed again and again never starts two movements: the leaf goes one way at a time, without a jump", function()
+    T.wait(1)
+    for _, y in ipairs({ 102.2, 103, 104.6 }) do
+        T.wait(1)
+        local s = setup()
+        s.run(1) s.go(100, y) s.run(0.1)
+        local last, n = s.leaf() and G.delta(s.leaf().h, 0), 0
+        s.run(6, function()
+            n = n + 1
+            if n % 7 == 0 then s.press = true end
+            local now = s.leaf() and G.delta(s.leaf().h, 0)
+            if now and last then T.truthy(math.abs(now - last) < math.rad(12), "no jump") end
+            last = now
+        end)
+        s.go(100, 101) s.run(3)
+        local r = s.d.homes.flat.doors[1]
+        T.equal(r.move, nil) T.equal(r.wish, nil) T.equal(s.leaf().solid, true)
+        T.truthy(r.a == 0 or math.abs(r.a - math.pi / 2) < 1e-6)
+    end
+end)
+
+T.test("a neighbour that touches the closed leaf lets it open and close: a wall, a piece that was there ; not a chair put there since", function()
+    T.wait(1)
+    local function box(x, y, hx, hy) return { x = x, y = y, hx = hx, hy = hy, heading = 0, zmin = 49, zmax = 50 } end
+    -- a partition that ends against the free edge of the leaf, as in the Starter Home
+    local d = { at = 3.4, width = 1.2, door = door("wide", "left", "in") }
+    local s = setup({ walls = { wall(-4, 3, 4, 3, "h", { d }), wall(0.65, 0, 0.65, 3, "h") } })
+    local function both(name)
+        s.run(1)
+        local r = s.d.homes.flat.doors[1]
+        T.truthy(s.leaf() ~= nil, name)
+        s.go(100, 102.4) s.run(0.1) s.key() s.run(1)
+        T.near(math.abs(r.a), math.pi / 2, 1e-6, name)
+        s.key() T.truthy(s.hint ~= "Something is in the way of the door", name) s.run(1)
+        T.equal(r.a, 0, name) T.equal(s.leaf().solid, true, name)
+        return r
+    end
+    local r = both("wall")
+    local touched = false
+    for _, b in ipairs(r.boxes) do touched = touched or b.rest == true end
+    T.truthy(touched, "the wall does touch the leaf")
+    T.wait(1)
+    s = setup()
+    s.boxes = { box(100.6, 102.85, 0.1, 0.16) }           -- a stool against the closed leaf, on the side it does not go to
+    both("stool")
+    T.wait(1)
+    s = setup({ door = door("wide", "left", "in", true) })
+    s.run(1)
+    s.boxes = { box(100.3, 102.85, 0.1, 0.16) } s.run(1.2)
+    s.go(100, 102.2) s.run(0.1) s.key()
+    T.equal(s.hint, "Something is in the way of the door")
+end)
+
+T.test("somebody else of the home counts: the leaf waits, never solid on them, and does not shut him in for ever", function()
+    T.wait(1)
+    local s = setup({ door = door("wide", "left", "in", true) })
+    s.run(1)
+    s.people = { { x = 100.2, y = 103.6, z = 50 } }
+    s.go(100, 102.2) s.run(0.1) s.key()
+    T.equal(s.hint, "Somebody is in the way of the door")
+    s.run(2)
+    T.near(G.delta(s.leaf().h, 0), math.pi / 2, 1e-6)
+    s.people = { { x = 100.2, y = 106, z = 50 } }
+    s.run(1.3)
+    T.near(G.delta(s.leaf().h, 0), 0, 1e-6)
+    -- a tenant who stands where it opens: it waits, then goes by, without collision ; solid again once they are out of it
+    s.people = { { x = 99.6, y = 103.9, z = 50 } }
+    s.key() s.run(1.5)
+    T.equal(s.hint, "Somebody is in the way of the door")
+    T.truthy(G.delta(s.leaf().h, 0) < 1.2) T.equal(s.leaf().solid, false)
+    s.run(Doors.PATIENCE + 1)
+    T.near(G.delta(s.leaf().h, 0), math.pi / 2, 1e-6) T.equal(s.leaf().solid, false)
+    s.people = "broken" s.run(0.2)
+    T.equal(s.leaf().solid, true) T.equal(s.d.faults, 0)
+end)
+
+T.test("the line at an open door: from both sides, farther than at a closed one, never through a wall ; it leaves the key to others there", function()
+    T.wait(1)
+    local s = setup({ walls = { wall(-4, 3, 4, 3, "h", { { at = 3.4, width = 1.2, door = door("wide", "left", "in", true) } }), wall(-1.3, 3, -1.3, 8, "h") } })
+    s.run(1)
+    for _, at in ipairs({ { 100, 101 }, { 100, 104.8 }, { 100.3, 105 }, { 99.7, 101.1 } }) do
+        s.go(at[1], at[2]) s.run(0.1)
+        T.equal(s.hint, "E   Close the door", at[1] .. " " .. at[2])
+    end
+    s.go(98.3, 103.6) s.run(0.1)                          -- 1.05 m from its hinge, in the room beside
+    T.equal(s.hint, nil)
+    s.d.other = function() return 1.6 end
+    s.go(100, 101) s.run(0.3) T.equal(s.hint, nil)
+    s.go(100, 102.2) s.run(0.3) T.equal(s.hint, "E   Close the door")
+    s.d.other = nil
+    s.go(100, 102.2) s.run(0.1) s.key() s.run(1.5)
+    s.go(100, 101) s.run(0.1) T.equal(s.hint, nil)        -- closed: as before
+end)
+
+T.test("a door is there when he comes in beside it, but never on him ; one his furniture takes away is said once", function()
+    T.wait(1)
+    local s = setup()
+    s.go(100, 102)                                        -- 1.2 m from its hinge, 1 m from the leaf
+    s.run(1)
+    T.truthy(s.leaf() ~= nil) T.equal(s.leaf().solid, true)
+    s.boxes = { { x = 100.2, y = 103.6, hx = 0.25, hy = 0.25, heading = 0, zmin = 49, zmax = 50 } }
+    s.editing = true s.run(1.2)
+    T.equal(s.leaf(), nil) T.equal(s.told, nil)
+    s.editing = false s.run(0.2)
+    T.equal(s.told, "A door was taken out: it has no room to open") T.truthy(s.logged("LEFT_OUT|flat|wide|opens "))
+    s.told = nil s.run(3) T.equal(s.told, nil)
 end)
 
 T.test("furniture: the arc is limited, the door refuses to close on it, and one that cannot open is not there at all", function()
@@ -574,7 +729,7 @@ T.test("a sliding door covers its opening, on the face and to the end it was tol
     end
 end)
 
-T.test("a sliding door never comes against him: refused in the opening, taken back when he walks in, waits beside the wall", function()
+T.test("a sliding door never comes against him: it waits for the opening to be free, gives way when he walks in, waits beside the wall", function()
     T.wait(1)
     local s = sliding("right", "in")
     s.run(1)
@@ -582,14 +737,14 @@ T.test("a sliding door never comes against him: refused in the opening, taken ba
     local o = s.leaf()
     s.go(100, 103) s.run(0.1)
     s.key()
-    T.equal(s.hint, "Step out of the way of the door")
-    s.go(100, 102.4) s.run(2.2) s.key() s.run(0.3)
+    T.equal(s.hint, "Step aside and the door will close")
+    s.go(100, 102.4) s.run(0.55)
     local a = span(o)
     T.truthy(a < 100.6 - 0.05, "it closes")
     s.go(99.9, 103.05)
     s.run(2, function() local l, r = span(o) T.truthy(l > 99.9 + 0.3 or r < 99.9 or not o.solid) end)
     T.near((span(o)), 100.6, 0.001)                                -- open again
-    s.go(100, 102.4) s.run(0.1) s.key() s.run(1.2)
+    s.go(100, 102.4) s.run(1.5)                                    -- and closed once he is out
     -- He leans on the wall where the leaf goes.
     s.go(101.0, 103.3) s.run(0.1) s.key() s.run(1.5)
     T.equal(o.solid, false) T.equal(s.hint, "Step back from the door")
@@ -851,7 +1006,7 @@ T.test("whatever ends it he has himself back, and no leaf stays half way", funct
     -- the game does not take the clip back at once: asked again until it does
     local s = handed()
     s.run(1) s.go(100, 102) s.run(0.1)
-    s.press = true s.play(0.7) s.p.stuck = true s.play(1)
+    s.press = true s.play(0.5) s.p.stuck = true s.play(1)
     T.equal(s.d.reach.owing, true)
     s.p.stuck = false s.play(0.5) s.free()
 end)
@@ -886,6 +1041,72 @@ T.test("the measured hand is on the handle when the leaf starts, and never throu
             T.near(K.line + m[3], Entry.HANDLE, 0.05, name .. i)
         end
     end
+end)
+
+T.test("after he pushed it open he stands out of its arc: E closes it at once ; a look away from it and nothing turns him round", function()
+    local s = handed()
+    s.run(1) s.go(100, 102) s.run(0.1)
+    s.press = true s.play(2)
+    T.equal(s.p.starts, 1) T.near(s.angle(), math.pi / 2, 1e-6)
+    T.truthy(103 - s.w.player.y > Doors.BODY, 103 - s.w.player.y)
+    s.press = true s.play(0.1)
+    T.truthy(s.hint ~= "Step aside and the door will close")
+    s.play(1.6)
+    T.near(s.angle(), 0, 1e-6) s.free()
+    T.wait(1)
+    s = handed()
+    s.run(1) s.go(100, 102.6) s.p.heading = math.rad(130) s.run(0.1)
+    s.press = true s.play(2)
+    T.equal(s.p.starts, nil) T.equal(s.p.spin, nil) T.near(s.angle(), math.pi / 2, 1e-6)
+    T.truthy(s.logged("NO_HANDLE|turned away"))
+end)
+
+T.test("asked to close while he stands in the way: one step on his own legs, ended at once by a key, and never asked again if it does not work", function()
+    local function open(legs)
+        local s = handed({ door = door("wide", "left", "in", true) })
+        s.p.halts = 0
+        function s.p.walk(x, y) s.p.goal, s.p.walked = { x, y }, (s.p.walked or 0) + 1 return legs ~= "no" end
+        function s.p.halt() s.p.goal, s.p.halts = nil, s.p.halts + 1 return true end
+        -- (too near the leaf and too far aside for a gesture)
+        s.run(1) s.go(100.1, 103) s.p.heading = 0 s.run(0.1)
+        s.step = function(seconds) s.play(seconds, function()
+            if s.p.goal and legs == true then
+                local dx, dy = s.p.goal[1] - s.w.player.x, s.p.goal[2] - s.w.player.y
+                local d = math.sqrt(dx * dx + dy * dy)
+                if d > 0.01 then local k = math.min(1, 0.07 / d) s.w.player = { x = s.w.player.x + dx * k, y = s.w.player.y + dy * k, z = 50 } end
+            end
+        end) end
+        s.press = true s.step(0.4)
+        return s
+    end
+    local s = open(true)
+    T.equal(s.p.walked, 1) T.truthy(s.logged("CLOSE|later"))
+    s.step(3)
+    T.near(math.abs(s.angle()), 0, 1e-6) T.truthy(s.logged("ASIDE|done")) T.equal(s.p.goal, nil) T.equal(s.d.reach.walk, nil)
+    T.equal(s.hint, "E   Open the door", "the line is still for that door")
+    T.wait(1)
+    -- a key: his legs are his in the same tick, and the door still waits
+    s = open(true)
+    s.p.walks = true s.step(0.05)
+    T.equal(s.p.goal, nil) T.equal(s.p.halts, 1) T.truthy(s.logged("ASIDE|he walks"))
+    s.go(100.1, 103) s.step(1) T.equal(s.p.walked, 1) T.near(math.abs(s.angle()), math.pi / 2, 1e-6)
+    s.go(100, 101.8) s.step(1.5) T.near(math.abs(s.angle()), 0, 1e-6)
+    T.wait(1)
+    -- E again, a menu, the end of the script: over too
+    for name, stop in pairs({ key = function(q) q.press = true end, menu = function(q) q.busy = true end, stop = function(q) q.d:unload() end }) do
+        s = open(true) T.truthy(s.p.goal ~= nil, name)
+        stop(s) s.play(0.05)
+        T.equal(s.p.goal, nil, name) T.equal(s.d.reach.walk, nil, name)
+        T.wait(1)
+    end
+    -- a game that does not walk him: the door waits as without it, and he is not asked again
+    for _, legs in ipairs({ "still", "no" }) do
+        s = open(legs) s.step(2)
+        T.equal(s.p.goal, nil) T.equal(s.d.reach.walk, nil) T.truthy(s.d.homes.flat.doors[1].wish ~= nil, legs)
+        s.go(100, 101.8) s.step(1.5) T.near(math.abs(s.angle()), 0, 1e-6, legs)
+        T.wait(1)
+    end
+    T.equal(s.d.reach.job, nil)
 end)
 
 T.test("a step farther from the handle he still goes to it", function()

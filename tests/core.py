@@ -639,6 +639,8 @@ def without_per_save_storage_nothing_is_sold():
     lua.globals().PORTS = ports
     lua.globals().PACK = pack
     lua.execute('package.preload["vcl_pack"] = (loadstring or load)(PACK, "pack")')
+    lua.globals().NEARBY = (ROOT / "core" / "vcl_nearby.luau").read_text(encoding="utf-8")
+    lua.execute('package.preload["vcl_nearby"] = (loadstring or load)(NEARBY, "nearby")')
     store = lua.eval('(function() vise = { gameui = {}, storage = { get = function() error("forbidden") end, set = function() error("forbidden") end } } '
                      'local P = (loadstring or load)(PORTS, "ports")() return P.store("x") end)()')
     assert store.kind == "none"

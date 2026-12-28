@@ -830,7 +830,8 @@ function Core:listings()
             seen[e.id] = true
             local p = self.state.owned[e.id]
             out[#out + 1] = { id = e.id, name = e.name, price = e.price, entry = e.entry, kind = e.kind,
-                district = e.district, building = e.building, description = e.description,
+                district = e.district, building = e.building,
+                description = p == nil and e.description and e.for_sale and (e.description .. " " .. e.for_sale) or e.description,
                 doors = #doors_of(e), parking = type(e.parking) == "table" and #e.parking or 0,
                 owned = p ~= nil, paid = p and p.paid or nil,
                 resale = p and self:resale_price(e.id) or nil, locked = p and p.locked or false }

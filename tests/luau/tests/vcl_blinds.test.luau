@@ -77,8 +77,14 @@ T.test("E lowers it little by little after the touch, E raises it; raised it is 
     local function foot() return w.fake.objects[e].z - 3.7 - 100 end
     T.truthy(foot() > 2.78)
     T.equal(w.m:daylight("a"), 1)
-    w.press() w.run(0.6)
-    T.truthy(foot() > 2.78, "not before his hand is there")
+    w.press()
+    local waited = 0
+    while not (w.pose and w.pose.t >= 0.25) and waited < 60 do
+        w.run(0.05)
+        waited += 1
+        T.truthy(foot() > 2.78, "not before his hand is there")
+    end
+    T.truthy(waited < 60, "the gesture began")
     local last, steps, most = foot(), 0, 0
     for _ = 1, 100 do
         w.run(0.05)
@@ -186,12 +192,76 @@ T.test("he is given back, and the blind stays whole, when a call fails or the sc
     T.equal(w.saved.a, "b0.00", "what he chose is written")
 end)
 
-T.test("the clip of Jason at a curtain is for him alone", function()
+T.test("he pulls down to lower and pushes up to raise, both characters; the hand of the light switch is next; never the clip of a mission", function()
+    local Use = require("vcl_wall_use")
+    T.truthy(string.find(Use.WAYS.lower[1].dict, "@rh@high@down", 1, true)) T.truthy(string.find(Use.WAYS.raise[1].dict, "@rh@high@up", 1, true))
+    for _, kind in ipairs({ "raise", "lower" }) do
+        T.equal(Use.WAYS[kind][2].clips[1], Use.WAYS.on[1].clips[1])
+        for _, way in ipairs(Use.WAYS[kind]) do T.equal(string.find(way.dict, "scripted@story", 1, true), nil, way.name) end
+    end
+    for _, kind in ipairs({ "on", "off" }) do T.equal(Use.WAYS[kind][1].name, "flat_hand") end       -- the light switch keeps its own
     for _, lucia in ipairs({ false, true }) do
         local w = world()
         w.lucia = lucia
         w.run(2) w.before() w.run(0.3) w.press() w.run(6)
-        T.equal(w.started[1], lucia and "button_high" or "curtain") T.equal(w.win().k, 1)
+        T.equal(table.concat(w.started, " "), "pull_down") T.equal(w.win().k, 1)
+        w.before() w.run(0.3) w.press() w.run(6)
+        T.equal(table.concat(w.started, " "), "pull_down push_up") T.equal(w.win().k, 0)
+        T.equal(w.said("REFUSED"), 0)
+    end
+end)
+
+T.test("the blind starts within a second of the gesture, and he is let go soon after: the rest of the clip only waits", function()
+    local w = world()
+    w.run(2) w.before() w.run(0.3) w.press()
+    local began, moved, free
+    for i = 1, 120 do
+        w.run(0.05)
+        if w.pose and not began then began = i end
+        if began and not moved and w.win().shut then moved = i end
+        if began and not free and not w.m:active() then free = i end
+    end
+    T.truthy(began and moved and free, "all three")
+    T.truthy((moved - began) * 0.05 < 0.6, "moves after " .. (moved - began) * 0.05)
+    T.truthy((free - began) * 0.05 < 1.5, "free after " .. (free - began) * 0.05)
+end)
+
+T.test("a clip that lowers his pelvis is cut and not used again, whatever his height; without the figure the gesture goes on", function()
+    for _, lucia in ipairs({ false, true }) do
+        local w = world({ clips = { pull_down = "kneels" } })
+        w.lucia = lucia
+        w.run(2) w.before() w.run(0.3) w.press() w.run(3)
+        T.equal(w.said("REFUSED|pull_down|goes down"), 1) T.equal(w.win().k, 1) T.truthy(w.pose == nil and not w.m:active())
+        for _ = 1, 2 do w.before() w.run(0.3) w.press() w.run(6) end
+        T.equal(table.concat(w.started, " "), "pull_down push_up flat_hand")
+    end
+    local w = world({ no_pelvis = true })
+    w.run(2) w.before() w.run(0.3) w.press() w.run(6)
+    T.equal(w.said("REFUSED"), 0) T.equal(w.win().k, 1)
+end)
+
+T.test("at every kind of window he stands before the glass, faces it, stays on his feet, and the blind moves whatever the game plays", function()
+    for _, text in ipairs({ "b0.00wn", "b0.00bn", "b0.00g1n", "b0.00g2n", "b0.00g3n", "l4.00wn", "r4.00wn", "f-3.00wn" }) do
+        for name, clips in pairs({ plays = {}, none = { pull_down = false, flat_hand = false, button_high = false, button = false },
+            walks = { pull_down = "walks" }, sinks = { pull_down = "sinks" }, kneels = { pull_down = "kneels" }, next = { pull_down = false },
+            mute = { pull_down = "mute", flat_hand = "mute", button_high = "mute", button = "mute" } }) do
+            local w = world({ text = text, clips = clips })
+            w.run(2) w.before() w.run(0.3)
+            local z, q = w.z, w.win()
+            w.press()
+            for _ = 1, 160 do
+                w.run(0.05)
+                T.truthy(w.z > z - 0.3, text .. name)
+                if w.pose and name == "plays" then
+                    local out = -(w.x - q.e.x) * q.e.dy + (w.y - q.e.y) * q.e.dx
+                    T.truthy(out > 0.4 and out < 1, text .. " stands " .. out)
+                    T.near(-math.sin(w.h) * -q.e.dy + math.cos(w.h) * q.e.dx, -1, 1e-6, text .. " faces it")
+                end
+            end
+            T.equal(w.win().k, 1, text .. name)
+            T.truthy(w.pose == nil and not w.m:active(), text .. name)
+            T.near(w.z, z, 1e-9, text .. name)
+        end
     end
 end)
 

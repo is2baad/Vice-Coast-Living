@@ -35,7 +35,13 @@ home must be neither rented nor up for rent. You can cancel and get a part back.
 
 **How do I go back to an older version?** Drop the game folder on `install\Restore-VCL.cmd`. [INSTALLATION.md](INSTALLATION.md#go-back-to-the-former-version).
 
-**Which versions are supported?** VCL is made on game build 1.0.2.1 with VISE 0.9.7, and was also played with VISE 1.1.0 (in trial mode). The others, one by one: [docs/VISE-COMPATIBILITY.md](docs/VISE-COMPATIBILITY.md).
+**Which versions are supported?** VCL is made on game build 1.0.2.1 with VISE 0.9.7, and was also played with VISE 1.1.0 and 1.2.0 (mostly in trial mode). The others, one by one: [docs/VISE-COMPATIBILITY.md](docs/VISE-COMPATIBILITY.md).
+
+**The door says "Step aside and the door will close".** You stand where it turns. Step away and it closes by itself. Press `E` again to leave it open; it also stays open if you walk off, or after 12 seconds.
+
+**An inner door of my plan is not there. Why?** Something would keep it from opening by at least 60 degrees, so VCL leaves the way free. **Check** in the Studio names it. Move the furniture, or turn the door the other way.
+
+**What does 0.1.1 change?** It is a version of repairs: doors, fridge, television, floors, light switches and more. [CHANGELOG.md](CHANGELOG.md) says which were seen in the game. To update, close the game and install over the old version: your homes are kept.
 
 **Can a tenant attack me?** At the worst of a conflict, yes, after a warning. To never see it: `M` > Settings > Hostile events, off.
 

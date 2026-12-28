@@ -50,6 +50,120 @@ T.test("1. a repair by hand: reported, accepted, done at the thing itself, paid 
     w.faults()
 end)
 
+-- Seen in game on 27 December 2026: "about a metre to the right" of the tap. The origin of a kitchen is the middle of its three metres.
+T.test("1a. the inbox: what waits for the owner first, the messages next, a repair under way last", function()
+    local w = world()
+    w.buy(A)
+    w.let(A)
+    w.life.incidents.next_in = 1e9
+    w.thing(A, BASIN, -2, 5)
+    w.incident(A, "tap")
+    local pages, UI = w.life.pages, { info = function(l, t) return { label = l, text = t } end, action = function(l, f) return { label = l, run = f } end,
+        menu = function(t, r) return { title = t, rows = r } end, submenu = function(l, m) return { label = l, menu = m } end }
+    local c = { UI = UI, tag = function(r) return r end, done = function() end, gps = function() end, lazy = function(_, t, fill) return UI.menu(t, fill()) end }
+    local kept = pages.tenants.inbox
+    pages.tenants.inbox = function() return { { key = "m1", kind = "note", id = A, name = "Zora", home = "Home", text = "Thank you", severity = 1 } } end
+    local rows = pages:inbox(c)
+    T.equal(#rows, 2)
+    T.truthy(rows[1].label:find("Dripping faucet", 1, true), "the repair is on top: " .. tostring(rows[1].label))
+    local id = w.life.incidents:list()[1].id
+    w.life.incidents.open[id].state = "booked"
+    w.life.incidents.open[id].left = 100
+    rows = pages:inbox(c)
+    T.truthy(rows[2].label:find("Dripping faucet", 1, true), "a plumber is on his way: it can wait at the end")
+    pages.tenants.inbox = kept
+end)
+
+T.test("1b. a kitchen: the repair is at its tap, whichever way it is turned", function()
+    local w = world()
+    for _, c in ipairs({ { 0, -2.89, 4.82 }, { math.pi / 2, -1.82, 4.11 }, { math.pi, -1.11, 5.18 } }) do
+        w.things[A] = {}
+        w.thing(A, "mint_kitchen_01a", -2, 5)
+        w.things[A][1].h = c[1]
+        w.buy_once = w.buy_once or w.buy(A) or true
+        local p = w.life.letting:place(A, "sink")
+        T.truthy(p, "a kitchen has a sink")
+        T.truthy(math.abs(p.x - c[2]) < 0.02 and math.abs(p.y - c[3]) < 0.02, string.format("turned %.2f: %.2f %.2f", c[1], p.x, p.y))
+    end
+end)
+
+T.test("2b. the price he said yes to is the price, or nothing is done ; two presses pay once", function()
+    local w = world()
+    w.buy(A)
+    w.let(A)
+    local wish = w.wish(A, "paint")
+    T.truthy(w.click("Renovations", wish.title, "Agree, same rent"):find("Agreed", 1, true))
+    local L, before = w.life.letting, w.money
+    local cost = L:cost(A, L:agreed(A))
+    local ok, code = L:hire(A, cost.pro + 1)
+    T.equal(ok, false) T.equal(code, "changed")
+    ok, code = L:start(A, cost.self + 1)
+    T.equal(ok, false) T.equal(code, "changed")
+    T.equal(w.money, before)
+    T.equal(L:job(A), nil)
+    T.truthy(#L.say("changed") < 80)
+    -- By hand, then the same press again, then a contractor for the same walls: one bill.
+    T.equal(L:start(A, cost.self), true)
+    T.equal(select(2, L:start(A, cost.self)), "begun")
+    T.equal(select(2, L:hire(A, cost.pro)), "begun")
+    T.equal(before - w.money, cost.self)
+    w.faults()
+end)
+
+T.test("2c. two contractors for one home, or for one repair, in the same moment: one bill", function()
+    local w = world()
+    w.thing(A, BASIN, -2, 5)
+    w.buy(A)
+    w.let(A)
+    w.incident(A, "tap")
+    local wish = w.wish(A, "paint")
+    w.click("Renovations", wish.title, "Agree, same rent")
+    local I, L, before = w.life.incidents, w.life.letting, w.money
+    local ok, paid = I:repair(A, "contractor")
+    T.equal(ok, true)
+    T.equal(select(2, I:repair(A, "contractor")), "booked")
+    T.equal(select(2, I:accept(A)), "booked")
+    T.equal(before - w.money, paid)
+    before = w.money
+    local cost = L:cost(A, L:agreed(A))
+    T.equal(L:hire(A, cost.pro), true)
+    T.equal(L:hire(A, cost.pro), false)
+    T.equal(L:start(A, cost.self), false)
+    T.equal(before - w.money, cost.pro)
+    w.faults()
+end)
+
+T.test("2d. work whose bill is still to be checked cannot be given up: what was paid would be lost", function()
+    local w = world()
+    w.buy(A)
+    w.let(A)
+    local wish = w.wish(A, "paint")
+    w.click("Renovations", wish.title, "Agree, same rent")
+    local L = w.life.letting
+    -- The game stops as the bank takes the money, and the balance says nothing when it is back.
+    local cuts = w.cuts(function() L:start(A) end)
+    for _, s in ipairs(cuts) do
+        if s.what == "debit" then
+            w.rewind(s)
+            w.money = w.money - 12345
+            w.run(1)
+        end
+    end
+    T.truthy(w.life.pay:to_verify(), "the bill waits for the player")
+    T.equal(L ~= w.life.letting, true)
+    L = w.life.letting
+    local ok, code = L:give_up(A)
+    T.equal(ok, false) T.equal(code, "verify_first")
+    T.truthy(L:job(A).waiting)
+    -- A repair of the same home is not mixed up with it.
+    T.equal(w.life.pay:to_verify().kind, "mat")
+    T.equal(w.life.pay:resolve(true), true)
+    w.run(1)
+    T.equal(L:job(A).waiting, false)
+    T.equal(L:give_up(A), true)
+    w.faults()
+end)
+
 T.test("2. a contractor: debited once, the repair comes days later, also after a restart", function()
     local w = world()
     w.thing(A, BASIN, -2, 5)

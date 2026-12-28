@@ -2,7 +2,9 @@
 
 Vice Coast Living is one mod for every version of VISE from 0.9.7. It does not ask which version runs: it looks at what is there, and turns off what cannot work.
 
-**VCL is made and played on VISE 0.9.7. It was also played with VISE 1.1.0**, in trial mode (simulated bank). The table says what was checked, and how, on 27 December 2026.
+**VCL is made and played on VISE 0.9.7. It was also played with VISE 1.1.0**, in trial mode (simulated bank), **and with VISE 1.2.0**, mostly in trial mode.
+The table says what was checked, and how. Except for the line of 1.2.0, it was filled on 27 December 2026 with VCL 0.1.0. The line of 1.2.0 was filled on 28 December with VCL 0.1.1.
+On that day the whole Luau suite of 0.1.1 (1,585 tests) was also run again, and passed, with the test programs of 0.9.7, 0.9.10, 1.0.1, 1.1.0 and 1.2.0.
 
 | VISE | Expected, from reading | Tests outside the game | Tests in the game | Limitations | Fixes needed in VCL |
 |---|---|---|---|---|---|
@@ -12,11 +14,17 @@ Vice Coast Living is one mod for every version of VISE from 0.9.7. It does not a
 | 0.9.9 | Should work | None | None | Creation of objects and people was reworked | None known |
 | 0.9.10 | Should work | The whole Luau suite (1,452 tests) passes, with this version's own test program | None | The last settings written can be lost if the computer loses power | None known |
 | 1.0.0, 1.0.1 | Should work. Same commands, same menus, same limits | 1.0.1: the whole Luau suite (1,452 tests) passes, with this version's own test program. 1.0.0: none | None | As 0.9.10. Settings are written to the disk a moment later | None known |
-| **1.1.0** (newest on that day) | Works | The whole Luau suite (1,452 tests) passes, with this version's own test program | **Yes, in trial mode**, on an installation of its own: see below | As 1.0.1. VISE's own page lists open problems with it (phone, controller, antivirus alerts) | None known |
-| 1.2.0 (came out on 28 December 2026) and later | Unknown | None | None | Unknown | Unknown |
+| **1.1.0** | Works | The whole Luau suite (1,452 tests) passes, with this version's own test program | **Yes, in trial mode**, on an installation of its own: see below | As 1.0.1. VISE's own page lists open problems with it (phone, controller, antivirus alerts) | None known |
+| **1.2.0** (came out on 28 December 2026) | Works | The whole Luau suite passes, with this version's own test program | **Yes, mostly in trial mode**, with both characters: see below | None seen with VCL | None known |
+| after 1.2.0 | Unknown | None | None | Unknown | Unknown |
 
 "Expected, from reading" means that the public sources and the list of changes were read, or that a file has the same fingerprint in both versions. It is not a test.
 "Tests outside the game" run VCL's scripts against a made-up game: they show that the functions VCL calls are there and answer as expected. They say nothing of the picture, the memory, the speed or the real saves.
+
+## What was played with VISE 0.9.7 and VCL 0.1.1
+
+On 28 December 2026, on a copy of a save made with VCL 0.1.0, with the game's own bank. The installer put 0.1.1 over 0.1.0. Homes, furniture and balance were kept. A home was sold, another one bought and furnished again,
+an inner door opened and closed, the television shown, the game restarted, and a plan of the Studio imported. No error of VCL in the log.
 
 ## What was played with VISE 1.1.0
 
@@ -24,12 +32,21 @@ Buying, going in and out by the door, the app on the tablet and the side menu, t
 twelve furnished homes in one save, going round them sixty times with furniture copied, moved, undone and removed each time, closing the game and finding everything again. No error of VCL in the log.
 Not played with it: the real bank, painting and repairs done by hand to the end, a gamepad, the phone in the hand.
 
+## What was played with VISE 1.2.0
+
+On 28 December 2026, over about ten sessions, on an installation of its own and a copy of a save. In trial mode, except where it is said otherwise.
+
+- With VCL 0.1.0, as Lucia: buying a furnished home, going in, an inner door, going out.
+- With VCL 0.1.1, as Jason and as Lucia: buying and selling, going in and out, six furnished homes and their inner doors, a restart inside a home, floor pieces that come back, the television, switches, blinds, the fridge, a sofa, painting a wall,
+  a whole lease with its repairs, one session of more than half an hour. One purchase with the game's own bank, in a copy of a save. No error of VCL in the log.
+- Not played with it: a gamepad, the phone in the hand, a real save over a long time.
+
 ## What VCL does when it starts
 
 It looks for the functions, the libraries and the game commands it needs, without using any of them.
 
 - **Everything is there, and the VISE looks like 0.9.7**: nothing is said.
-- **Everything is there, and this VISE is newer than 0.9.7**: VCL runs. It cannot tell 1.1.0 from the versions after it, so it says once, on each of them: "Vice Coast Living was played with VISE 0.9.7 and 1.1.0. With another version, keep a copy of your save."
+- **Everything is there, and this VISE is newer than 0.9.7**: VCL runs. It cannot tell 1.1.0 from the versions after it, so it says once, on each of them: "Vice Coast Living was played with VISE 0.9.7, 1.1.0 and 1.2.0. With another version, keep a copy of your save."
 - **Something optional is missing**: that feature is off and the rest runs. `vise.log` names it (`VCL|COMPAT|OFF`). If the bank cannot be reached, you are told: homes cannot be bought or sold.
 - **Something needed is missing**: VCL does not start, tells you so, and writes nothing. Your homes stay in the save.
 

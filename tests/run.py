@@ -83,7 +83,8 @@ def main():
             name = "luau %d/%d" % (part + 1, PARTS) if kind == "luau" else kind
             if host and lib and natives:
                 folders.append(luau_folder(kind, part))
-                jobs.append((name, [host, folders[-1], "--lib", lib, "--natives", natives]))
+                # entry/ waits for the clock on the wall: a busy computer needs more of the pretend time
+                jobs.append((name, [host, folders[-1], "--lib", lib, "--natives", natives] + (["--seconds", "600"] if kind == "entry" else [])))
             else:
                 skipped.append((name, "VCL_TEST_HOST, VCL_TEST_LIB and VCL_TEST_NATIVES are not set"))
     bad = 0

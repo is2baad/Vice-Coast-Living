@@ -11,7 +11,7 @@ public static partial class GameFolder
 {
     public const string Record = "vcl-installed.json", Journal = "vcl-installing.json";
     public static readonly Version Oldest = new(0, 9, 7);
-    public static readonly string[] Tried = ["0.9.7", "1.1.0"];                   // the versions of VISE that VCL was played with
+    public static readonly string[] Tried = ["0.9.7", "1.1.0", "1.2.0"];                   // the versions of VISE that VCL was played with
 
     public static string Scripts(string game) => Path.Combine(game, "scripts");
     public static string Storage(string game) => Path.Combine(game, "scripts", ".data", "vcl.json");

@@ -435,9 +435,12 @@ T.test("the same homes on open ground: their own price, bought by the usual page
         T.equal(Remote.definition(h).price, kits[1].price)
         T.truthy(g.core:add(Remote.definition(h)))
         g.keep()
+        local function page() for _, l in ipairs(g.core:listings()) do if l.id == Remote.id(h) then return l.description end end end
+        T.truthy(page():find("comes with the purchase", 1, true), "it is empty while it is for sale: said")
         T.truthy(g.core:buy(Remote.id(h)))
         g.run()
         T.equal(g.int:count(Remote.id(h)), 27)
+        T.truthy(not page():find("comes with the purchase", 1, true), "and no more once it is his")
     end
     T.equal(g.desk:state("starter"), "for_sale")          -- the one at its door is another home
     local again = game(d)

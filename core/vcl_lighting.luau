@@ -126,16 +126,33 @@ end
 -- to 10 (at 100 the bowls burn the picture out). At night 1: more, and the city goes out in the windows.
 -- area: square metres of the room. A room has one big light however small it is, so under L.WIDE it gets its share only
 -- (nine square metres at 10 were white, 26 Dec 2026); downlights are already counted by the room.
+-- share (optional): L.share of the home's finish.
 L.DAY = 10
 L.WIDE = 24
+-- Pale walls send the light back and forth: by day such rooms were burnt out, the stone of the walls and the face of the player
+-- were gone. Compared in game on 28 Dec 2026 in a white room with a pale floor, at 100, 55, 35 and 20 %: the walls are best seen
+-- between 55 and 35 %. By night nothing changes. A home with a wall of glass keeps its full strength: there the eye is set for
+-- the sky, and the same three strengths, compared the same day in a white flat with two of them, only made it darker.
+L.PALE, L.PALER = 0.6, 0.45             -- pale walls ; pale walls and a pale floor
+local function pale(kind, id)
+    local row = id and Finish.get(kind, id)
+    local r, g, b = string.match(row and row.color or "", "^#(%x%x)(%x%x)(%x%x)$")
+    return r ~= nil and (tonumber(r, 16) + tonumber(g, 16) + tonumber(b, 16)) / 3 >= 190
+end
+function L.share(finish)
+    if type(finish) ~= "table" or not pale("walls", finish.walls) then return 1 end
+    if type(finish.windows) == "string" and finish.windows:find("g%d") then return 1 end
+    return pale("floor", finish.floor) and L.PALER or L.PALE
+end
 local own
-function L.stronger(model, day, area)
+function L.stronger(model, day, area, share)
     if not own then
         own = {}
         for _, lamp in pairs(Finish.LAMPS) do own[lamp.model] = lamp.day end
     end
     local most = own[model] or L.DAY
     if area and model ~= Finish.LAMPS.spot.model then most = math.max(1, most * math.min(1, area / L.WIDE)) end
+    if share then most = math.max(1, most * share) end
     return most ^ (day or 0)
 end
 

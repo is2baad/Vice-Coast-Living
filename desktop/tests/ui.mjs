@@ -34,7 +34,7 @@ try {
   await press('Install', '#layer');
   await until('installed', async () => (await dialogText()).includes('is in your game'));
   await shot('04-setup-done');
-  check('the mod is there', existsSync(join(game, 'scripts/vcl.luau')) && JSON.parse(readFileSync(join(game, 'vcl-installed.json'), 'utf8')).version === '0.1.0');
+  check('the mod is there', existsSync(join(game, 'scripts/vcl.luau')) && JSON.parse(readFileSync(join(game, 'vcl-installed.json'), 'utf8')).version === '0.1.1');
   await press('Done', '#layer');
   await until('the home page', async () => (await text()).includes('Installed, all files in order'));
   check('no error on the pages', p.said.length === 0, p.said);
@@ -151,7 +151,7 @@ try {
   await go('updates'); check('updates: nothing was asked by itself', (await text()).includes('Not checked since VCL was opened'));
   await shot('12-updates');
   await go('settings'); check('the settings show the folder', (await text()).includes('Vice City é')); await shot('13-settings');
-  await go('diagnostics'); check('the diagnostics are good', /Everything is in order|remark/.test(await text()), await text()); await shot('14-diagnostics');
+  await go('diagnostics'); await until('the diagnostics', async () => (await text()).includes('Export support report')); check('the diagnostics are good', /Everything is in order|remark/.test(await text()), await text()); await shot('14-diagnostics');
   await press('Export support report'); await until('the report', async () => (await dialogText()).includes('support')); check('the report hides the folders', !(await dialogText()).includes('Vice City é')); await shot('15-report'); await press('Cancel', '#layer');
   // ---- credits, and what VCL needs ----
   await go('about');

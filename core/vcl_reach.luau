@@ -12,7 +12,8 @@
 --    handle for a second: it stays there while he goes half a step back, out of the way of the leaf that follows. Both were measured
 --    in game on 27 Dec 2026, both hands, every 1/20 s ; the step back with the hand held out was NOT seen yet.
 -- He is never frozen, never without collision, and never held longer than R.MOST seconds.
--- The game is behind port: where, stand(x, y, z, h), shift(x, y, z) (keeps the clip), well, health, ready(way), start(way, clip, h), playing, stop(hard), moving,
+-- 4. R:aside: the step out of the way of a leaf, on his own legs.
+-- The game is behind port: where, stand(x, y, z, h), shift(x, y, z) (keeps the clip), walk(x, y, z, seconds), halt (both optional), well, health, ready(way), start(way, clip, h), playing, stop(hard), moving,
 -- hand(side) (vcl_wall_port), ray(ax..bz) (Ports.props). Common subset of Luau and Lua 5.1.
 
 local G = require("vcl_geometry")
@@ -29,7 +30,15 @@ R.LEAST = 0.15          -- seconds: a shorter move would be a jump
 R.PLACE = 0.38          -- seconds to come before a handle, at most, from less than a metre ; R.PACE from farther
 R.PACE = 2.3            -- metres a second
 R.FAR, R.NEAR = 1.3, 0.95       -- metres to that place at most, for a leaf that goes away, and for one that comes: farther, it opens without him
-R.PUSH = 0.35           -- seconds he follows a leaf that goes away from him
+R.PUSH = 0.35           -- seconds he follows a leaf that goes away from him, at most
+R.SHORT = 0.60          -- metres from the closed leaf where he stops following it: out of its way when it comes back. 0.1: as far as
+                        -- the threshold, as in 0.1.0. His body goes on while the clip fades: with 0.48 he stood, in game on 28 Dec
+                        -- 2026, 0.39 m from the leaf (Lucia) and 0.34 m (Jason)
+R.OFF = 0.20            -- metres from another doorway where he is never left: he would stand in the way of that one
+R.LEGS = true           -- false: no step aside, he walks out of the way of a leaf by himself
+R.STEP = 2.0            -- seconds a step aside may take
+R.STILL = 0.7           -- seconds after which he must have moved, else this game does not walk him: it is not asked again
+R.TURN = math.rad(110)  -- he looks farther than this away from the door: no gesture turns him round, the leaf moves without him
 R.BACK = 0.40           -- seconds of his half step back before one that comes to him
 R.LATE = 0.25           -- seconds the clip may take to load: asked for as soon as he is near
 R.EARLY = 0.35          -- seconds during which a key still held does not end it
@@ -96,6 +105,45 @@ function R.new(port, say)
     return setmetatable({ port = port, say = say or function() end, job = nil, clock = 0, refused = false, owing = false }, R)
 end
 function R:active() return self.job ~= nil end
+
+-- One step to x, y with the game's own walk. The keys end it at once ; so does whatever needs him. False: it cannot be.
+function R:aside(x, y)
+    local P = self.port
+    if self.job or self.owing or self.lame or not R.LEGS or not P.walk or not P.halt then return false end
+    if P.well and P.well() ~= true or P.moving and P.moving() == true then return false end
+    local px, py, z = P.where()
+    if type(px) ~= "number" then return false end
+    self.walk = { x = x, y = y, px = px, py = py, t = 0, health = P.health and P.health() or nil }
+    local ok, res = pcall(P.walk, x, y, z, R.STEP)
+    if ok and res ~= false then return true end
+    self.lame = not ok
+    self:stay(ok and "no walk" or tostring(res))
+    return false
+end
+function R:stay(why)
+    if not self.walk then return end
+    -- Asked again until the game has let him go.
+    local ok, done = pcall(self.port.halt)
+    if ok and done ~= false then self.walk = nil else self.walk.over = true end
+    if why then pcall(self.say, "ASIDE|" .. why) end
+end
+local function step_aside(self, dt)
+    local w, P = self.walk, self.port
+    if not w then return end
+    if w.over then return self:stay() end
+    w.t = w.t + dt
+    if P.moving and P.moving() == true then return self:stay("he walks") end
+    if P.well and P.well() ~= true then return self:stay("not well") end
+    local x, y = P.where()
+    if type(x) ~= "number" then return self:stay("no player") end
+    if w.health and P.health and R.hurt(w.health, P.health()) then return self:stay("hit") end
+    if (x - w.x) ^ 2 + (y - w.y) ^ 2 < 0.0144 then return self:stay("done") end
+    if w.t >= R.STILL and (x - w.px) ^ 2 + (y - w.py) ^ 2 < 0.0025 then
+        self.lame = true
+        return self:stay("he did not move")
+    end
+    if w.t >= R.STEP then return self:stay("late") end
+end
 -- He is near a door: its clips are asked for, one a call.
 function R:warm()
     if self.job or self.refused then return end
@@ -103,7 +151,26 @@ function R:warm()
     pcall(self.port.ready, (self.turn < 3 and PUSH or TAKE)[self.turn % 2 == 0 and 1 or -1])
 end
 
--- leaf: { x, y (its hinge edge), h (from there to its free edge), w, handle (metres from the hinge) } as it stands now ;
+-- Do the ways a-b and c-d cross?
+local function cross(ax, ay, bx, by, cx, cy, dx, dy)
+    local function side(px, py, qx, qy, x, y) return (qx - px) * (y - py) - (qy - py) * (x - px) end
+    return side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0 and side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0
+end
+-- Through one of these doorways ({ x1, y1, x2, y2 }, ...), or, with `off`, to less than that from one?
+function R.through(ways, ax, ay, bx, by, off)
+    for _, w in ipairs(ways or {}) do
+        if cross(ax, ay, bx, by, w[1], w[2], w[3], w[4]) then return true end
+        if off then
+            local dx, dy = w[3] - w[1], w[4] - w[2]
+            local t = max(0, min(1, ((bx - w[1]) * dx + (by - w[2]) * dy) / (dx * dx + dy * dy)))
+            if (bx - w[1] - dx * t) ^ 2 + (by - w[2] - dy * t) ^ 2 < off * off then return true end
+        end
+    end
+    return false
+end
+
+-- leaf: { x, y (its hinge edge), h (from there to its free edge), w, handle (metres from the hinge) } as it stands now, and
+-- ways: the other doorways around, no gesture takes him through one ;
 -- moves: 1 when it will go away from side `s` of its line, which is his, -1 when it comes to him, 0 when it slides.
 -- Returns the plan of a gesture, or nil and why there is none. plan.ex, plan.ey: where he will be when it is over.
 function R:plan(leaf, moves)
@@ -116,23 +183,25 @@ function R:plan(leaf, moves)
     local door = Entry.of_leaf(leaf.x, leaf.y, z - R.STAND, leaf.h, leaf.handle + Entry.WIDTH - Entry.HANDLE, x, y)
     local d, l = Entry.from(door, x, y)
     if d < 0.05 then return nil, "in the leaf" end
+    if h and abs(G.delta(door.h, h)) > R.TURN then return nil, "turned away" end
     local K = moves > 0 and PUSH or TAKE
     local t0 = max(K.t0, min(K.t1, K.when(K.plane - d)))
     local sx, sy = Entry.at(door, K.plane - K.way(t0), K.line)
     local far = sqrt((sx - x) ^ 2 + (sy - y) ^ 2)
     if far > (moves > 0 and R.FAR or R.NEAR) then return nil, string.format("far %.2f", far) end
     if not R.room(P.ray, x, y, z, sx, sy) then return nil, "no room" end
+    if R.through(leaf.ways, x, y, sx, sy) then return nil, "another doorway" end
     local plan = { door = door, x = x, y = y, z = z, h = h or door.h, sx = sx, sy = sy, t0 = t0, moves = moves, clip = K, way = K[door.side], ex = sx, ey = sy }
     -- Where he will be when his hand touches it.
     plan.tx, plan.ty = Entry.at(door, K.plane - K.way(K.touch), K.line)
-    if moves > 0 then plan.ex, plan.ey = Entry.at(door, 0.1, Entry.LINE)
+    if moves > 0 then plan.ex, plan.ey = Entry.at(door, R.SHORT, Entry.LINE)
     elseif moves < 0 then
         plan.ex = nil
         for _, a in ipairs(R.ASIDE) do
             -- Farther for a wider leaf: he stays as far from its edge.
             local out = max(0, leaf.w - 1.1)
             local ex, ey = Entry.at(door, a[1] + out, a[2])
-            if R.room(P.ray, sx, sy, z, ex, ey, true) then plan.ex, plan.ey = ex, ey break end
+            if not R.through(leaf.ways, sx, sy, ex, ey, R.OFF) and R.room(P.ray, sx, sy, z, ex, ey, true) then plan.ex, plan.ey = ex, ey break end
         end
         if not plan.ex then return nil, "no room behind him" end
     else plan.ex, plan.ey = plan.tx, plan.ty end
@@ -147,6 +216,7 @@ end
 -- act(): what happens when his hand is on it. It always happens, once, unless he falls or the script stops.
 function R:begin(plan, act)
     if self.job or self.owing then return false end
+    self:stay()
     local path = R.come(plan, plan.x, plan.y, plan.h)
     self.job = { plan = plan, act = act, state = "load", t = 0, age = 0, path = path, health = self.port.health and self.port.health() or nil }
     return true
@@ -166,6 +236,7 @@ function R:_free(hard)
 end
 -- why: for the log. lost: what he came for does not happen (he fell, the home is gone).
 function R:release(why, lost)
+    self:stay()
     local j = self.job
     if not j then return end
     if not lost then pcall(self._touch, self) end
@@ -189,6 +260,7 @@ end
 function R:step(dt)
     self.clock = self.clock + dt
     if self.owing and self.clock >= self.owe_at then self:_free(true) end
+    step_aside(self, dt)
     local j, P = self.job, self.port
     if not j then return end
     j.t = j.t + dt
@@ -255,7 +327,7 @@ function R:step(dt)
         return
     end
     if plan.moves > 0 then
-        if t >= R.PUSH or j.held >= R.MOST or P.moving and P.moving() == true and t > 0.15 then return self:release("done") end
+        if t >= R.PUSH or plan.clip.plane - plan.clip.way(clock) <= R.SHORT or j.held >= R.MOST or P.moving and P.moving() == true and t > 0.15 then return self:release("done") end
         return
     end
     local x, y, h, there = R.at(j.back, t)

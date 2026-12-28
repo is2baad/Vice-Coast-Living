@@ -7,6 +7,7 @@
 -- "BuckMe through the game's own transactions" and "Data in the Player's Saves").
 
 local Pack = require("vcl_pack")
+local Nearby = require("vcl_nearby")
 local Ports = {}
 
 local function number(name, sig, ...)
@@ -172,28 +173,11 @@ function Ports.world()
     local N = vise.native
     local function call(name, sig, ...) return N.call(name, sig, ...) end
     local function raw(id) return "0x" .. id end
-    local sets = {}
-    local function itemset(key)
-        if not sets[key] or not call("ITEMSETS::IS_ITEMSET_VALID", "u64->b", sets[key]) then
-            sets[key] = call("ITEMSETS::CREATE_ITEMSET", "b->u64", true)
-        end
-        call("ITEMSETS::_CLEAR_ITEMSET", "u64->", sets[key])
-        return sets[key]
-    end
     -- The entities of one kind (1 or 3: the game lists people under one of them, objects under 3) near a point.
-    local function near(key, kind, x, y, z, r, cap)
+    local function near(kind, x, y, z, r, cap)
         local out = {}
         if not N.available() then return out end
-        local set = itemset(key)
-        call("ENTITY::_GET_ENTITIES_NEAR_POINT", "v3,f32,u64,i32->i32", x, y, z, r, set, kind)
-        local n = math.min(call("ITEMSETS::GET_ITEMSET_SIZE", "u64->i32", set) or 0, cap)
-        for i = 0, n - 1 do
-            local item = call("ITEMSETS::GET_INDEXED_ITEM_IN_ITEMSET", "i32,u64->u64", i, set)
-            if type(item) == "string" and not item:lower():gsub("^0x", ""):match("^0*$") then
-                local e = call("MISC::_GET_ENTITY_FROM_ITEM", "u64->h", item)
-                if N.handle_valid(e) then out[#out + 1] = e end
-            end
-        end
+        Nearby.each(call, N.handle_valid, kind, x, y, z, r, cap, function(e) out[#out + 1] = e end)
         return out
     end
     local function ped()
@@ -211,7 +195,7 @@ function Ports.world()
     end
     function W.doors(x, y, z, r)
         local out, seen = {}, {}
-        for _, e in ipairs(near("doors", 3, x, y, z, r, 800)) do
+        for _, e in ipairs(near(3, x, y, z, r, 800)) do
             if call("ENTITY::IS_ENTITY_AN_OBJECT", "h->b", e) == true and call("OBJECT::_IS_PROP_A_DOOR", "h->b", e) == true then
                 local id = call("OBJECT::_GET_DOOR_FROM_ENTITY", "h->u64", e)
                 if type(id) == "string" and not seen[id] then
@@ -241,7 +225,7 @@ function Ports.world()
         local me = ped()
         local mine = me and W.player()
         for _, kind in ipairs({ 1, 3 }) do
-            for _, e in ipairs(near("people", kind, x, y, z, r, 400)) do
+            for _, e in ipairs(near(kind, x, y, z, r, 400)) do
                 if not seen[e] and e ~= me and call("ENTITY::IS_ENTITY_A_PED", "h->b", e) == true
                     and call("PED::IS_PED_A_PLAYER", "h->b", e) ~= true then
                     seen[e] = true
@@ -308,6 +292,7 @@ end
 -- found, moved, frozen and deleted at The Borough, 2026-12-21 to 23), EXCEPT the two marked "not tried in game":
 -- they are documented by VISE but this project has never called them, so they are wrapped and optional.
 -- Headings are in radians, as the game takes them here.
+Ports.TAKE_OVER = true          -- an object the game refuses to delete is made ours, then deleted
 function Ports.props()
     local N = vise.native
     local function call(name, sig, ...) return N.call(name, sig, ...) end
@@ -404,31 +389,19 @@ function Ports.props()
     -- The objects the game lists near a point, read only: { model (the game's hash, as text), x, y, z, heading }.
     -- Same calls as the door and people scans. Furniture that is part of a building's model is not an object
     -- and is not listed; which of a home's own furniture the game lists is only known by looking (survey).
-    local scan_set
     local function listed(x, y, z, r, cap, only)
         local out = {}
         if not N.available() then return out end
-        if not scan_set or not call("ITEMSETS::IS_ITEMSET_VALID", "u64->b", scan_set) then
-            scan_set = call("ITEMSETS::CREATE_ITEMSET", "b->u64", true)
-        end
-        call("ITEMSETS::_CLEAR_ITEMSET", "u64->", scan_set)
-        call("ENTITY::_GET_ENTITIES_NEAR_POINT", "v3,f32,u64,i32->i32", x, y, z, r, scan_set, 3)
-        local n = math.min(call("ITEMSETS::GET_ITEMSET_SIZE", "u64->i32", scan_set) or 0, cap or 200)
-        for i = 0, n - 1 do
-            local item = call("ITEMSETS::GET_INDEXED_ITEM_IN_ITEMSET", "i32,u64->u64", i, scan_set)
-            if type(item) == "string" and not item:lower():gsub("^0x", ""):match("^0*$") then
-                local e = call("MISC::_GET_ENTITY_FROM_ITEM", "u64->h", item)
-                local ok2, model = false, nil
-                if N.handle_valid(e) then ok2, model = pcall(call, "ENTITY::GET_ENTITY_MODEL", "h->u64", e) end
-                if ok2 and (only == nil or string.lower(tostring(model)) == only) then
-                    local ok, ex, ey, ez = pcall(call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", e, true)
-                    local ok3, heading = pcall(call, "ENTITY::GET_ENTITY_HEADING", "h->f32", e)
-                    if ok and type(ex) == "number" then
-                        out[#out + 1] = { model = string.lower(tostring(model)), x = ex, y = ey, z = ez, heading = ok3 and tonumber(heading) or 0, e = e }
-                    end
+        Nearby.each(call, N.handle_valid, 3, x, y, z, r, cap or 200, function(e)
+            local ok2, model = pcall(call, "ENTITY::GET_ENTITY_MODEL", "h->u64", e)
+            if ok2 and (only == nil or string.lower(tostring(model)) == only) then
+                local ok, ex, ey, ez = pcall(call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", e, true)
+                local ok3, heading = pcall(call, "ENTITY::GET_ENTITY_HEADING", "h->f32", e)
+                if ok and type(ex) == "number" then
+                    out[#out + 1] = { model = string.lower(tostring(model)), x = ex, y = ey, z = ez, heading = ok3 and tonumber(heading) or 0, e = e }
                 end
             end
-        end
+        end)
         return out
     end
     function W.objects(x, y, z, r, cap)
@@ -446,8 +419,18 @@ function Ports.props()
     end
     function W.delete(e)
         if type(buffer) ~= "table" then return false end
-        return (pcall(call, "OBJECT::DELETE_OBJECT", "buf->", buffer.fromstring(e)))
+        local b = buffer.fromstring(e)
+        if not pcall(call, "OBJECT::DELETE_OBJECT", "buf->", b) then return false end
+        -- The game empties the handle it is given when it takes the object away (VISE's notes on this call). Still full: it
+        -- refused, the object belongs to another of its scripts. Then it is made ours first, as for the people. Not seen yet.
+        if Ports.TAKE_OVER and buffer.len(b) == 16 and buffer.readstring(b, 0, 16) == e and W.exists(e) then
+            W.keep(e)
+            pcall(call, "OBJECT::DELETE_OBJECT", "buf->", buffer.fromstring(e))
+        end
+        return true
     end
+    -- Ours, and no longer something the game may clear away when one of its scripts ends.
+    function W.keep(e) return (pcall(call, "ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", e, true, true)) end
     -- The locked view of edit mode: a script camera of ours that stands still while the game's own camera keeps
     -- turning with the mouse (measured in game on 23 Dec 2026). nil when the view is free.
     local view = nil
@@ -799,7 +782,7 @@ local function probe()
                 end
             end
             told = told + 1
-            pcall(vise.log, "VCL|KEYS|" .. k[2] .. " arrow|game actions pressed: " .. (#fires > 0 and table.concat(fires, ", ") or "none of those watched"))
+            pcall(vise.log, "VCL|KEYS|" .. k[2] .. " arrow|game actions pressed: " .. (#fires > 0 and table.concat(fires, ", ") or "none seen (one we switch off never shows here)"))
         end
         arrowDown[k[1]] = down
     end
@@ -808,6 +791,29 @@ local MORE, HELD = nil, nil
 local HELD_ACTIONS = { "PHONE", "FRONTEND_UP", "FRONTEND_DOWN", "FRONTEND_LEFT", "GAME_MENU_UP", "GAME_MENU_DOWN", "GAME_MENU_LEFT",
     "CELLPHONE_UP", "CELLPHONE_CAMERA_FOCUS_LOCK", "CELLPHONE_CAMERA_SELFIE", "CELLPHONE_CAMERA", "PHONE_CAMERA", "CAMERA", "QUICK_CAMERA",
     "SNAPMATIC", "SCRIPT_PAD_UP", "FRONTEND_AXIS_Y", "SELFIE", "PHONE_HOLD", "OPEN_CAMERA", "CELL_CAMERA", "PHOTO_MODE", "PHOTO_MODE_PC" }
+-- Seen in game on 28 Dec 2026: the down arrow shows the health of the characters and the money behind the app. Measured on 27 Dec
+-- 2026 (PAD::IS_CONTROL_PRESSED, groups 0 and 2, nothing switched off): down fires DROP_WEAPON and FRONTEND_DOWN, left CONTEXT_SECONDARY
+-- and PLAYER_MENU, right CONTEXT, TALK, DETONATE and QUICK_USE_ITEM. DROP_WEAPON, PLAYER_MENU and QUICK_USE_ITEM were never switched
+-- off, and most others in one group only. REVEAL_HUD is what this studio's game before this one calls it. The last argument, true, takes
+-- with each the actions that share its key (VISE's docs/ui/kit.md): whichever shows the bars, it is on that key.
+-- That the bars stay away is NOT yet seen in game (lab 01 of the 0.1.1).
+local ARROW_ACTIONS = { "DROP_WEAPON", "REVEAL_HUD", "HUD_SPECIAL", "PLAYER_MENU", "QUICK_USE_ITEM", "CONTEXT", "CONTEXT_SECONDARY", "TALK", "DETONATE",
+    "PHONE", "FRONTEND_UP", "FRONTEND_DOWN", "FRONTEND_LEFT", "FRONTEND_RIGHT" }
+Ports.ARROW_ACTIONS = ARROW_ACTIONS
+local ARROW = nil
+local function no_arrow_action()
+    if not ARROW then
+        ARROW = {}
+        for _, name in ipairs(ARROW_ACTIONS) do
+            local ok, h = pcall(vise.joaat, "INPUT_" .. name)
+            if ok and type(h) == "number" then ARROW[#ARROW + 1] = h < 0 and h + 4294967296 or h end
+        end
+    end
+    for _, h in ipairs(ARROW) do
+        for pad = 0, 2 do pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", pad, h, true) end
+    end
+end
+Ports.no_arrow_action = no_arrow_action
 local function no_game_phone()
     pcall(probe)
     for _, id in ipairs(GAME_ACTIONS) do
@@ -852,6 +858,7 @@ local function no_game_phone()
             pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", pad, h, false)
         end
     end
+    no_arrow_action()                       -- last: what was switched off above without its neighbours is asked again with them
 end
 
 -- VCL's own phone, drawn on the screen (vcl_phone_frame): the same app, where the mouse can be used. Nothing of

@@ -7,7 +7,8 @@ local G = require("vcl_geometry")
 local Claims = require("vcl_claims")
 local W = {}
 
--- opts: clips (name -> true, false: the game has none, "mute": taken and never played, "walks": it carries him off, "low": no hand goes out)
+-- opts: clips (name -> true, false: the game has none, "mute": taken and never played, "walks": it carries him off, "sinks": down, "kneels": his feet stay
+-- and his pelvis goes down, "low": no hand goes out)
 function W.new(opts)
     opts = opts or {}
     local w = { t = 0, x = 0, y = 2, z = 1, h = 0, hp = 200, well = true, lines = {}, clicks = 0, started = {}, stops = {}, saved = {}, broken = {}, shown = {},
@@ -54,23 +55,28 @@ function W.new(opts)
         if c == false then return nil end
         return true
     end
-    function P.fits(way) return not way.jason or not w.lucia end
     function P.start(way, clip)
         call("start")
         table.insert(w.started, way.name)
         local c = (opts.clips or {})[way.name]
-        if c ~= "mute" then w.pose = { name = way.name, t = 0, len = way.len, walks = c == "walks", low = c == "low" } end
+        if c ~= "mute" then w.pose = { name = way.name, t = 0, len = way.len, peak = way.len > 4 and way.touch or 0.4 * way.len, walks = c == "walks", sinks = c == "sinks",
+            kneels = c == "kneels", low = c == "low" } end
         return true
     end
     function P.playing() call("playing") return w.pose ~= nil end
     function P.stop(hard) table.insert(w.stops, hard and "hard" or "soft") call("stop") w.pose = nil return true end
     function P.stand(x, y, z, h) call("stand") w.x, w.y, w.z, w.h = x, y, z, h end
+    -- The hand goes out and back; in the long clips (a lever) that is over early and the rest waits.
     function P.hand()
         if opts.no_hand or not w.pose then return nil end
-        local k = w.pose.t / w.pose.len
-        local out, right = 0.2 + 0.3 * math.max(0, 1 - math.abs(k - 0.4) / 0.3), 0.22
+        local out, right = 0.2 + 0.3 * math.max(0, 1 - math.abs(w.pose.t / w.pose.peak - 1) / 0.75), 0.22
         if w.pose.low then out = 0.09 end
         return w.x - math.sin(w.h) * out + math.cos(w.h) * right, w.y + math.cos(w.h) * out + math.sin(w.h) * right, w.z + 0.2
+    end
+    -- His pelvis: Lucia stands with it 0.78 m above the floor, Jason higher. A gesture of the hand lowers it by 0.05 m (measured in game).
+    function P.pelvis()
+        if opts.no_pelvis then return nil end
+        return w.z - 1 + (w.lucia and 0.78 or 0.95) - (w.pose and (w.pose.kneels and 0.46 or 0.05) or 0)
     end
     function P.ray(...) if w.wall then return w.wall(...) end return nil end
     function P.click() call("click") w.clicks += 1 end
@@ -92,6 +98,7 @@ function W.new(opts)
             if w.pose then
                 w.pose.t += 0.05
                 if w.pose.walks then w.y += 0.2 end
+                if w.pose.sinks then w.z -= 0.1 end
                 if w.pose.t >= w.pose.len then w.pose = nil end
             end
             w.m:step(0.05)

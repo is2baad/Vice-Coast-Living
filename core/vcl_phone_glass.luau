@@ -11,6 +11,8 @@
 -- keeps the list of what must be undone, so a refusal half-way and a normal end go through the same cleanup.
 -- Common subset of Luau and Lua 5.1.
 
+local Canvas = require("vcl_canvas")
+
 local Glass = {}
 
 Glass.SLOT = 0              -- the render-target slot of the phone object that is its glass (seen in game)
@@ -152,9 +154,13 @@ function Glass.new(opts)
         if type(before) ~= "number" then return nil end
 
         local session = { entity = entity, w = w, h = h, undo = {}, closed = false }
+        -- The televisions paint on the same canvas: they leave it first.
+        Canvas.take("phone", function() close(session) end)
+        table.insert(session.undo, function() Canvas.free("phone") end)
         local canvas = ask("allocate", w, h, Glass.FORMAT, false)
         if not is_target(canvas) then
             say("no canvas|" .. tostring(canvas))
+            close(session)
             return nil
         end
         table.insert(session.undo, function() run("free", canvas) end)

@@ -5,7 +5,7 @@
 $Record = 'vcl-installed.json'            # what is installed: version, files and their SHA-256
 $Journal = 'vcl-installing.json'          # there only while files are being replaced: an installation was stopped half way
 $Oldest = [version]'0.9.7'                # the oldest VISE that has what VCL needs
-$Tried = '0.9.7', '1.1.0'                 # the versions of VISE that VCL was tried with in the game
+$Tried = '0.9.7', '1.1.0', '1.2.0'          # the versions of VISE that VCL was tried with in the game
 
 function Get-Hash([string]$path) {
     $sha = [Security.Cryptography.SHA256]::Create()

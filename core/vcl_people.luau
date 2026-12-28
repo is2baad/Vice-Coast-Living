@@ -29,6 +29,12 @@ P.STAND = 1.0           -- a standing person's origin above the floor
 P.LOAD = 8              -- seconds a model may take to load
 P.WAIT = 10             -- seconds a person asked for may take to come
 P.LATE = 45             -- seconds one who never came is still watched for, to be taken away
+P.ASTRAY = { 3, 7 }     -- seconds after which he is looked for above and under his place too: he may have come beside the room
+P.COLUMN = { 5, 40 }    -- metres around it, metres up and down
+P.APART = 3.5           -- metres between the place where one did not come and the next one tried
+P.AGAIN_IN = 5          -- seconds before he is asked for again ; twice as long each time, a minute at most
+P.BAD = 600             -- seconds a model that brought nobody is left out
+P.PASSAGE = 12          -- seconds a passage may last: he is not taken away while the owner is on his way in
 P.NEAR = 1.6            -- metres from the place asked for: he comes there
 P.REMOVE = 0.5          -- seconds between two attempts to take somebody away
 P.FAILS = 2             -- times a model may fail before it is left out
@@ -181,7 +187,7 @@ end
 function P.new(o)
     local self = setmetatable({ o = o, port = o.port, rules = o.rules, tenants = o.tenants, clock = 0, next_at = 0, recs = {},
         known = {}, bad = {}, failed = {}, missed = 0, quiet = 0, away = {}, greeted = {}, done = {}, shown = {}, no_pose = {},
-        no_spot = {}, points = {}, chairs = {}, owed = {}, reports = {}, scene_at = 0, scene_after = 0, errors = 0, said = {}, turn = 0 }, P)
+        no_spot = {}, noshow = 0, points = {}, chairs = {}, owed = {}, reports = {}, scene_at = 0, scene_after = 0, errors = 0, said = {}, turn = 0 }, P)
     self.random, self.log = o.random or math.random, o.log or function() end
     if o.note then
         local ok, t = pcall(o.note.get)
@@ -241,12 +247,20 @@ end
 -- Is this one of ours? For whoever clears strangers away.
 function P:ours(handle) return held(self, handle) ~= nil end
 
-function P:_missed(r)
+-- why: for the log. Nobody can tell afterwards what the game did not do.
+function P:_missed(r, why)
     r.failed = true
     if r.kind == "car" then return end
+    self.noshow = self.noshow + 1
+    if self.noshow <= 20 then
+        local ok, free = pcall(function() return self.port.room and self.port.room() end)
+        pcall(self.log, string.format("VCL|PEOPLE|NOSHOW|%s|%s|%.1f s|%.1f %.1f %.1f|room=%s", tostring(why or "call"), r.model, self.clock - r.t,
+            r.x, r.y, r.z, tostring(ok and free or "?")))
+    end
     self.failed[r.model] = (self.failed[r.model] or 0) + 1
     if self.failed[r.model] >= P.FAILS then
-        self.bad[r.model] = true
+        self.failed[r.model] = nil
+        self.bad[r.model] = self.clock + P.BAD
         self:_say_once("bad/" .. r.model, "MODEL|left out|" .. r.model)
     end
     self.missed = self.missed + 1
@@ -272,6 +286,22 @@ function P:_arrived(r)
     return best
 end
 
+-- Not at his place: did he come over it or under it (the rooms stand high above the street) ? Only one the game has not shown
+-- yet can be ours. He is brought to his place. True when it is done.
+function P:_astray(r)
+    local n = (r.astray or 0) + 1
+    if r.kind ~= "ped" or r.unwanted or not r.before or not self.port.bring or not P.ASTRAY[n] or self.clock - r.t < P.ASTRAY[n] then return nil end
+    r.astray = n
+    local best, cost
+    for _, e in ipairs(self.port.find(r.kind, r.model, r.x, r.y, r.z, P.COLUMN[2]) or {}) do
+        local d = flat(e.x, e.y, r.x, r.y)
+        if e.hidden and d <= P.COLUMN[1] and not r.before[e.handle] and not held(self, e.handle) and (not cost or d < cost) then best, cost = e, d end
+    end
+    if not best or self.port.bring(best.handle, r.model, r.x, r.y, r.z, r.h) == false then return nil end
+    self.log(string.format("VCL|PEOPLE|ASTRAY|%s|%.1f m beside|%.1f m up", r.model, cost, best.z - r.z))
+    return best.handle
+end
+
 function P:_one(r)
     local port = self.port
     if r.phase == "load" then
@@ -279,43 +309,49 @@ function P:_one(r)
         r.loaded = true                         -- before the call: what fails half way is given back too
         if port.load(r.model) ~= true then
             if self.clock - r.t > P.LOAD then
-                self:_missed(r)
+                self:_missed(r, "not loaded")
                 self:_forget(r)
             end
             return
         end
         local before, close = {}, false
-        for _, e in ipairs(port.find(r.kind, r.model, r.x, r.y, r.z, P.NEAR + 1) or {}) do
+        -- As far as P:_astray may look: whoever is there already is somebody of the game.
+        for _, e in ipairs(port.find(r.kind, r.model, r.x, r.y, r.z, r.kind == "ped" and port.bring and P.COLUMN[2] or P.NEAR + 1) or {}) do
             before[e.handle] = true
-            if flat(e.x, e.y, r.x, r.y) < 1 then close = true end
+            if flat(e.x, e.y, r.x, r.y) < 1 and abs(e.z - r.z) <= 2.5 then close = true end
         end
         if close then                           -- somebody of the game who looks alike stands there: not now
-            if self.clock - r.t > P.LOAD then r.failed = true self:_forget(r) end
+            if self.clock - r.t > P.LOAD then
+                r.failed = true
+                self:_say_once("close/" .. r.model, "NOSHOW|somebody like him is there|" .. r.model)
+                self:_forget(r)
+            end
             return
         end
         -- Written down first: if everything stops during the call, the next start knows where to look.
         r.before, r.phase, r.t, self.dirty = before, "asked", self.clock, true
         self:_save()
         if port.ask(r.kind, r.model, r.x, r.y, r.z, r.h) ~= true then
-            self:_missed(r)
+            self:_missed(r, "refused")
             self:_forget(r)
         end
         return
     end
     if r.phase == "asked" then
-        local e = self:_arrived(r)
+        local e = self:_arrived(r) or self:_astray(r)
         if e then
             r.handle, r.phase, r.t, self.dirty = e, "here", self.clock, true
             self:_release(r)
             self:_save()
             if r.unwanted then return end
-            if port.dress(r.kind, e, r.model) == false then return self:_missed(r) end
+            if port.dress(r.kind, e, r.model) == false then return self:_missed(r, "gone at once") end
             if r.kind == "ped" then self.missed, self.failed[r.model] = 0, nil end
             return
         end
         if not r.unwanted and self.clock - r.t > P.WAIT then
-            self:_missed(r)
+            self:_missed(r, "nobody came")
             self:_unwant(r)
+            r.lost = true           -- still watched for, but he may be asked for again, elsewhere
         end
         if r.unwanted and self.clock - r.t > P.LATE then self:_forget(r) end
         return
@@ -411,7 +447,7 @@ end
 -- A model for this person that the game takes, or nil.
 function P:_model(list)
     for _, name in ipairs(list) do
-        if not self.bad[name] then
+        if (self.bad[name] or 0) <= self.clock then
             if self.known[name] == nil then
                 self.known[name] = self.port.model(name) == true
                 if not self.known[name] then self:_say_once("no/" .. name, "MODEL|refused|" .. name) end
@@ -427,9 +463,9 @@ local function person_of(row) return row.person or row end
 local function key_of(id, p) return id .. "/" .. tostring(p.name) .. "/" .. tostring(p.look) end
 local function first_of(p) return tostring(p.first or p.name or "Tenant") end
 
--- Is anybody of this name still in the world, or on his way out?
+-- Is anybody of this name still in the world, or on his way out? One who never came does not count (see P:_place).
 function P:_still(who)
-    for _, r in ipairs(self.recs) do if r.who == who then return true end end
+    for _, r in ipairs(self.recs) do if r.who == who and not (r.lost and r.phase == "asked") then return true end end
     return false
 end
 
@@ -534,12 +570,20 @@ function P:_spots(home, act, me)
     return out
 end
 
+-- Is somebody who never came still watched for there? The next one would be taken for him.
+function P:_near_lost(s)
+    for _, r in ipairs(self.recs) do
+        if r.lost and r.phase == "asked" and flat(r.x, r.y, s.x, s.y) < P.APART then return true end
+    end
+    return false
+end
+
 -- The first place of the list that can really be used: { spot, x, y, z } (z: the floor), or nil. A few at a time.
 -- other: somebody who is there already, { x, y }.
 function P:_place(list, from, other)
     for i = from, min(#list, from + P.SPOTS - 1) do
         local s = list[i]
-        if not other or flat(other.x, other.y, s.x, s.y) > 0.6 then
+        if (not other or flat(other.x, other.y, s.x, s.y) > 0.6) and not self:_near_lost(s) then
             for k = 1, min(3, #s.exits) do
                 local e = s.exits[k]
                 local z = (not other or flat(other.x, other.y, e[1], e[2]) > 0.6) and self:_free(e[1], e[2], s.z, s.x, s.y)
@@ -606,7 +650,12 @@ function P:_presence(me)
     if self.clock < self.quiet then return self:_drop("quiet") end
     local home, inside = self:_home(me)
     local here = self.here
+    if here and not home and self.o.busy and self.o.busy() then         -- between the door and the room: neither here nor there
+        here.passing = here.passing or self.clock
+        if self.clock - here.passing < P.PASSAGE then return end
+    end
     if here and (not home or home.id ~= here.id) then return self:_drop("far") end
+    if here then here.passing = nil end
     if not home then return end
     local id = home.id
     local row = self.tenants:get(id)
@@ -635,7 +684,10 @@ function P:_move_in(home, id, p, who, row, me)
     if from > #list then from = 1 end
     local at = self:_place(list, from)
     self.from_id, self.from = id, at and 1 or from + P.SPOTS
-    if not at then return end
+    if not at then
+        if self.from > #list then self:_say_once("place/" .. id, "WAITS|" .. id .. "|no free place|of " .. #list) end
+        return
+    end
     local cast = { { person = p, act = act, at = at, spot = at.spot, n = 0, lead = true,
         rec = self:_ask("ped", model, at.x, at.y, at.z + P.STAND, at.spot.h, who, true) } }
     self.here = { id = id, who = who, cast = cast, more = (tonumber(p.household) or 1) >= 2 and self.random() < P.SECOND }
@@ -767,7 +819,7 @@ function P:_live(here, me, home, inside, row)
         if r.failed or r.dropped then
             self:_unwant(r)
             if m.lead then
-                self.away[here.id] = self.clock + 5
+                self.away[here.id] = self.clock + min(60, P.AGAIN_IN * 2 ^ max(0, self.missed - 1))
                 return self:_drop("did not come")
             end
             self:_stood(m, true)

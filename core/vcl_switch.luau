@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 -- Additional permission for the game: see LICENSE-EXCEPTION.txt
 -- VCL light switches: a plate on the wall beside the front door and beside every opening of the partitions, on the side of
--- the handle. E turns the light of that room on or off, his hand going to the plate; G goes through a few colours, the
+-- the handle when there is room. E turns the light of that room on or off, his hand going to the plate; G goes through a few colours, the
 -- same for the whole home. The light itself is not made here: which rooms are dark is kept by Living.rooms (vcl_living),
 -- and vcl_remote_runtime sets every ceiling lamp, in the colour :tone gives it.
 --
@@ -32,6 +32,9 @@ S.HIGH = 1.2            -- metres above the floor: the middle of the plate
 S.PROUD = 0.004         -- metres between the wall and the plate's own origin
 S.FRONT = { 0.92, 1.06 }        -- metres from the middle of the front door: its frame ends at 0.68
 S.BESIDE = { 0.15, 0.3 }        -- metres from the edge of an opening, its frame counted
+-- When none of these is free (the opening is at the end of its wall, a wardrobe stands there): a little farther on that side,
+-- then the side of the hinge, never on the face the leaf opens over. Rather that than a home without one switch.
+S.FRONT_FAR, S.BESIDE_FAR = { 1.25, 1.5 }, { 0.5, 0.8 }
 S.FRAME = 0.13          -- metres a frame covers of the wall
 S.CORNER = 0.12         -- metres kept from the end of a wall
 S.CLEAR = 0.35          -- metres in front of the plate that no furniture may take
@@ -97,19 +100,39 @@ local function free(o, own, x, y, nx, ny)
     return true
 end
 
--- The front door. o: { w, d, walls, side (1: its handle is at the right of who comes in, -1: at the left), windows (of
--- the front wall: { { a, b } } from its middle) }
-function S.front(o)
-    local out = {}
-    for _, off in ipairs(S.FRONT) do
-        local x, ok = (o.side == -1 and -1 or 1) * off, true
-        for _, k in ipairs(o.windows or {}) do if x > k[1] - 0.1 and x < k[2] + 0.1 then ok = false end end
-        if ok and free(o, nil, x, 0, 0, 1) then out[#out + 1] = { x = x, y = S.PROUD, nx = 0, ny = 1 } end
+-- Is no partition between what he does at the opening and the plate? Beyond one, it would be in another room.
+local function same_side(o, own, x1, y1, x2, y2)
+    local function side(w, x, y) return (w.x2 - w.x1) * (y - w.y1) - (w.y2 - w.y1) * (x - w.x1) end
+    for i, w in ipairs(o.walls) do
+        if i ~= own and side(w, x1, y1) * side(w, x2, y2) <= 0 then
+            local a = (x2 - x1) * (w.y1 - y1) - (y2 - y1) * (w.x1 - x1)
+            local b = (x2 - x1) * (w.y2 - y1) - (y2 - y1) * (w.x2 - x1)
+            if a * b <= 0 then return false end
+        end
     end
-    return { key = "front", spots = out }
+    return true
 end
 
--- The two plates of one opening: { { key, spots }, { key, spots } }, the places in the order to try them.
+-- The front door. o: { w, d, walls, side (1: its handle is at the right of who comes in, -1: at the left), windows (of
+-- the front wall: { { a, b } } from its middle) }
+-- -> { key, spots: the places in the order to try them, far: those for when none of them is free }
+function S.front(o)
+    local handle = o.side == -1 and -1 or 1
+    local function along(out, way, offs, far)
+        for _, off in ipairs(offs) do
+            local x, ok = way * off, true
+            for _, k in ipairs(o.windows or {}) do if x > k[1] - 0.1 and x < k[2] + 0.1 then ok = false end end
+            if ok and free(o, nil, x, 0, 0, 1) and (not far or same_side(o, nil, 0, 0.4, x, 0.4)) then
+                out[#out + 1] = { x = x, y = S.PROUD, nx = 0, ny = 1 }
+            end
+        end
+        return out
+    end
+    return { key = "front", spots = along({}, handle, S.FRONT),
+        far = along(along(along({}, handle, S.FRONT_FAR, true), -handle, S.FRONT, true), -handle, S.FRONT_FAR, true) }
+end
+
+-- The two plates of one opening: { { key, spots, far }, { key, spots, far } }, as above.
 function S.beside(o, i, k, hole)
     local w = o.walls[i]
     local op, L = w.openings[k], Architect.length(w)
@@ -123,19 +146,31 @@ function S.beside(o, i, k, hole)
     if op.door then ways = { op.door.hinge == "right" and -1 or 1 } end
     local out = {}
     for _, face in ipairs({ { 1, left }, { -1, right } }) do
-        local nx, ny, spots = -uy * face[1], ux * face[1], {}
-        for _, way in ipairs(ways) do
-            for _, off in ipairs(S.BESIDE) do
+        local nx, ny = -uy * face[1], ux * face[1]
+        local function along(list, way, offs, far)
+            for _, off in ipairs(offs) do
                 local at = c + way * (half + off)
                 local ok = at > S.CORNER and at < L - S.CORNER
                 for n, q in ipairs(w.openings) do
                     if n ~= k and at > q.at - S.FRAME - 0.06 and at < q.at + q.width + S.FRAME + 0.06 then ok = false end
                 end
                 local x, y = w.x1 + ux * at + nx * (face[2] + S.PROUD), w.y1 + uy * at + ny * (face[2] + S.PROUD)
-                if ok and free(o, i, x, y, nx, ny) then spots[#spots + 1] = { x = x, y = y, nx = nx, ny = ny } end
+                if ok and free(o, i, x, y, nx, ny) and (not far
+                    or same_side(o, i, w.x1 + ux * c + nx * 0.4, w.y1 + uy * c + ny * 0.4, x + nx * 0.4, y + ny * 0.4)) then
+                    list[#list + 1] = { x = x, y = y, nx = nx, ny = ny }
+                end
             end
+            return list
         end
-        out[#out + 1] = { key = i .. "/" .. k .. (face[1] > 0 and "l" or "r"), spots = spots }
+        local spots, far = {}, {}
+        for _, way in ipairs(ways) do along(spots, way, S.BESIDE) end
+        for _, way in ipairs(ways) do along(far, way, S.BESIDE_FAR, true) end
+        -- The leaf covers the side of its hinge on the face it opens over: "in" is the left of the wall.
+        local d = op.door
+        if d and d.swing ~= "both" and (d.swing == "out") == (face[1] > 0) then
+            along(along(far, -ways[1], S.BESIDE, true), -ways[1], S.BESIDE_FAR, true)
+        end
+        out[#out + 1] = { key = i .. "/" .. k .. (face[1] > 0 and "l" or "r"), spots = spots, far = far }
     end
     return out
 end
@@ -253,7 +288,9 @@ local function place_one(self, id, s)
         return
     end
     -- Which room it is for: known a little later in a large home. Not one step farther until then.
-    for _, at in ipairs(q.spots) do
+    local places = {}
+    for _, list in ipairs({ q.spots, q.far or {} }) do for _, at in ipairs(list) do places[#places + 1] = at end end
+    for _, at in ipairs(places) do
         local x, y, z, h = G.to_world(s.frame, at.x, at.y, 0, Use.facing(at.nx, at.ny))
         local fx, fy = G.to_world(s.frame, at.x + at.nx * S.CLEAR / 2, at.y + at.ny * S.CLEAR / 2, 0, 0)
         local room = { x = fx, y = fy, hx = 0.08, hy = S.CLEAR / 2, heading = h, zmin = z + S.HIGH - 0.15, zmax = z + S.HIGH + 0.15 }

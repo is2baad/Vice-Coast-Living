@@ -2,26 +2,32 @@
 
 ## Read this first
 
-- Tried in the game by its author on 27 and 28 December 2026, **on one computer only**: game build 1.0.2.1, VISE 0.9.7 and 1.1.0, mostly in trial mode (simulated bank), and on a copy of a save.
-  Nobody else has tried it yet.
-- **Seen working in the game**: the app on the tablet and the side menu; buying, entering and selling each of the twelve furnished homes; renting out, rents paid once,
+- Tried in the game by its author on 27 and 28 December 2026, **on one computer only**: game build 1.0.2.1, mostly in trial mode (simulated bank), and on a copy of a save.
+  Version 0.1.0 was played with VISE 0.9.7 and 1.1.0, version 0.1.1 with VISE 1.2.0 and 0.9.7.
+- **Seen working in the game, with 0.1.0**: the app on the tablet and the side menu; buying, entering and selling each of the twelve furnished homes; renting out, rents paid once,
   tenants who complain, talk or leave; the game's own bank, in a copy of a save, on VISE 0.9.7 (thirty operations, each checked to the dollar, and the same balance after a restart); a repair done by a contractor; plans sent from the Studio; furnishing; inner doors, light switches, blinds, television; sitting on
   chairs and sofas, lying down; painting and repairs by hand; everything still there after a restart.
-- **Does not work well yet, repairs come next** (see [ROADMAP.md](ROADMAP.md)):
-  - **Fridge**: the character can walk into it and take nothing, with a drink as with a sandwich. Its door does not move.
-  - **Blinds**: they go up and down, but the character may go down to the floor and get up again instead of reaching for them.
-  - **Television**: the picture is laid over the screen of the set. When you turn the camera it does not stay in place: it can shift, disappear from some angles, or be seen from angles where it should be hidden.
-  - **Interior doors**: in some layouts a door is missing or does not work. One cause is known: VCL leaves a door out, and the opening free, when furniture or a wall would keep it from opening by at least 60 degrees.
-    **Check** in the Studio names the doors that cannot turn. If nothing is in the way, please report it with the plan.
-  - **Kitchen tap**: the repair by hand can take place about one metre away from the tap. The bathroom one is right.
-  - **Tenants in person**: somebody who should come to see you does not always appear. The cause is not known yet.
-- **Seen with a fault, harmless**: the minimap (and now and then the money of the game) stays visible behind the tablet; a lamp that
+- **Seen working in the game, with 0.1.1**, as Jason and as Lucia: buying and selling, a restart inside a home, sixteen inner doors of six homes, the television, switches, blinds, the fridge, a sofa, floor pieces taken away on purpose that come back,
+  a whole lease (visitors, a tenant at home, rents, a wish, a late rent, a kitchen tap repaired by hand and a repair by a contractor, a tenant who moves out), a wall painted by hand, purchases and a sale with the game's own bank in a copy of a save.
+  An installation of 0.1.0 updated to 0.1.1, with VISE 0.9.7: the homes, their 71 pieces of furniture and the balance were still there, and so they were after a restart. A plan changed in the Studio format was imported.
+  The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
+- **Changed in 0.1.1**. Please report it if you still see one of these: a character who kneels at a window, a tap repaired a metre away from it, a tenant who should come and does not. The cause of the last one is not established.
+- **Still imperfect**:
+  - **Television**: the game gives VCL one picture at a time. With several sets on in a home, those near you show the same channel, or the farther one stays dark. Only the nearest one is heard. The old round set has its picture laid over the screen: it can shift when you turn the camera.
+    On that one, an object the game does not make solid never hides the picture, and the other characters may not either.
+  - **Fridge**: one gesture serves for all of them, so the hand can pass above a low fridge. One double fridge (`prop_am_fridge_03a`) has no door the game can turn, so it stays closed: it is in the Family Homes and Ocean Beach Flats bought before 0.1.1, and in your own homes if you chose it. So does any other whose hinge is not known, or that has no room: you get its light and its sound.
+  - **Interior doors**: VCL leaves a door out, and the opening free, when furniture or a wall would keep it from opening by at least 60 degrees.
+    **Check** in the Studio names the doors that cannot turn. If nothing is in the way, please report it with the plan. A door does not wait for visitors who come to argue, nor for workmen.
+  - **A home whose floor does not load**: seen by one player, and the cause is not known. VCL now asks again for what is missing, and puts you back at the door if it does not come. If the message says to restart the game, do that, and please send the lines of `vise.log` with `VCL|`.
+- **Searches near a point**: the game shares about 256 places between all scripts for them. VCL gives its own back at once since 0.1.1, but it cannot free those that something else keeps. If doors, people and objects near you stop answering after a long session,
+  save and start the game again.
+- **Seen with a fault, harmless**: the minimap stays visible behind the tablet; a lamp that
   comes on can dazzle for a second; at a few front doors the game has no leaf that can move, so the picture fades instead; in the Starter Home,
   a very thin line of light shows beside the bathroom door, from close by.
 - Holding an arrow in the app no longer wakes the phone of the game; if it does, `Ctrl` closes the phone's camera.
 - **Seen once and not explained**: a freeze of about 0.7 second when leaving a home, in half an hour of coming and going.
-- **Not tried**: a real save over a long time; playing as the other character; a gamepad; versions of VISE other than 0.9.7
-  and 1.1.0 (see [docs/VISE-COMPATIBILITY.md](docs/VISE-COMPATIBILITY.md)); most of the addresses (see below).
+- **Not tried**: a real save over a long time; a gamepad; versions of VISE other than 0.9.7,
+  1.1.0 and 1.2.0 (see [docs/VISE-COMPATIBILITY.md](docs/VISE-COMPATIBILITY.md)); most of the addresses (see below).
 - A mod can break a save. Keep copies. Putting back the copies made by the uninstaller has not been tried in the game yet.
 - **New Game**: VISE does not tell mods that a new story was started from the pause menu, so the homes of the story you played before may still be yours in it. Open Settings > **I started a new game**, and confirm.
   The saves on your disk are not touched. Other mods that keep data in the save are reset too in that game. No such row in the menu: start the game again after New Game, before you save (not tried).
@@ -56,7 +62,7 @@
 
 ## Studio
 
-- The 3D view draws without stopping: it keeps the computer at work while it is open. Go back to the plan when you do not need it.
+- The 3D view rests when nothing moves, since 0.1.1: about one picture a second. While you turn it or walk, it keeps the computer at work.
 - Tested on Chrome, on Windows 11. No phone or tablet. English only.
 - The game keeps for the Studio a copy of the homes visited last, up to about 450 pieces together. To see an older one again, go in once.
 - Opened as a file and opened through the server are two separate storages.

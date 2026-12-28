@@ -482,7 +482,7 @@
   };
   // A row of kitchen units, each touching the next: [models], the hood over the cooker.
   const KITCHENS = {
-    luxury: ['prop_am_fridge_nb15b_hot1b_01a', 'mint_kitchen_01a', 'prop_am_cooker_02a'], modern: ['prop_am_fridge_03a', 'mint_office_kitchen_05a', 'prop_am_cooker_02a'],
+    luxury: ['prop_am_fridge_nb15b_hot1b_01a', 'mint_kitchen_01a', 'prop_am_cooker_02a'], modern: ['prop_am_fridge_04a', 'mint_office_kitchen_05a', 'prop_am_cooker_02a'],
     loft: ['prop_am_fridge_04a', 'mint_office_kitchen_02a', 'prop_am_cooker_01b'], compact: ['prop_am_fridge_04a', 'mint_office_kitchen_03a', 'prop_am_cooker_01b'], coastal: null,
   };
   function kitchen(kind, flip, island) {

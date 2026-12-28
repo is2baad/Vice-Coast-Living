@@ -23,7 +23,7 @@ function open(doc, more) {
   vm.createContext(box);
   for (const f of ['lib/three.min.js', 'js/finishes-data.js', 'js/vcl-project.js', 'js/lighting.js', 'js/build.js', 'js/shapes.js', 'js/meshes.js', 'js/gizmo.js', 'js/edit.js', 'js/view3d.js']) if (fs.existsSync(path.join(JS, f))) vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), box, { filename: f });
   const T = box.THREE, dom = node();
-  T.WebGLRenderer = function () { return { domElement: dom, shadowMap: {}, setPixelRatio() {}, setSize() {}, render(scene, camera) { scene.updateMatrixWorld(); shot.scene = scene; shot.camera = camera; } }; };
+  T.WebGLRenderer = function () { return { domElement: dom, shadowMap: {}, setPixelRatio() {}, setSize() {}, render(scene, camera) { scene.updateMatrixWorld(); shot.n = (shot.n || 0) + 1; shot.scene = scene; shot.camera = camera; } }; };
   const P = box.VCLProject || box.VCL || Object.values(box).find((v) => v && v.expand && v.blank);
   const d = P.expand(doc(P)), hidden = new Set(), clicks = [];
   const api = Object.assign({ getDoc: () => d, defOf: (m) => DEFS[m] || null, currentFloor: () => d.floors[0], isSelected: () => false, isWallSelected: () => false, isHidden: (id) => hidden.has(id), look: () => ({ walls: '#ffffff', floor: '#202020', ceiling: '#eeeeee', light: '#ffeecc' }), wallColour: () => '#ffffff', clicked: (at) => clicks.push(at) }, more || {});
@@ -40,6 +40,21 @@ const DEFS = { table: { cat: 'living', sub: 'tables', min: [-1, -0.5, 0], max: [
 const room = (P) => Object.assign(P.blank('free', 'T', 8, 6, 2.8), { version: 2, models: ['table'], walls: [[-4, 4, 4, 4, 0, 'a']], items: [[1, 0, 2, 0, 0, 0]] });
 // the outer walls: upright faces as high as the room
 const sides = (o) => o.all((m) => m.isMesh && m.geometry.type === 'PlaneGeometry' && Math.abs(m.geometry.parameters.height - 2.8) < 0.2 && m.rotation.x === 0 && m.userData.pick === undefined);
+
+test('at rest: a home nobody touches is drawn about once a second, and at once when something changes', () => {
+  const o = open(room); o.view.show('air'); o.run(10);
+  const during = (n) => { const was = o.shot.n; o.run(n); return o.shot.n - was; };          // a picture of the screen every 50 ms here
+  assert.ok(during(200) <= 12, 'ten seconds without a gesture');
+  o.dom.fire('pointerdown', { clientX: 500 }); o.dom.fire('pointermove', { clientX: 560 }); assert.ok(during(1) === 1, 'turning'); o.dom.fire('pointerup', { clientX: 560 }); o.run(10);
+  assert.ok(during(100) <= 6, 'at rest again');
+  o.view.follow(); assert.ok(during(1) === 1, 'a piece was moved'); o.run(10);
+  o.view.refresh(); assert.ok(during(1) === 1, 'the home was changed'); o.run(10);
+  o.view.options({ ceiling: true }); assert.ok(during(1) === 1, 'another way to show it'); o.run(10);
+  o.view.resize(); assert.ok(during(1) === 1, 'another size'); o.run(10);
+  o.view.look('top'); assert.ok(during(10) === 10, 'every picture of a glide'); o.run(200);
+  o.view.film((now) => ({ eye: [now / 1000, -9, 2], look: [0, 0, 1], fov: 50 })); assert.ok(during(20) === 20, 'every picture of the presentation');
+  o.view.film(() => null); o.run(10); assert.ok(during(100) <= 6, 'and at rest after it');
+});
 
 test('walls: those between the eye and the room are taken away as one turns, all of them, or none', () => {
   const o = open(room); o.view.show('air'); o.run(2);

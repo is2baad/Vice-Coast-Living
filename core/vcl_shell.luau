@@ -349,6 +349,45 @@ local function vestibule(list, ax, ground)
     list[#list].glow = V.glow
 end
 
+-- What may stand in for a slab of the floor (or of a plain ceiling) that the game does not bring. The first is the panel of
+-- the walls, solid, already in every room, tipped as the stone tiles are; the others are of another family. Sizes: the
+-- game's own boxes. across, deep: how many cover one slab. NOT SEEN IN GAME YET laid flat (lab 3 of mission 09).
+Shell.INSTEAD = {
+    { model = "prefab_am_wall_partition_02a", lo = { -1.5, -0.106, -0.006 }, hi = { 1.5, 0.106, 3.594 }, tipped = true, across = 2, deep = 2 },
+    { model = "prop_am_steel_sheet_01a", lo = { -1.432, -3.345, 0 }, hi = { 1.307, 3.353, 0.045 }, across = 2, deep = 1 },
+    { model = "prefab_am_wall_partition_04a", lo = { -3, -0.106, -0.006 }, hi = { 3, 0.106, 3.594 }, tipped = true, across = 1, deep = 2 },
+}
+-- The pieces that take the place of `it`, a slab of this room: the k-th choice, or nil. Their top is where its top was (a
+-- ceiling: their underside), so the covering laid on it, or painted under it, stays as it is.
+function Shell.instead(frame, it, k)
+    local m = Shell.INSTEAD[k]
+    if not m or it.model ~= Shell.FLOOR.name or it.pitch or it.roll then return nil end
+    local ax, half, out = Shell.axes(frame), Shell.FLOOR.size / 2, {}
+    local a, t, up = Shell.room(ax, it.x, it.y, it.z)
+    local wide, long, thick = m.hi[1] - m.lo[1], m.hi[2] - m.lo[2], m.hi[3] - m.lo[3]
+    if m.tipped then long, thick = thick, long end
+    -- The corner of the i-th of n over the slab: from edge to edge, or centred when one alone goes past it.
+    local function from(i, n, size)
+        if n == 1 then return -size / 2 end
+        return n * size > 2 * half and size < 2 * half and -half + i * (2 * half - size) / (n - 1) or (i - n / 2) * size
+    end
+    for i = 0, m.across - 1 do
+        for j = 0, m.deep - 1 do
+            local a0, t0, step = a + from(i, m.across, wide), t + from(j, m.deep, long), (i * m.deep + j) * 0.002
+            -- low: the underside of this one.
+            local low = it.kind == "ceiling" and up + step or up + Shell.FLOOR_DROP - 0.002 - step - thick
+            local new
+            if m.tipped then
+                new = piece(out, ax, m.model, a0 - m.lo[1], t0 + m.hi[3], low - m.lo[2], 0, it.kind, -m.lo[3], 90)
+            else
+                new = piece(out, ax, m.model, a0 - m.lo[1], t0 - m.lo[2], low - m.lo[3], 0, it.kind, -m.lo[3])
+            end
+            new.hidden = it.hidden
+        end
+    end
+    return out
+end
+
 -- One ceiling lamp of a finished room. s: one place of vcl_lighting.
 function Shell.lamp(list, ax, s, height)
     local it = piece(list, ax, s.lamp.model, s[1], s[2], height - s.lamp.drop, 0, "lamp", s.lamp.lift)

@@ -24,7 +24,7 @@ VCL-Setup.exe  (Inno Setup)  copies the program, then asks VCL.exe to install th
 
 **No local server, not even a port.** The Studio keeps projects in the storage of its *origin*, and a port is part of an origin: with a free port chosen at each start, the projects would seem lost. So both views show one invented address, `https://studio.vcl.example` (`.example` is reserved, it can never exist on the Internet), and the program answers every request itself (`WebResourceRequested`). No port can be busy, and no other program can speak to the service. **This address must never change**: the projects of the players are kept under it.
 
-**The Studio is not modified.** Its files are those of 0.1.0, compared by hash. `src/ui/studio-adapter.js` runs beside them: it changes four help texts that speak of Python, tells the window the name of the plan, opens a project when asked, hands over a copy of the library, and stills three endless background movements of the Studio, which used 44 % of a processor core at rest.
+**The Studio is not modified.** Its files are those of 0.1.1, compared by hash. `src/ui/studio-adapter.js` runs beside them: it changes four help texts that speak of Python, tells the window the name of the plan, opens a project when asked, hands over a copy of the library, and stills three endless background movements of the Studio, which used 44 % of a processor core at rest.
 
 **The credits are the project's own `CREDITS.md`**, shown as it is by `about.js`: nothing to copy by hand, nobody left out. `Requirements.cs` says what is found, too old or missing; it never downloads.
 

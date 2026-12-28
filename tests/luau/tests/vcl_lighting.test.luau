@@ -85,6 +85,20 @@ T.test("the light hangs over the sofas and the table; a bathroom gets a flat one
     T.equal(#Lighting.place(11.5, 8.5, WALLS, light, { { 90, 90, "bed" } }), #Lighting.place(11.5, 8.5, WALLS, light))
 end)
 
+T.test("pale walls get less by day, a pale floor too less still, dark ones as before, and never by night", function()
+    local spot = Finish.LAMPS.spot.model
+    T.equal(Lighting.share({ walls = "white", floor = "travertine" }), Lighting.PALER)
+    T.equal(Lighting.share({ walls = "white", floor = "concrete" }), Lighting.PALE)
+    for _, walls in ipairs({ "sage", "blue", "terracotta", "sand" }) do T.equal(Lighting.share({ walls = walls, floor = "marble" }), 1, walls) end
+    for _, odd in ipairs({ false, 1, "x", {}, { walls = "gone" }, { walls = 3 } }) do T.equal(Lighting.share(odd), 1) end
+    T.equal(Lighting.share(nil), 1)
+    T.equal(Lighting.share({ walls = "white", floor = "travertine", windows = "l1.95wc;r1.70wn" }), Lighting.PALER)
+    T.equal(Lighting.share({ walls = "white", floor = "travertine", windows = "b2.75g2n;l1.60wr" }), 1, "a wall of glass")
+    T.truthy(math.abs(Lighting.stronger(spot, 1, 30, Lighting.PALE) - 60) < 1e-6)
+    T.equal(Lighting.stronger(spot, 0, 30, Lighting.PALER), 1)
+    T.equal(Lighting.stronger(Finish.LAMPS.globes.model, 1, 4, Lighting.PALER), 1, "never weaker than at night")
+end)
+
 T.test("by day a small room gets less than a large one from the same lamp, and downlights, counted by the room, do not change", function()
     local spot, bowl = Finish.LAMPS.spot.model, Finish.LAMPS.bowl.model
     T.equal(Lighting.stronger(bowl, 1, 30), Lighting.DAY)

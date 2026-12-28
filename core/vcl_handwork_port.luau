@@ -25,6 +25,7 @@ Port.FIND = 0.8             -- metres around the asked place where the new tool 
 Port.WAIT = 4               -- seconds a tool may take to come
 Port.LATE = 30              -- seconds one that comes too late is still looked for, to be taken away
 Port.HAND = "PH_R_Hand"
+Port.PINS = 20              -- times what he holds is fastened again when the game lets go of it
 -- The long roller (prop_am_tool_paintroller_02a): its head at 0, its handle up to 1.46 m; how far from the right hand its
 -- head may be, and how thick the head is.
 Port.POLE = { right = "skel_r_hand", left = "skel_l_hand", near = 0.7, far = 1.36, thick = 0.04 }
@@ -209,6 +210,12 @@ function Port.new(view, opts)
         if claims then claims:ask(a, owner, model, a.x, a.y, a.z) end
         return true
     end
+    local pin = nil             -- how what he holds is fastened: { p, bone, grip, n (times it was fastened again) }
+    local function fasten()
+        local g = pin.grip
+        call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", held, pin.p, pin.bone,
+            g[1] or 0, g[2] or 0, g[3] or 0, g[4] or 0, g[5] or 0, g[6] or 0, false, false, false, false, 2)
+    end
     -- In his hand? true, false (it will not be), or nil: not yet. grip: { x, y, z, rx, ry, rz }, from the hand ; nil: a tool
     -- held in both, that P.pole puts in place.
     function P.grip(grip, dt)
@@ -221,7 +228,7 @@ function Port.new(view, opts)
             leave()
             return false
         end
-        held = e
+        held, pin = e, nil
         if claims then
             claims:done(asked)
             claims:take(e, owner)
@@ -239,8 +246,20 @@ function Port.new(view, opts)
             P.drop()
             return false
         end
-        call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", e, p, bone,
-            grip[1] or 0, grip[2] or 0, grip[3] or 0, grip[4] or 0, grip[5] or 0, grip[6] or 0, false, false, false, false, 2)
+        if view.freeze then view.freeze(e, true) end           -- let go by the game, it waits there instead of falling (P.hold)
+        pin = { p = p, bone = bone, grip = grip, n = 0 }
+        fasten()
+        return true
+    end
+    -- Every tick while he holds it. The game lets go of some things once, 0.08 s after they came (a can, seen in game on 28 Dec 2026: it
+    -- fell to the floor and he drank from an empty hand ; a hammer stays). Fastened again it stays. False: it is no longer in his hand.
+    function P.hold()
+        if not held or not pin then return held ~= nil end
+        if not view.exists(held) or not there(pin.p) then return false end
+        if call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", held, pin.p) ~= false then return true end
+        if pin.n >= Port.PINS then return false end
+        pin.n = pin.n + 1
+        fasten()
         return true
     end
     -- The long roller through both hands, its head on the wall: x, y a point of the wall, h the way he looks at it.
@@ -267,16 +286,22 @@ function Port.new(view, opts)
         return true
     end
     -- Out of his hand and out of the world. True when nothing of it is left.
+    -- Not drawn and frozen before it is let go: it stops nothing, so an open hand sent it through the floor, in plain sight, until the
+    -- game took it away (seen in game on 28 Dec 2026, a can). Still there after that: the caller asks again.
     function P.drop()
         leave()
         if not held then return true end
         if not N.available() then return false end
         if view.exists(held) then
+            if view.show then pcall(view.show, held, false) end
+            pcall(view.freeze, held, true)
             pcall(call, "ENTITY::DETACH_ENTITY", "h,b,b->", held, false, false)
+            pcall(view.freeze, held, true)
             view.delete(held)
+            if view.exists(held) then return false end
         end
         if claims then claims:free(held, owner) end
-        held = nil
+        held, pin = nil, nil
         return true
     end
     -- A tool that came after the work was over.

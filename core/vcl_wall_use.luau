@@ -8,8 +8,8 @@
 -- for happens when his hand is farthest out. Whatever goes wrong (no clip, something in the way), it happens at once and
 -- he simply stands: the light never depends on the picture. He is never frozen: moving ends the clip.
 --
--- The clips are named in the game's files (ragetools/vi-data, clip_interaction_prop.json and clip_story.json, build 1.0.2.1). None was seen in
--- game by VCL. Where a clip puts the hand is not known, so it is MEASURED while it plays: the next time he stands where the
+-- The clips are named in the game's files (ragetools/vi-data, clip_interaction_prop.json, build 1.0.2.1). flat_hand, pull_down and push_up were seen
+-- working in game; the buttons were not used by VCL. Where a clip puts the hand is not known, so it is MEASURED while it plays: the next time he stands where the
 -- hand meets the plate. The measure is in the log (VCL|SWITCH|HAND|...), to be written in WAYS one day.
 -- Common subset of Luau and Lua 5.1.
 
@@ -21,27 +21,30 @@ U.__index = U
 
 local PROP = "gameplay@interaction_prop@ambient@"
 local BUTTON = PROP .. "button_press_wall@default@stand@left@rh@"
-local CURTAIN = "scripted@story@air_gang@ig3_open_curtains"
 -- name, dict, clips { the one to play }, len (seconds, from the game's files), ahead: metres from the wall he stands at,
 -- side: how far to his right the thing is. ahead and side are first guesses, corrected by the measure.
--- jason: made for him alone.
-local function way(name, dict, clip, len, jason)
-    return { name = name, dict = dict, clips = { clip }, len = len, ahead = 0.55, side = 0.15, jason = jason }
+local function way(name, dict, clip, len)
+    return { name = name, dict = dict, clips = { clip }, len = len, ahead = 0.55, side = 0.15 }
 end
 -- The clip the game has for a light switch ("...button_switch_light@partial...", front_0) is not used: played alone it raises neither hand
 -- (measured in game on 27 Dec 2026, both hands: 0.09 to 0.14 m before him all along). This one is the hand that pushes a door aside,
 -- upper body only: 0.41 m out after 0.15 s, 0.39 m out, 0.11 m to his right and 1.18 m up at 0.28 s. till: it is let go there.
 local function flat_hand() return { name = "flat_hand", dict = "gameplay@interaction_doors@partial@unarmed", clips = { "r_hand_sweep" }, len = 1, ahead = 0.45,
     side = 0.12, palm = 0.06, touch = 0.28, till = 0.55 } end
+-- out: metres from him to his hand, touch: the second it is farthest (both measured in game). In the game's files the lever turns from 0.2 to 0.6 s
+-- and the rest of the clip only waits: till, he is let go.
+local function lever(name, dir, clip, len, out, touch) return { name = name, dict = PROP .. "lever_electric_box@default@stand@rh@high@" .. dir,
+    clips = { clip }, len = len, ahead = out + 0.1, side = 0.1, palm = 0.1, touch = touch, till = 1.1 } end
 U.WAYS = {
     on = { flat_hand(), way("button", BUTTON .. "mid", "lf_base", 2.467) },
     off = { flat_hand(), way("button", BUTTON .. "mid", "lf_base", 2.467) },
-    -- No clip of a blind or a cord was found. The nearest: Jason opening the curtain of a window, in a mission of the story
-    -- (clip_story.json); then a press as on a wall button, high first.
-    raise = { way("curtain", CURTAIN, "win_01_open_curtain_jason", 2.9, true), way("button_high", BUTTON .. "high", "lf_base", 2.467),
-        way("button", BUTTON .. "mid", "lf_base", 2.467), flat_hand() },
-    lower = { way("curtain", CURTAIN, "win_01_open_curtain_jason", 2.9, true), way("button_high", BUTTON .. "high", "lf_base", 2.467),
-        way("button", BUTTON .. "mid", "lf_base", 2.467), flat_hand() },
+    -- The gesture of the light switch: his hand goes to the edge of the window, and the blind follows. Up to 0.1.0 a clip of a mission was
+    -- played first (scripted@story@air_gang@ig3_open_curtains, win_01_open_curtain_jason): in the game's own file his pelvis is 0.46 m too low
+    -- for its first 0.8 s, then he gets up, turns and goes 0.7 m aside. Seen in game: he drops to the floor and stands up again. Never again.
+    -- Now: the lever of a wall cabinet, up to raise and down to lower. Played before a wall in game on 28 Dec 2026 (Lucia): he stands straight, the
+    -- hand is 1.35 and 1.37 m up. If the game does not play it: the hand of the light switch, as before.
+    raise = { lever("push_up", "up", "rf_base", 5.967, 0.49, 0.5), flat_hand(), way("button_high", BUTTON .. "high", "lf_base", 2.467), way("button", BUTTON .. "mid", "lf_base", 2.467) },
+    lower = { lever("pull_down", "down", "lf_base", 5.433, 0.53, 0.3), flat_hand(), way("button_high", BUTTON .. "high", "lf_base", 2.467), way("button", BUTTON .. "mid", "lf_base", 2.467) },
 }
 U.STAND = 1.0           -- the player's origin above the floor
 U.LOAD = 1.2            -- seconds a clip may take to load; after that the next one, or none
@@ -49,7 +52,10 @@ U.WALK = 1.6            -- metres a second, to his place
 U.FAR = 1.3             -- metres: farther than this from his place he is not moved
 U.TOUCH = 0.45          -- share of the clip at which it happens when the hand cannot be read
 U.EARLY = 0.35          -- seconds during which a key still held does not end the clip
-U.DRIFT = 0.8           -- metres a clip may carry him from his place
+U.DRIFT = 0.35          -- metres a clip may carry him from his place: a gesture of the hand carries nobody
+U.DROP = 0.25           -- metres up or down
+U.SINK = 0.2            -- metres his pelvis may go down from where it was when the gesture began. Never a fixed height: Lucia stands with it at 0.78 m,
+                        -- the hand of the light switch lowers it by 0.05, the clip that threw him to the floor by 0.46.
 U.PALM = 0.14           -- metres from the bone of the hand to the tip of the fingers
 U.OUT = 0.25            -- metres: a hand that never goes farther out than this did not reach for anything
 
@@ -67,10 +73,7 @@ function U:active() return self.job ~= nil end
 function U.facing(nx, ny) return math.atan2(nx, -ny) end
 
 local function fits(self, w)
-    if self.refused[w.name] then return false end
-    if not w.jason or not self.port.fits then return true end
-    local ok, yes = pcall(self.port.fits, w)
-    return ok and yes == true
+    return not self.refused[w.name]
 end
 -- The clips of `kind` asked for ahead of time: he is near.
 function U:warm(kind)
@@ -144,11 +147,18 @@ local function start(self, j)
     j.path, j.state, j.t = Reach.path(x, y, h or sh, sx, sy, sh, { speed = U.WALK }), "walk", 0
 end
 
+-- How high his pelvis is, or nil.
+local function pelvis(self)
+    if not self.port.pelvis then return nil end
+    local ok, z = pcall(self.port.pelvis)
+    return ok and type(z) == "number" and z or nil
+end
+
 local function walk(self, j)
     local x, y, h, there = Reach.at(j.path, j.t)
     self.port.stand(x, y, j.z, h)
     if not there then return end
-    j.state, j.t = "play", 0
+    j.state, j.t, j.pelvis = "play", 0, pelvis(self)
     if self.port.start(j.way, j.way.clips[1], j.h) == false then return self:release("no player") end
 end
 
@@ -200,11 +210,13 @@ local function play(self, j)
         j.state = "next"
         return
     end
-    local x, y = self.port.where()
-    if x and sqrt((x - j.x) ^ 2 + (y - j.y) ^ 2) > U.DRIFT then
-        -- This clip walks him away: he is put back, and it is not used again.
+    local x, y, z = self.port.where()
+    local moves = x and (sqrt((x - j.x) ^ 2 + (y - j.y) ^ 2) > U.DRIFT or abs(z - j.z) > U.DROP)
+    local low = not moves and j.pelvis and pelvis(self)
+    if moves or low and j.pelvis - low > U.SINK then
+        -- This clip walks him away, or puts him on the floor: he is put back, and it is not used again.
         self.refused[w.name] = true
-        pcall(self.say, "REFUSED|" .. w.name .. "|moves him")
+        pcall(self.say, "REFUSED|" .. w.name .. (moves and "|moves him" or string.format("|goes down %.2f", j.pelvis - low)))
         j.cut = true
         finish(self, j, true)
         self.port.stand(j.x, j.y, j.z, j.h)

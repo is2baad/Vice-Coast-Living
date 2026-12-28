@@ -6,6 +6,7 @@ local T = require("vise_test")
 local Tv = require("vcl_tv")
 local Port = require("vcl_tv_port")
 local Claims = require("vcl_claims")
+local Canvas = require("vcl_canvas")
 
 local AS_IS = table.clone(Tv.TRY)
 
@@ -56,7 +57,10 @@ local function world(opts)
     function P.bones() return w.bones end
     function P.visible() return not w.unseen end
     function P.time() return "21:47" end
-    function P.paint(h, fn) call("paint") w.painted = (w.painted or 0) + 1 fn({ rect = function() w.n += 1 end }, 640, 360) end
+    function P.paint(h, fn) call("paint") w.painted = (w.painted or 0) + 1 
+        w.on_glass, w.said_on_glass = {}, {}
+        fn({ rect = function(...) w.n += 1 table.insert(w.on_glass, { ... }) end, text = function(...) table.insert(w.said_on_glass, { ... }) end }, 1000, 1000) end
+    function P.canvas_free() return not w.phone end
     function P.play(name) call("play") if name == "click" then return 99 end if w.silent then return nil end
         local id = #w.sounds + 1 w.sounds[id] = { name = name, on = true } return id end
     function P.playing(id) return w.sounds[id].on end
@@ -184,11 +188,11 @@ T.test("the first way the game takes is the one, and films are never asked for b
     T.equal(w.methods[1], "glass")
     T.equal(table.find(w.methods, "movie"), nil)
     T.equal(w.held(), 1)
-    w.draw()
-    T.truthy(w.painted == 1 and w.n > 5)
+    w.run(1) w.draw() w.run(0.3) w.draw()
+    T.truthy(w.painted == 2 and #w.on_glass == 2 and #w.sprites == 1)
     T.equal(#w.D.rects, 0)
-    w.channel()                                 -- the same target, another picture
-    T.equal(w.opened, 1 + 1)
+    w.channel()                                 -- the same canvas, another picture: nothing is taken nor given back
+    T.equal(w.opened, 1)
     T.equal(w.held(), 1)
 end)
 
@@ -416,6 +420,15 @@ local function cinema(opts)
     end
     return w
 end
+-- The pieces of the picture that stand side by side in one row of it, as pairs: the left one, the right one. (Since 0.1.1 a glass whose
+-- sides lean on the screen is cut in rows as well: sorting by x alone no longer gives neighbours.)
+local function pairs_of(w)
+    local out = {}
+    for _, a in ipairs(w.sprites) do for _, b in ipairs(w.sprites) do
+        if a ~= b and a[1] == b[1] and math.abs(b[6] - a[8]) < 1e-9 and math.abs((a[7] + a[9]) - (b[7] + b[9])) < math.min(a[9] - a[7], b[9] - b[7]) then out[#out + 1] = { a, b } end
+    end end
+    return out
+end
 local function covered(w) local a = 0 for _, q in ipairs(w.sprites) do a += q[4] * q[5] end return a end
 
 T.test("by default the unlit screens of the game are off, and its pictures come before our drawing", function()
@@ -457,15 +470,9 @@ T.test("from the side it is cut in strips that follow the slope, each with its o
     w.cam = { -1.6, -1.6, 11.7, -0.2, -0.8 }
     w.watch(2)
     T.truthy(#w.sprites >= 6)
-    table.sort(w.sprites, function(a, b) return a[2] < b[2] end)
-    for i = 2, #w.sprites do
-        local a, b = w.sprites[i - 1], w.sprites[i]
-        if a[1] == b[1] then
-            T.truthy(b[2] - b[4] / 2 <= a[2] + a[4] / 2 + 1e-4, "no gap")
-            T.near(b[6], a[8], 1e-4)
-            T.truthy(b[5] <= a[5] + 1e-6, "farther, smaller")
-        end
-    end
+    local beside = pairs_of(w)
+    T.truthy(#beside >= 6, #beside)
+    for _, p in ipairs(beside) do T.near(p[2][2] - p[2][4] / 2, p[1][2] + p[1][4] / 2, 5e-4, "no gap, no overlap") end
 end)
 
 T.test("two pictures are held at most, one after the other, all given back when he looks away, turns it off or leaves", function()
@@ -547,20 +554,146 @@ T.test("seen at 45 degrees its edges are smooth, inside the frame, and nothing i
     T.truthy(#w.sprites > 25 and #w.sprites + #w.D.rects + #w.letters <= Tv.SPRITES, #w.sprites)
     T.equal(#w.letters, 0)
     local V = Tv.view(w.tv.shows["a/1"].world, Tv.lens(-2.2, -2.2, 11.5, -0.2, -math.pi / 4, 16 / 9, math.rad(50)), -2.2, -2.2, 11.5)
-    table.sort(w.sprites, function(p, q) return p[2] < q[2] end)
-    local last = nil
+    local beside = pairs_of(w)
+    T.truthy(#beside > 15, #beside)
+    for _, p in ipairs(beside) do
+        -- 5 points when it was cut in strips only ; the pieces are now shared with the sides, which lean here.
+        local a, b = p[1], p[2]
+        T.truthy(math.abs((a[3] - a[5] / 2) - (b[3] - b[5] / 2)) * 1080 < 12 and math.abs((a[3] + a[5] / 2) - (b[3] + b[5] / 2)) * 1080 < 12, "a step")
+    end
     for _, q in ipairs(w.sprites) do
         local top, foot = (q[3] - q[5] / 2) * 1080, (q[3] + q[5] / 2) * 1080
-        if last then
-            T.truthy(math.abs(top - last[1]) < 5 and math.abs(foot - last[2]) < 5, "a step of " .. math.abs(foot - last[2]))
-        end
-        last = { top, foot }
         -- the corners of the strip are within the four lines of the glass
         for _, x in ipairs({ q[2] - q[4] / 2 + 0.0002, q[2] + q[4] / 2 - 0.0002 }) do
             local function line(p, r) local k = (x - p[1] / p[3]) / (r[1] / r[3] - p[1] / p[3]) return (p[2] / p[3] + (r[2] / r[3] - p[2] / p[3]) * k) * 1080 end
             T.truthy(top >= line(V[1], V[2]) - 1.5 and foot <= line(V[3], V[4]) + 1.5, "over the frame: " .. top - line(V[1], V[2]) .. " " .. foot - line(V[3], V[4]))
         end
     end
+end)
+
+-- Seen in game on 0.1.0: the picture slid beside the TV while the view turned, went away from some places, and lay over furniture.
+-- The game is played as it is here: what is drawn with the camera the game tells is seen with the camera of the next frame.
+local ALL = { { -0.5, 0.5, -1, -1 }, { 0.5, 0.5, 1, -1 }, { -0.5, -0.5, -1, 1 }, { 0.5, -0.5, 1, 1 } }
+-- In points of 1920 x 1080: the worst corner of the glass, and how far the picture goes over its edges, for the camera c.
+local function beside_the_glass(w, c)
+    local W, lens, at = w.tv.shows["a/1"].world, Tv.lens(c[1], c[2], c[3], c[4], c[5], 16 / 9, math.rad(50)), {}
+    local worst, over = 0, 0
+    for i, s in ipairs(ALL) do
+        local p = {}
+        for k = 1, 3 do p[k] = W.c[k] + W.r[k] * s[1] * W.w + W.u[k] * s[2] * W.t end
+        local X, Y, Z = lens(p)
+        at[i] = { X / Z * 1920, Y / Z * 1080 }
+        local best = 1e9
+        for _, q in ipairs(w.sprites) do
+            best = math.min(best, math.sqrt(((q[2] + s[3] * q[4] / 2) * 1920 - at[i][1]) ^ 2 + ((q[3] + s[4] * q[5] / 2) * 1080 - at[i][2]) ^ 2))
+        end
+        worst = math.max(worst, best)
+    end
+    for _, e in ipairs({ { 1, 2 }, { 2, 4 }, { 4, 3 }, { 3, 1 } }) do
+        local a, b = at[e[1]], at[e[2]]
+        local dx, dy = b[1] - a[1], b[2] - a[2]
+        for _, q in ipairs(w.sprites) do for sx = -1, 1, 2 do for sy = -1, 1, 2 do
+            over = math.max(over, (((q[2] + sx * q[4] / 2) * 1920 - a[1]) * dy - ((q[3] + sy * q[5] / 2) * 1080 - a[2]) * dx) / math.sqrt(dx * dx + dy * dy))
+        end end end
+    end
+    return worst, over
+end
+
+T.test("while the view turns, walks or comes nearer the picture stays on the glass", function()
+    for _, move in ipairs({ { 0, 0, 0, 0, 0.05 }, { 0, 0, 0, 0.02, -0.05 }, { 0.05, 0, 0, 0, 0.02 }, { 0, 0.05, 0.01, 0, 0 } }) do
+        local w = cinema()
+        local function at(k) local c = { 0, -3, 11.3, 0, 0 } for i = 1, 5 do c[i] += move[i] * (k - 5) end return c end
+        w.cam = at(0) w.watch(2)
+        for k = 1, 9 do
+            w.cam = at(k - 1) w.tv.clock += 0.02 w.sprites = {}
+            w.tv:draw(w.D)
+            if k > 2 then
+                local worst, over = beside_the_glass(w, at(k))
+                T.truthy(#w.sprites > 0 and worst < 6 and over < 2, k .. ": " .. worst .. " " .. over)
+            end
+        end
+        -- it stops: where the glass is, two frames later
+        for _ = 1, 2 do w.tv.clock += 0.02 w.sprites = {} w.tv:draw(w.D) end
+        T.truthy(beside_the_glass(w, w.cam) < 6)
+    end
+end)
+
+T.test("a jump to another camera is not a movement, nor is a pause", function()
+    local w = cinema()
+    w.watch(2)
+    for _, c in ipairs({ { 0.4, -2.2, 11.3, 0, 0.18 }, { -0.8, -2.5, 11.4, -0.02, -0.25 } }) do
+        w.cam = c w.tv.clock += 0.02 w.sprites = {}
+        w.tv:draw(w.D)                          -- 0.6 m and more in one frame: a cut
+        for i = 1, 5 do T.near(({ w.tv:_eye() })[i], c[i], 1e-9) end
+    end
+    local c = { -0.8, -2.5, 11.4, -0.02, -0.15 }
+    w.cam = c w.tv.clock += 0.5                 -- the same turn, half a second later
+    T.near(({ w.tv:_eye() })[5], -0.15, 1e-9)
+    w.cam = { -0.8, -2.5, 11.4, -0.02, -0.12 } w.tv.clock += 0.02
+    T.near(({ w.tv:_eye() })[5], -0.09, 1e-9)
+    T.near(({ w.tv:_eye() })[5], -0.09, 1e-9)   -- asked twice in a frame: the same
+end)
+
+T.test("seen from above and aside, its sides lean: the picture leans with them, and stays inside the frame", function()
+    for _, c in ipairs({ { 0.9, -2.6, 12.6, -0.42, 0.75 }, { -1.4, -2.2, 12.3, -0.3, -0.1 }, { 0.3, -1.6, 12.2, -0.5, 0.0 } }) do
+        local w = cinema()
+        w.cam = c
+        w.watch(2)
+        local _, over = beside_the_glass(w, c)
+        T.truthy(#w.sprites > 0 and over < 2, over)
+        local before = over
+        Tv.SIGHT = Tv.SIGHTS.old
+        w.watch(2)
+        _, over = beside_the_glass(w, c)
+        Tv.SIGHT = Tv.SIGHTS.new
+        T.truthy(over > 8, "the old way went over it: " .. over)
+    end
+end)
+
+T.test("close to it, with a corner beside or behind the eye, what is on the screen is still pictured", function()
+    local w = cinema()
+    -- 0.27 m before the glass, at its right end, looking along it: its near corners are beside the eye
+    w.cam = { 0.6, -0.3, 11.0, 0, 1.5 }
+    w.watch(2)
+    T.truthy(#w.sprites > 0, "nothing")
+    for _, q in ipairs(w.sprites) do for i = 2, 9 do T.truthy(q[i] == q[i] and math.abs(q[i]) < 5, "piece " .. i .. " = " .. q[i]) end end
+    T.truthy(#w.sprites + #w.D.rects + #w.letters <= Tv.SPRITES)
+    Tv.SIGHT = Tv.SIGHTS.old
+    w.watch(2)
+    T.equal(#w.sprites, 0)
+    Tv.SIGHT = Tv.SIGHTS.new
+    -- and never from behind, all round
+    for a = 0, 350, 10 do
+        T.wait(1)
+        local x, y = math.sin(math.rad(a)) * 1.1, -math.cos(math.rad(a)) * 1.1
+        w.cam = { x, y, 11.1, 0, math.atan2(x, -y) }
+        w.watch(1.5)
+        if y > -0.032 then T.equal(#w.sprites, 0, "from behind, at " .. a) end
+        if a <= 80 or a >= 280 then T.truthy(#w.sprites > 0, "missing at " .. a) end
+    end
+end)
+
+T.test("two looks a frame at most ; what stands before it hides it whole, and what comes into view is hidden until looked at", function()
+    local w = cinema()
+    local looks = 0
+    w.wall = function(_, _, _, x) looks += 1 return x, 0, 0 end
+    w.cam = { 0, -3, 11, 0, 0 }
+    for _ = 1, 40 do
+        looks = 0
+        w.watch(0.1)
+        T.truthy(looks <= 2, looks) T.equal(#w.sprites, 0)
+    end
+    w.wall = nil w.watch(2.2)
+    T.truthy(#w.sprites > 0)
+    -- a cupboard to a third of its width: nothing over it, once looked at
+    w.wall = function(_, _, _, x) if x < -0.21 then return x, 0, 0 end return nil end
+    w.watch(2.2)
+    for _, q in ipairs(w.sprites) do T.truthy(q[2] - q[4] / 2 > 0.5 - 0.21 / 2.968 * 540 / math.tan(math.rad(25)) / 1920, q[2]) end
+    -- he looked elsewhere for a while: nothing is taken for seen
+    w.cam = { 0, -3, 11, 0, math.pi } w.watch(1.5)
+    w.wall = function(_, _, _, x) return x, 0, 0 end
+    w.cam = { 0, -3, 11, 0, 0 }
+    for _ = 1, 12 do w.watch(0.1) T.equal(#w.sprites, 0) end
 end)
 
 T.test("a camera that films without him cuts nothing out ; between belt and knees he has no hole", function()
@@ -632,6 +765,8 @@ local function game(opts)
         if name == "HUD::_GET_ENTITY_RENDER_TARGET_ID" then return opts.target or -1 end
         if name == "GRAPHICS::_ALLOCATE_RENDER_TARGET" then return 77 end
         if name == "GRAPHICS::_UPDATE_RENDER_TARGET_ON_ENTITY" then g.on = a[3] return 1 end
+        if name == "GRAPHICS::_GET_RENDERTARGET_NUM_OF_MODEL" then return opts.targets or 0 end
+        if name == "GRAPHICS::_REMOVE_PER_ENTITY_RENDER_TARGET" then g.on = nil return end
         if name == "GRAPHICS::_DEALLOCATE_RENDER_TARGET" then g.freed = a[1] return true end
         if name == "HUD::GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID" then return 1 end
         if name == "HUD::SET_TEXT_RENDER_ID" then g.render = a[1] return true end
@@ -794,20 +929,136 @@ T.test("game side: a screen that comes too late is taken away", function()
     T.equal(next(g.claims.spots), nil)
 end)
 
-T.test("game side: the target of the glass is only used when there is one, and given back ; the drawing too, on error", function()
+T.test("every TV takes a picture on its glass, or has a twin before it that does ; the old round one has neither", function()
+    for _, k in ipairs(EVERY) do
+        local model = "prop_am_tv_" .. k
+        local c, g = Tv.canvas(model), Tv.glass(model)
+        if k == "07a" then T.equal(c, nil)
+        else
+            T.truthy(c, model)
+            T.equal(c.twin == nil, Tv.CROPS[k] ~= nil, model)
+            local q = c.crop
+            local shape = (g.x2 - g.x1) / math.sqrt((g.z2 - g.z1) ^ 2 + (g.y2 - g.y1) ^ 2)
+            -- the part that is seen has the shape of the glass: nothing is stretched
+            T.truthy(math.abs((q.u2 - q.u1) * q.w / ((q.v2 - q.v1) * q.h) / shape - 1) < 0.05, model)
+        end
+    end
+    T.equal(Tv.canvas("prop_am_tv_04a").key, Tv.canvas("prop_am_tv_04b").key)
+    T.equal(Tv.canvas("prop_am_lamp_01a"), nil)
+end)
+
+T.test("on the glass: the picture covers what the glass shows, exactly ; the banner is inside ; nothing on the player's screen", function()
+    for _, k in ipairs({ "02a", "04b", "05a", "06a" }) do
+        local w = world({ takes = {}, pictures = true })
+        w.pieces[1].model = "prop_am_tv_" .. k
+        w.press() w.run(1) w.draw() w.run(0.3) w.draw()
+        local c = Tv.canvas("prop_am_tv_" .. k).crop
+        T.equal(#w.D.rects, 0) T.equal(#w.letters, 0)
+        T.equal(#w.sprites, 1)
+        local q = w.sprites[1]
+        T.near(q[2] - q[4] / 2, c.u1, 1e-9) T.near(q[2] + q[4] / 2, c.u2, 1e-9)
+        T.near(q[3] - q[5] / 2, c.v1, 1e-9) T.near(q[3] + q[5] / 2, c.v2, 1e-9)
+        T.equal(#w.said_on_glass, 2)
+        T.equal(w.said_on_glass[1][1], "COAST NEWS") T.equal(w.said_on_glass[2][1], "21:47")
+        for _, l in ipairs(w.said_on_glass) do
+            T.truthy(l[2] > c.u1 * 1000 and l[2] < c.u2 * 1000 and l[3] > c.v1 * 1000 and l[3] + l[4].size < c.v2 * 1000)
+        end
+    end
+end)
+
+T.test("one canvas: the nearest TV has it, one that shows another part of it waits dark, and it follows him", function()
+    local w = world({ takes = {} })
+    w.pieces[2] = { id = "a", uid = 2, model = "prop_am_tv_02a", x = 6, y = 0, z = 10.5, h = 0, e = "tv2" }
+    w.pieces[3] = { id = "a", uid = 3, model = "prop_am_tv_04b", x = 9, y = 0, z = 11, h = 0, e = "tv3" }
+    for i = 1, 3 do w.tv.on["a/" .. i] = { channel = i } end
+    w.run(0.6)
+    local S = w.tv.shows
+    T.equal(S["a/1"].method, "glass") T.equal(S["a/2"].method, "dark") T.equal(S["a/3"].method, "glass")       -- 3 shows the same part
+    T.equal(w.held(), 2)
+    w.painted = 0 w.draw() T.equal(w.painted, 1)
+    w.x = 3.2 w.run(0.6)                                    -- hardly nearer to the other one: it stays
+    T.equal(w.tv.leads, "a/1")
+    w.x = 5.5 w.run(0.6)
+    T.equal(w.tv.leads, "a/2") T.equal(S["a/2"].method, "glass") T.equal(S["a/1"].method, "dark")
+    T.equal(w.held(), 1)
+    -- the phone takes it, then gives it back
+    w.phone = true w.run(0.6)
+    T.equal(w.held(), 0) T.equal(S["a/2"].method, "dark")
+    w.painted = 0 w.draw() T.equal(w.painted, 0)
+    w.phone = false w.run(0.6)
+    T.equal(S["a/2"].method, "glass")
+    w.tv:unload() T.equal(w.held(), 0)
+end)
+
+T.test("game side: the canvas is only taken when the model has a target, is shared, and given back ; the drawing too, on error", function()
+    local function job(g, k) local j = g.job("prop_am_tv_" .. k) local c = Tv.canvas(j.tv) j.crop = c.crop return j end
     local g = game()
-    local h, why = g.port.open("glass", g.job("prop_am_tv_04a"))
+    local h, why = g.port.open("glass", job(g, "04b"))
     T.equal(h, nil) T.equal(why, "no target")
     T.equal(g.calls["GRAPHICS::_ALLOCATE_RENDER_TARGET"], nil)
-    g = game({ target = 12 })
-    h = g.port.open("glass", g.job("prop_am_tv_04a"))
-    T.equal(g.on, 77)
+    g = game({ targets = 1 })
+    h = g.port.open("glass", job(g, "04b"))
+    T.equal(g.on, 77) T.equal(Canvas.owner, "tv")
+    T.equal(g.port.poll("glass", h, 0.05), "ok")
+    local two = g.port.open("glass", job(g, "04b"))
+    T.truthy(two)
+    T.equal(g.calls["GRAPHICS::_ALLOCATE_RENDER_TARGET"], 1)
+    local no, other = g.port.open("glass", job(g, "02a"))
+    T.equal(no, nil) T.equal(other, "another canvas")
     T.truthy(not pcall(g.port.paint, h, function() T.equal(g.render, 77) error("x") end))
     T.equal(g.render, 1) T.equal(g.size[1], 1920)
+    g.port.close("glass", two)
+    T.equal(g.freed, nil)
     g.port.close("glass", h)
-    T.equal(g.on, 12) T.equal(g.freed, 77)
+    T.equal(g.on, nil) T.equal(g.freed, 77) T.equal(Canvas.owner, nil)
+    -- the phone takes it: put away at once, before the phone asks for its own
+    h = g.port.open("glass", job(g, "04b"))
+    g.freed = nil
+    Canvas.take("phone", function() end)
+    T.equal(g.freed, 77) T.equal(g.on, nil)
+    T.equal(g.port.canvas_free(), false)
+    T.equal(g.port.poll("glass", h, 0.05), "wait")
+    local painted = false
+    g.port.paint(h, function() painted = true end)
+    T.equal(painted, false)
+    g.port.close("glass", h)
+    T.equal(Canvas.owner, "phone")
+    no, other = g.port.open("glass", job(g, "04b"))
+    T.equal(no, nil) T.equal(other, "canvas taken")
+    Canvas.free("phone")
     g.away = true
     T.equal(g.port.close("glass", h), false)
+end)
+
+T.test("game side: the twin stands with its glass just before the glass of the TV, as large and leaning as it, and goes with the picture", function()
+    for _, k in ipairs({ "04a", "05a", "10a", "11a", "02d", "08a", "09a" }) do
+        local model = "prop_am_tv_" .. k
+        local g = game({ targets = 1, scale = true })
+        local place = Tv.place({ x = 3, y = 4, z = 5, h = 0.7 }, Tv.glass(model))
+        local job = Tv._job(nil, { g = Tv.glass(model), world = place, piece = { e = "tv", model = model } }, "glass", {})
+        local h = g.port.open("glass", job)
+        T.truthy(h, model)
+        T.equal(g.on, nil)
+        g.come()
+        local state, why
+        for _ = 1, 40 do state, why = g.port.poll("glass", h, 0.05) if state ~= "wait" then break end end
+        T.equal(state, "ok", model .. " " .. tostring(why))
+        T.equal(g.on, 77)
+        local _, o = next(g.objects)
+        T.equal(o.m, "prop_am_tv_04b") T.truthy(o.shown and o.frozen and o.solid == false)
+        -- the middle of its glass, by hand: turned by its lean, then by its heading
+        local t, scale = Tv.glass("prop_am_tv_04b"), o.scale or 1
+        local x, y, z = (t.x1 + t.x2) / 2 * scale, t.y1 * scale, (t.z1 + t.z2) / 2 * scale
+        local c, sn = math.cos(o.pitch), math.sin(o.pitch)
+        y, z = y * c - z * sn, y * sn + z * c
+        c, sn = math.cos(o.h), math.sin(o.h)
+        x, y = o.x + x * c - y * sn, o.y + x * sn + y * c
+        z += o.z
+        for i, v in ipairs({ x, y, z }) do T.near(v, place.c[i] + place.n[i] * Tv.GAP, 1e-6, model) end
+        T.truthy((t.x2 - t.x1) * scale >= place.w - 1e-6 and (t.x2 - t.x1) * scale < place.w * 1.12, model)
+        T.truthy(g.port.close("glass", h))
+        T.equal(g.count(), 0) T.equal(g.freed, 77)
+    end
 end)
 
 T.test("game side: no film is asked for while no name is known", function()

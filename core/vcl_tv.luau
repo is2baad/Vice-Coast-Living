@@ -11,7 +11,8 @@
 --
 -- A picture is made in one of several ways, the first the game accepts (Tv.METHODS, one line in the log for each):
 --   "movie"   a film of the game on the TV. Names and arguments are not known: OFF (Tv.TRY.movie), for a supervised try.
---   "glass"   what we draw lands on the glass, as on the phone (seen in game there). Only when the model has a target.
+--   "glass"   what we draw lands on the glass itself, in the scene: nothing to follow, nothing to cut, whatever the angle. Seen in
+--             game on 28 Dec 2026. Tv.CROPS has the TVs that take it ; before the others stands an enlarged twin that does (Tv.TWIN).
 --   "screen"  a lit screen of the game (le_screen_*) stands on the glass. They are all 24 inches wide or made for the old
 --             TV 07: on the other models it is enlarged. OFF (Tv.TRY.screen): seen in game on 27 Dec 2026, they come nearly black.
 --   "photo"   pictures of the game (its own files, none shipped) laid over the glass on the player's screen, in upright strips
@@ -19,6 +20,7 @@
 --   "drawn"   the same with coloured rectangles, for a game or a VISE that gives no picture.
 --             Both are cut where a wall or his body is in front.
 --   "light"   none of these: the light and the sound alone.
+--   "dark"    not a way but a wait: another TV, or the phone, has the only canvas (vcl_canvas).
 -- Which TV is on, and its channel, are kept until the script stops ; nothing plays once the player has left the home.
 --
 -- Metres, z up, radians, as vcl_geometry. A TV looks along its own -Y. Pure: no game call. Common subset of Luau and
@@ -52,11 +54,27 @@ Tv.FADE = 0.8           -- seconds two pictures overlap ; every other change is 
 Tv.AHEAD = 2.5          -- seconds before the end that the next picture is asked for
 Tv.WARM = 0.45          -- seconds a TV takes to light up: a white line that opens
 Tv.GAP = 0.004          -- metres between the glass and what is put on it
+Tv.LEAD = 1             -- metres another TV must be nearer by before it takes the canvas
 Tv.PAUSES = { 5, 15, 60 }
+-- How the glass is found on the screen. "new": since 0.1.1 ; "old": as in 0.1.0, kept as a way back (Tv.SIGHT = Tv.SIGHTS.old).
+--   lead    frames the camera is carried on: the game gives the camera of the last picture, ours is seen in the next one
+--   lean    the left and right edges of the glass may lean on the screen (a camera that looks down): cut in rows as well
+--   clip    a corner beside or behind the eye cuts the glass there instead of hiding all of it
+--   near    metres ahead under which a point is not drawn ; edge: how flat it may be seen (the cosine of the angle)
+--   cols, rows, rays   the parts of the glass a wall may hide, and how many of them are looked at in a frame
+--   forget  seconds out of view after which what was known of these parts is not trusted any more
+Tv.SIGHTS = {
+    new = { lead = 1, lean = true, clip = true, near = 0.10, edge = 0.05, cols = 5, rows = 4, rays = 2, forget = 1 },
+    old = { lead = 0, lean = false, clip = false, near = 0.15, edge = 0.1, cols = 3, rows = 3, rays = 1 },
+}
+Tv.SIGHT = Tv.SIGHTS.new
+-- More than this between two frames is a cut to another camera, not a movement: seconds, metres, radians.
+Tv.CUT = { t = 0.1, d = 0.6, a = 0.3 }
 Tv.TEXT = { on = "E   Turn on the TV", off = "E   Turn off the TV", next = "G   Next channel", seat_on = "G   Turn on the TV",
     seat_next = "G   Next channel, hold to turn off", broken = "The TV does not work" }
 
 local floor, abs, sqrt, max, min = math.floor, math.abs, math.sqrt, math.max, math.min
+local unpack = table.unpack or unpack
 
 -- The glass of each model, in millimetres: left, right, bottom, top, then how far in front (-Y) its bottom and its top are.
 -- "old": the bulging glass of the TV 07, whose own screens (le_screen_b_tv_07a_*) have their origin at that point: the
@@ -73,6 +91,17 @@ local GLASS = {
     ["09a"] = { -379, 379, -722, -303, -110, -185 }, ["10a"] = { -852, 852, 92, 1051, -15, -15 },
     ["11a"] = { -1471, 1471, -826, 831, -165, -165 },
 }
+-- The TVs whose glass takes a picture, and the part of the canvas it shows: left, top, right, bottom. From the shapes of the game
+-- (read only), the same as what was measured in game with a numbered grid. The game also says it of 02d, 04a, 05a, 07a and 08a,
+-- but nothing comes on them.
+Tv.CROPS = {
+    ["01a"] = { 0, 0.2535, 1, 0.8141 }, ["01b"] = { 0, 0.2535, 1, 0.8141 }, ["02a"] = { 0, 0, 1, 1 }, ["02b"] = { 0, 0, 1, 1 },
+    ["02c"] = { 0, 0, 1, 1 }, ["03a"] = { 0, 0, 1, 1 }, ["03b"] = { 0, 0, 1, 1 }, ["04b"] = { 0, 0.4376, 1, 0.999 },
+    ["06a"] = { 0.0428, 0.0283, 0.9742, 0.5939 }, ["06b"] = { 0, 0.004, 1, 0.996 },
+}
+Tv.CANVAS = 1024        -- its width ; its height is such that nothing is stretched, by steps of 32
+Tv.TWIN = "04b"         -- a wall TV that is nearly all glass, for the wide ones ; not for the old round ones
+Tv.TWIN_SHAPE = { 1.6, 2.0 }
 local known = {}
 function Tv.glass(model)
     if type(model) ~= "string" then return nil end
@@ -269,9 +298,33 @@ function Tv.window(k, f, glass, a)
     local u, v = (1 - w) * max(0, min(1, x)), (1 - h) * max(0, min(1, y))
     return u, v, u + w, v + h
 end
+-- How the glass of a TV gets our picture: { crop = { u1, v1, u2, v2, w, h }, key (what must be the same to share the canvas), twin (its
+-- model) }, or nil.
+local ways = {}
+function Tv.canvas(model)
+    local g = Tv.glass(model)
+    if not g then return nil end
+    if ways[model] == nil then
+        local shape = (g.x2 - g.x1) / sqrt((g.z2 - g.z1) ^ 2 + (g.y2 - g.y1) ^ 2)
+        local k, twin = model:match("(%d%d%l)$"), nil
+        if not Tv.CROPS[k] and not g.old and shape >= Tv.TWIN_SHAPE[1] and shape <= Tv.TWIN_SHAPE[2] then k, twin = Tv.TWIN, "prop_am_tv_" .. Tv.TWIN end
+        local c = Tv.CROPS[k]
+        if c then
+            if twin then
+                local o = Tv.glass(twin)
+                shape = (o.x2 - o.x1) / (o.z2 - o.z1)
+            end
+            local h = floor(Tv.CANVAS * (c[3] - c[1]) / (c[4] - c[2]) / shape / 32 + 0.5) * 32
+            ways[model] = { crop = { u1 = c[1], v1 = c[2], u2 = c[3], v2 = c[4], w = Tv.CANVAS, h = h }, twin = twin,
+                key = string.format("%.3f %.3f %.3f %.3f %d", c[1], c[2], c[3], c[4], h) }
+        else ways[model] = false end
+    end
+    return ways[model] or nil
+end
+
 -- The channels a method has on this TV.
 function Tv.channels(method, g)
-    if method == "photo" then return Tv.PHOTO end
+    if method == "photo" or method == "glass" or method == "dark" then return Tv.PHOTO end
     if method == "screen" then return g.old and Tv.OLD or Tv.WIDE end
     return Tv.DRAWN
 end
@@ -331,6 +384,21 @@ function Tv:has_key() return self.best ~= nil and self.best.near == true end
 function Tv:_job(show, method, row)
     local g, w = show.g, show.world
     local job = { e = show.piece.e, tv = show.piece.model, model = row.model, w = w.w, t = w.t, h = w.h, pitch = w.pitch, u = w.u }
+    if method == "glass" then
+        local c = Tv.canvas(show.piece.model)
+        if not c then return job end
+        job.crop = c.crop
+        if c.twin then
+            -- As large as the glass it covers, its own glass a little before it, leaning as it does.
+            local o = Tv.glass(c.twin)
+            local k = max(w.w / (o.x2 - o.x1), w.t / (o.z2 - o.z1))
+            local at = add(add(w.c, w.n, Tv.GAP + o.y1 * k), w.u, -(o.z1 + o.z2) / 2 * k)
+            at = add(at, w.r, -(o.x1 + o.x2) / 2 * k)
+            job.twin = { model = c.twin, x = at[1], y = at[2], z = at[3], h = w.h, pitch = w.pitch - math.pi / 2, u = w.u, stands = true,
+                scale = abs(k - 1) > 0.005 and k or nil }
+        end
+        return job
+    end
     if method ~= "screen" then return job end
     local S, k = Tv.SCREEN, 1
     if g.old then
@@ -366,8 +434,10 @@ function Tv:_row(show, method)
     local list = Tv.channels(method, show.g)
     for i = 0, #list - 1 do
         local row = list[(show.state.channel - 1 + i) % #list + 1]
-        if not (method == "screen" and self.bad[row.model]) and not (method == "photo" and not self:_name(row, 0)) then return row end
+        if not (method == "screen" and self.bad[row.model]) and not (row.pictures and not self:_name(row, 0)) then return row end
     end
+    -- None of the game's pictures: ours, in coloured rectangles.
+    if method == "glass" or method == "dark" then return Tv.DRAWN[(show.state.channel - 1) % #Tv.DRAWN + 1] end
     return nil
 end
 
@@ -375,6 +445,12 @@ end
 function Tv:_start(show)
     self:_drop(show)
     local model = show.piece.model
+    show.lit = show.lit or show.state.lit or self.clock
+    show.state.lit = show.lit
+    if show.dark then
+        show.method, show.h, show.row, show.since, show.ready = "dark", true, self:_row(show, "dark"), self.clock, true
+        return
+    end
     for _, m in ipairs(Tv.METHODS) do
         while Tv.TRY[m] and not self.no[model .. "/" .. m] do
             local row = self:_row(show, m)
@@ -382,7 +458,6 @@ function Tv:_start(show)
             if row then h, why = self.port.open(m, self:_job(show, m, row)) else why = "no screen left" end
             if h then
                 show.method, show.h, show.row, show.since, show.ready = m, h, row, self.clock, h == true
-                show.lit = show.lit or self.clock
                 if show.ready then self:_say(model, "SHOW|" .. model .. "|" .. m .. "|" .. tostring(row.name)) end
                 return
             end
@@ -440,19 +515,32 @@ function Tv:_sync(x, y)
         if s and not (self.o.broken and self.o.broken(p.id)) then list[#list + 1] = { p = p, s = s, d = (p.x - x) ^ 2 + (p.y - y) ^ 2 } end
     end
     table.sort(list, function(a, b) return a.d < b.d end)
+    -- The one canvas goes to the nearest TV that takes a picture, and to those that show the same part of it. The one that has it keeps
+    -- it until another is clearly nearer.
+    local free, lead = self.port.canvas_free == nil or self.port.canvas_free(), nil
+    local function way(p) return Tv.TRY.glass and not self.no[p.model .. "/glass"] and Tv.canvas(p.model) or nil end
+    for i = 1, min(Tv.MAX, #list) do
+        local e = list[i]
+        if way(e.p) and (not lead or key_of(e.p) == self.leads and sqrt(e.d) < sqrt(lead.d) + Tv.LEAD) then lead = e end
+    end
+    self.leads = lead and key_of(lead.p) or nil
+    local sheet = lead and free and way(lead.p).key or nil
     local want = {}
     for i = 1, min(Tv.MAX, #list) do want[key_of(list[i].p)] = list[i] end
     for key, show in pairs(self.shows) do
         local w = want[key]
         local a, b = show.piece, w and w.p
-        if not w or a.model ~= b.model or a.e ~= b.e or abs(a.x - b.x) + abs(a.y - b.y) + abs(a.z - b.z) > 0.003 or abs(G.delta(a.h, b.h)) > 0.002 then
+        local c = b and way(b)
+        if w then w.dark = c ~= nil and c.key ~= sheet end
+        if not w or show.dark ~= w.dark or a.model ~= b.model or a.e ~= b.e or abs(a.x - b.x) + abs(a.y - b.y) + abs(a.z - b.z) > 0.003 or abs(G.delta(a.h, b.h)) > 0.002 then
             self:_end(key)
         end
     end
     for key, w in pairs(want) do
         if not self.shows[key] then
             local g = Tv.glass(w.p.model)
-            local show = { key = key, piece = w.p, g = g, world = Tv.place(w.p, g), state = w.s }
+            local c = way(w.p)
+            local show = { key = key, piece = w.p, g = g, world = Tv.place(w.p, g), state = w.s, dark = c ~= nil and c.key ~= sheet }
             self.shows[key] = show
             self:_start(show)
         end
@@ -522,7 +610,7 @@ function Tv:_next(p)
     if not s then return end
     s.channel = s.channel % 1000 + 1
     if show then
-        if show.h ~= true then
+        if show.h ~= true and show.method ~= "glass" then
             self:_start(show)           -- another screen
         else
             show.row, show.since = self:_row(show, show.method) or show.row, self.clock
@@ -655,18 +743,94 @@ function Tv.lens(x, y, z, pitch, yaw, aspect, fov)
     end
 end
 
--- The glass seen by that lens: at(u) -> what is needed for a column ; nil when it is behind, edge on, or too near.
+-- Where the camera will be in the picture that is being made: the game only tells where it was in the last one, a frame ago.
+-- It goes on as it went, unless it jumped. Returns x, y, z, pitch, yaw, aspect, fov, then the x, y, z, pitch, yaw it had.
+function Tv:_eye()
+    local x, y, z, pitch, yaw, aspect, fov = self.port.camera()
+    if not x then return nil end
+    local lead, e = Tv.SIGHT.lead, self.eye
+    if not e then
+        e = { x = x, y = y, z = z, p = pitch, h = yaw, t = self.clock, dx = 0, dy = 0, dz = 0, dp = 0, dh = 0 }
+        self.eye = e
+    elseif e.t ~= self.clock then
+        local cut, since = Tv.CUT, self.clock - e.t
+        local dx, dy, dz, dp, dh = x - e.x, y - e.y, z - e.z, pitch - e.p, G.delta(yaw, e.h)
+        if since > cut.t or dx * dx + dy * dy + dz * dz > cut.d * cut.d or abs(dp) > cut.a or abs(dh) > cut.a then dx, dy, dz, dp, dh = 0, 0, 0, 0, 0 end
+        e.dx, e.dy, e.dz, e.dp, e.dh = dx, dy, dz, dp, dh
+        e.x, e.y, e.z, e.p, e.h, e.t = x, y, z, pitch, yaw, self.clock
+    elseif e.x ~= x or e.y ~= y or e.z ~= z or e.p ~= pitch or e.h ~= yaw then
+        -- Moved while the clock stands: nothing says how fast.
+        e.x, e.y, e.z, e.p, e.h, e.dx, e.dy, e.dz, e.dp, e.dh = x, y, z, pitch, yaw, 0, 0, 0, 0, 0
+    end
+    return x + e.dx * lead, y + e.dy * lead, z + e.dz * lead, pitch + e.dp * lead, yaw + e.dh * lead, aspect, fov, x, y, z, pitch, yaw
+end
+
+-- Where the upright line x of the screen crosses the glass: u, along its upper or its lower edge.
+local function along(a, b, x)
+    local up, down = a[1] - x * a[3], x * (b[3] - a[3]) - (b[1] - a[1])
+    if abs(down) < 1e-9 then return 0.5 end
+    return up / down
+end
+-- The same for the level line y, down its left or its right edge: v.
+local function below(a, b, y)
+    local up, down = a[2] - y * a[3], y * (b[3] - a[3]) - (b[2] - a[2])
+    if abs(down) < 1e-9 then return 0.5 end
+    return up / down
+end
+-- The point u, v of the glass on the screen.
+local function spot(V, u, v)
+    local a, b, c, d = V[1], V[2], V[3], V[4]
+    local x, y, w = a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u, a[3] + (b[3] - a[3]) * u
+    x, y, w = x + (c[1] + (d[1] - c[1]) * u - x) * v, y + (c[2] + (d[2] - c[2]) * u - y) * v, w + (c[3] + (d[3] - c[3]) * u - w) * v
+    return x / w, y / w
+end
+-- The glass seen by that lens: its four corners, and u0, u1, v0, v1, the part of it that is on the screen (all of it in the old
+-- way) ; nil when it is behind or edge on, nil and true when it is only beside the screen.
 function Tv.view(world, lens, x, y, z)
+    local S = Tv.SIGHT
     local c, n = world.c, world.n
     local dx, dy, dz = x - c[1], y - c[2], z - c[3]
     local far = sqrt(dx * dx + dy * dy + dz * dz)
-    if far > Tv.FAR or (dx * n[1] + dy * n[2] + dz * n[3]) < 0.1 * far then return nil end
-    local V = { far = far }
+    if far > Tv.FAR or (dx * n[1] + dy * n[2] + dz * n[3]) < S.edge * far then return nil end
+    local V = { far = far, lean = S.lean, u0 = 0, u1 = 1, v0 = 0, v1 = 1 }
+    local ahead = 0
     for i, s in ipairs({ { -0.5, 0.5 }, { 0.5, 0.5 }, { -0.5, -0.5 }, { 0.5, -0.5 } }) do
         local X, Y, W = lens(add(add(c, world.r, s[1] * world.w), world.u, s[2] * world.t))
-        if W < 0.15 then return nil end
+        if W >= S.near then ahead = ahead + 1 elseif not S.clip then return nil end
         V[i] = { X, Y, W }
     end
+    if ahead == 0 then return nil end
+    if not S.clip then return V end
+    local u0, u1, v0, v1 = 0, 1, 0, 1
+    if ahead < 4 then
+        for i = 1, 3, 2 do
+            local wa, wb = V[i][3], V[i + 1][3]
+            if wa < S.near and wb < S.near then return nil end
+            local u = (S.near - wa) / (wb - wa)
+            if wa < S.near then u0 = max(u0, u) elseif wb < S.near then u1 = min(u1, u) end
+        end
+        if u1 - u0 < 0.002 then return nil end
+    end
+    -- Beyond the left and the right of the screen, then above and below it.
+    local a, b, e, f = spot(V, u0, 0), spot(V, u0, 1), spot(V, u1, 0), spot(V, u1, 1)
+    if max(a, b, e, f) <= 0 or min(a, b, e, f) >= 1 then return nil, true end
+    local l, r = u0, u1
+    if max(a, b) < 0 then l = max(l, min(e > 0 and along(V[1], V[2], 0) or 1, f > 0 and along(V[3], V[4], 0) or 1)) end
+    if min(e, f) > 1 then r = min(r, max(a < 1 and along(V[1], V[2], 1) or 0, b < 1 and along(V[3], V[4], 1) or 0)) end
+    if r - l < 0.0005 then return nil, true end
+    u0, u1 = l, r
+    local _, ta = spot(V, u0, 0)
+    local _, tb = spot(V, u1, 0)
+    local _, da = spot(V, u0, 1)
+    local _, db = spot(V, u1, 1)
+    if max(da, db) <= 0 or min(ta, tb) >= 1 then return nil, true end
+    -- The edges of the part that is left: made of the corners at u0 and u1.
+    local function side(p, q, u) return { p[1] + (q[1] - p[1]) * u, p[2] + (q[2] - p[2]) * u, p[3] + (q[3] - p[3]) * u } end
+    local lt, lb, rt, rb = side(V[1], V[2], u0), side(V[3], V[4], u0), side(V[1], V[2], u1), side(V[3], V[4], u1)
+    if max(ta, tb) < 0 then v0 = min(da > 0 and below(lt, lb, 0) or 1, db > 0 and below(rt, rb, 0) or 1) end
+    if min(da, db) > 1 then v1 = max(ta < 1 and below(lt, lb, 1) or 0, tb < 1 and below(rt, rb, 1) or 0) end
+    if v1 - v0 < 0.0005 then return nil, true end
+    V.u0, V.u1, V.v0, V.v1 = u0, u1, v0, v1
     return V
 end
 local function column(V, u)
@@ -676,17 +840,52 @@ local function column(V, u)
     return 0.5 * (xt / wt + xb / wb), yt, wt, yb, wb
 end
 
--- The nine parts of the glass a wall may hide: one looked at each frame, hidden until it has been.
-function Tv:_parts(show, x, y, z)
-    show.seen = show.seen or {}
-    if self.port.ray then
-        show.turn = (show.turn or 0) % 9 + 1
-        local i = show.turn - 1
-        local w = show.world
-        local p = add(add(add(w.c, w.r, ((i % 3) / 3 - 1 / 3) * w.w), w.u, (1 / 3 - floor(i / 3) / 3) * w.t), w.n, 0.08)
-        show.seen[show.turn] = self.port.ray(x, y, z, p[1], p[2], p[3]) == nil
-    else
-        for i = 1, 9 do show.seen[i] = true end
+-- The parts of the glass a wall may hide (cols x rows): a few are looked at each frame, hidden until they have been. First those
+-- never looked at, those on the screen (V) before the others, then in turn one beside a part that is not as it is (the rim of what
+-- hides) and the one seen longest ago, on the screen only. x, y, z: the eye.
+local WHOLE = { u0 = 0, u1 = 1, v0 = 0, v1 = 1 }
+function Tv:_parts(show, x, y, z, V)
+    local S = Tv.SIGHT
+    local cols, rows, w = S.cols, S.rows, show.world
+    local count = cols * rows
+    local last = show.eye
+    if not show.seen or show.cols ~= cols or S.forget and (self.clock - (show.looked or 0) > S.forget
+        or last and (last[1] - x) ^ 2 + (last[2] - y) ^ 2 + (last[3] - z) ^ 2 > 1) then
+        show.seen, show.at, show.cols, show.turn = {}, {}, cols, 0
+    end
+    last = last or {}
+    last[1], last[2], last[3], show.eye, show.looked = x, y, z, last, self.clock
+    local seen, at = show.seen, show.at
+    if not self.port.ray then
+        for i = 1, count do seen[i] = true end
+        return
+    end
+    for _ = 1, S.rays do
+        show.turn = show.turn + 1
+        local pick
+        if S.rays == 1 then pick = (show.turn - 1) % count + 1 else
+            local rim, oldest, when = show.turn % 2 == 0, 1e9, 1e9
+            local other, unknown = nil, nil
+            for i = 1, count do
+                local c, r = (i - 1) % cols, floor((i - 1) / cols)
+                if not at[i] then unknown = unknown or i end
+                if (c + 1) / cols > V.u0 and c / cols < V.u1 and (r + 1) / rows > V.v0 and r / rows < V.v1 then
+                    local t = at[i] or -1
+                    if t < oldest then other, oldest = i, t end
+                    if rim and t < when then
+                        local s = seen[i]
+                        if c > 0 and seen[i - 1] ~= s or c < cols - 1 and seen[i + 1] ~= s or r > 0 and seen[i - cols] ~= s or r < rows - 1 and seen[i + cols] ~= s then
+                            pick, when = i, t
+                        end
+                    end
+                end
+            end
+            if oldest < 0 then pick = other else pick = unknown or pick or other end
+        end
+        if not pick then return end
+        local c, r = (pick - 1) % cols, floor((pick - 1) / cols)
+        local p = add(add(add(w.c, w.r, ((c + 0.5) / cols - 0.5) * w.w), w.u, (0.5 - (r + 0.5) / rows) * w.t), w.n, 0.08)
+        seen[pick], at[pick] = self.port.ray(x, y, z, p[1], p[2], p[3]) == nil, show.turn
     end
 end
 
@@ -757,34 +956,54 @@ local function put(u1, v1, u2, v2, r, g, b)
     q[1], q[2], q[3], q[4], q[5], q[6], q[7] = u1, v1, u2, v2, r, g, b
 end
 
--- The parts of the glass that nothing hides, as upright strips: u1, u2 along it, v1, v2 down it, where the strip stands on the
--- screen (xa, xb), and its upper and lower ends (yt / wt, yb / wb).
+-- The parts of the glass that nothing hides, as upright strips, themselves cut in rows when its sides lean: u1, u2 along it, v1, v2
+-- down it, where the strip stands on the screen (xa, xb), its upper and lower ends (yt / wt, yb / wb), and the v of its row.
 local strips, nstrips, edges = {}, 0, {}
-local function strip(ua, ub, v1, v2, xa, xb, yt, wt, yb, wb)
-    if v2 - v1 < 0.004 then return end
+local function strip(ua, ub, v1, v2, xa, xb, yt, wt, yb, wb, vm)
+    if v2 - v1 < 0.004 or xb <= xa then return end
     nstrips = nstrips + 1
     local q = strips[nstrips]
     if not q then q = {} strips[nstrips] = q end
-    q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9], q[10] = ua, ub, v1, v2, xa, xb, yt, wt, yb, wb
+    q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9], q[10], q[11] = ua, ub, v1, v2, xa, xb, yt, wt, yb, wb, vm
 end
--- Where the upright line x of the screen crosses the glass: u, along its upper or its lower edge.
-local function along(a, b, x)
-    local up, down = a[1] - x * a[3], x * (b[3] - a[3]) - (b[1] - a[1])
-    if abs(down) < 1e-9 then return 0.5 end
-    return up / down
+-- Where u stands across the screen, at the height v of the glass.
+local function across(V, u, v)
+    if V.lean then return (spot(V, u, v)) end
+    return (column(V, u))
 end
-function Tv:_strips(show, V, n)
-    local seen, all = show.seen, true
-    for i = 1, 9 do if not seen[i] then all = false end end
-    local far = (V[1][3] + V[4][3]) / 2
+-- What he covers of an upright line xm between the ys top and foot: y1, y2 (y2 < y1: nothing).
+local function covers(xm, far)
+    local y1, y2 = 1e9, -1e9
+    for k = 1, nballs do
+        local b = balls[k]
+        local d = abs(xm - b[1])
+        if d < b[3] and b[5] < far then
+            local h = b[4] * sqrt(1 - (d / b[3]) ^ 2)
+            y1, y2 = min(y1, b[2] - h), max(y2, b[2] + h)
+        end
+    end
+    return y1, y2
+end
+-- n strips across the part that is on the screen, m rows down it.
+function Tv:_strips(show, V, n, m)
+    m = V.lean and m or 1
+    local seen, all, cols, rows = show.seen, true, show.cols, Tv.SIGHT.rows
+    local u0, u1, v0, v1 = V.u0, V.u1, V.v0, V.v1
+    for i = 1, cols * rows do
+        if not seen[i] then
+            local c, r = (i - 1) % cols, floor((i - 1) / cols)
+            if (c + 1) / cols > u0 and c / cols < u1 and (r + 1) / rows > v0 and r / rows < v1 then all = false end
+        end
+    end
+    local far = V.lean and 1e9 or (V[1][3] + V[4][3]) / 2         -- (what is behind the glass is already left out)
     nstrips = 0
-    local e, m = edges, 0
-    local function edge(u) if u > 0.0005 and u < 0.9995 then m = m + 1 e[m] = u end end
-    for i = 1, n - 1 do edge(i / n) end
-    if not all then edge(1 / 3) edge(2 / 3) end
+    local e, k = edges, 0
+    local function edge(u) if u > u0 + 0.0005 and u < u1 - 0.0005 then k = k + 1 e[k] = u end end
+    for i = 1, n - 1 do edge(u0 + (u1 - u0) * i / n) end
+    if not all then for i = 1, cols - 1 do edge(i / cols) end end
     -- Finer where he stands before it.
     local lo, hi = 1e9, -1e9
-    local xl, xr = column(V, 0), column(V, 1)
+    local xl, xr = min(across(V, u0, v0), across(V, u0, v1)), max(across(V, u1, v0), across(V, u1, v1))
     for i = 1, nballs do
         local b = balls[i]
         if b[5] < far and b[1] + b[3] > xl and b[1] - b[3] < xr then lo, hi = min(lo, b[1] - b[3]), max(hi, b[1] + b[3]) end
@@ -796,60 +1015,61 @@ function Tv:_strips(show, V, n)
             edge((along(V[1], V[2], x) + along(V[3], V[4], x)) / 2)
         end
     end
-    for i = m + 1, #e do e[i] = nil end
+    for i = k + 1, #e do e[i] = nil end
     table.sort(e)
-    e[m + 1] = 1
-    local ua, xa = 0, xl
-    for i = 1, m + 1 do
+    e[k + 1] = u1
+    local ua = u0
+    for i = 1, k + 1 do
         local ub = e[i]
-        if ub - ua > 0.002 or i == m + 1 then
-            local xb = column(V, ub)
+        if ub - ua > 0.002 or i == k + 1 then
             local um = (ua + ub) / 2
-            local xm, yt, wt, yb, wb = column(V, um)
+            local _, yt, wt, yb, wb = column(V, um)
             -- It ends on the inner line of its two sides, above and below: a step of black glass, never a tooth over the frame.
             local _, yta, wta, yba, wba = column(V, ua)
             local _, ytb, wtb, ybb, wbb = column(V, ub)
             local top, foot = max(yta / wta, ytb / wtb), min(yba / wba, ybb / wbb)
-            if xb > 0 and xa < 1 then
-                -- What he covers of this strip, from top to bottom.
-                local y1, y2 = 1e9, -1e9
-                for k = 1, hi > lo and nballs or 0 do
-                    local b = balls[k]
-                    local d = abs(xm - b[1])
-                    if d < b[3] and b[5] < far then
-                        local h = b[4] * sqrt(1 - (d / b[3]) ^ 2)
-                        y1, y2 = min(y1, b[2] - h), max(y2, b[2] + h)
+            local function down(y) return (yt - y * wt) / (y * (wb - wt) - (yb - yt)) end
+            local first, last = max(v0, down(top)), min(v1, down(foot))
+            local col = min(cols - 1, floor(um * cols))
+            for row = 1, m do
+                local ra, rb = v0 + (v1 - v0) * (row - 1) / m, v0 + (v1 - v0) * row / m
+                local rm = (ra + rb) / 2
+                local xa, xb = across(V, ua, rm), across(V, ub, rm)
+                -- The same on its left and right sides.
+                if V.lean and ua == u0 then xa = max(across(V, ua, ra), across(V, ua, rb)) end
+                if V.lean and ub == u1 then xb = min(across(V, ub, ra), across(V, ub, rb)) end
+                if xb > 0 and xa < 1 then
+                    -- What he covers of this strip, from top to bottom.
+                    local y1, y2 = 1e9, -1e9
+                    if hi > lo then y1, y2 = covers(across(V, um, rm), far) end
+                    local h1, h2 = 2, 2
+                    if y2 > y1 then
+                        h1 = y1 <= yt / wt and 0 or y1 >= yb / wb and 2 or down(y1)
+                        h2 = y2 >= yb / wb and 1 or y2 <= yt / wt and 0 or down(y2)
                     end
-                end
-                local function down(y) return (yt - y * wt) / (y * (wb - wt) - (yb - yt)) end
-                local first, last = max(0, down(top)), min(1, down(foot))
-                local h1, h2 = 2, 2
-                if y2 > y1 then
-                    h1 = y1 <= yt / wt and 0 or y1 >= yb / wb and 2 or down(y1)
-                    h2 = y2 >= yb / wb and 1 or y2 <= yt / wt and 0 or down(y2)
-                end
-                local col, v = min(2, floor(um * 3)), 0
-                while v < 1 do
-                    local to, clear = 1, true
-                    if not all then
-                        local line = min(2, floor(v * 3 + 1e-6))
-                        clear = seen[line * 3 + col + 1] == true
-                        while line < 2 and (seen[(line + 1) * 3 + col + 1] == true) == clear do line = line + 1 end
-                        to = line < 2 and (line + 1) / 3 or 1
-                    end
-                    if clear then
-                        local a, b = max(v, first), min(to, last)
-                        if h1 >= b or h2 <= a then
-                            strip(ua, ub, a, b, xa, xb, yt, wt, yb, wb)
-                        else
-                            strip(ua, ub, a, h1, xa, xb, yt, wt, yb, wb)
-                            strip(ua, ub, h2, b, xa, xb, yt, wt, yb, wb)
+                    local v = ra
+                    while v < rb - 1e-6 do
+                        local to, clear = rb, true
+                        if not all then
+                            local line = min(rows - 1, floor(v * rows + 1e-6))
+                            clear = seen[line * cols + col + 1] == true
+                            while line < rows - 1 and (seen[(line + 1) * cols + col + 1] == true) == clear do line = line + 1 end
+                            to = line < rows - 1 and min(rb, (line + 1) / rows) or rb
                         end
+                        if clear then
+                            local a, b = max(v, first), min(to, last)
+                            if h1 >= b or h2 <= a then
+                                strip(ua, ub, a, b, xa, xb, yt, wt, yb, wb, rm)
+                            else
+                                strip(ua, ub, a, h1, xa, xb, yt, wt, yb, wb, rm)
+                                strip(ua, ub, h2, b, xa, xb, yt, wt, yb, wb, rm)
+                            end
+                        end
+                        v = to
                     end
-                    v = to
                 end
             end
-            ua, xa = ub, xb
+            ua = ub
         end
     end
 end
@@ -861,8 +1081,8 @@ local function lay(V, u1, v1, u2, v2, fn)
         local q = strips[i]
         local a, b, t, d = max(q[1], u1), min(q[2], u2), max(q[3], v1), min(q[4], v2)
         if b - a > 1e-6 and d - t > 1e-6 then
-            local xa = a == q[1] and q[5] or (column(V, a))
-            local xb = b == q[2] and q[6] or (column(V, b))
+            local xa = a == q[1] and q[5] or max(q[5], across(V, a, q[11]))
+            local xb = b == q[2] and q[6] or min(q[6], across(V, b, q[11]))
             local ya, yb = high(q, t), high(q, d)
             if yb > ya and xb > xa then
                 n = n + 1
@@ -872,38 +1092,59 @@ local function lay(V, u1, v1, u2, v2, fn)
     end
     return n
 end
+-- How many strips and rows: steps of the same height along the upper and lower edges as of width along its sides, small, and
+-- never more pieces than there may be. rise, lean: in points of 1080.
+function Tv.cuts(rise, lean, most)
+    local step = Tv.STEP
+    local n, m = max(1, math.ceil(rise / step)), max(1, math.ceil(lean / step))
+    if m == 1 then return min(n, most), 1 end
+    while n * m > most and step < 1e6 do
+        step = step * 1.1
+        n, m = max(1, math.ceil(rise / step)), max(1, math.ceil(lean / step))
+    end
+    return n, m
+end
 
 -- The glass on the screen, cut in strips. Returns V, or nil when nothing of it is seen.
-function Tv:_glass(show, most)
-    local x, y, z, pitch, yaw, aspect, fov = self.port.camera()
-    if not x then return nil end
+function Tv:_glass(show, most, x, y, z, pitch, yaw, aspect, fov, ox, oy, oz, opitch, oyaw)
+    local world = show.world
     local lens = Tv.lens(x, y, z, pitch, yaw, aspect, fov)
-    local V = Tv.view(show.world, lens, x, y, z)
-    if not V then return nil end
-    self:_parts(show, x, y, z)
-    local any = false
-    for i = 1, 9 do if show.seen[i] then any = true end end
-    if not any then return nil end
-    self:_compare(show, V)
-    -- How many: small steps along the upper and lower edges.
-    local xl, tl, wl, bl, vl = column(V, 0)
-    local xr, tr, wr, br, vr = column(V, 1)
-    if xr <= xl or xl > 1 or xr < 0 then return nil end
-    self:_body(show.world, lens, x, y, aspect, fov)
-    local rise = max(abs(tr / wr - tl / wl), abs(br / vr - bl / vl))
-    self:_strips(show, V, max(1, min(most, math.ceil(rise * 1080 / Tv.STEP))))
-    -- Where he stands before it a strip is two pieces: fewer of them then, never more pieces than there may be.
-    while nstrips > most and most > 4 do
-        most = most - max(1, nstrips - most)
-        self:_strips(show, V, max(3, most))
+    local V, aside = Tv.view(world, lens, x, y, z)
+    if not V then
+        -- Its parts are looked at all the same: the view may turn to it at the next moment.
+        if aside then self:_parts(show, x, y, z, WHOLE) end
+        return nil
     end
-    return V, rise / ((xr - xl) * aspect)
+    self:_parts(show, x, y, z, V)
+    local any = false
+    for i = 1, show.cols * Tv.SIGHT.rows do if show.seen[i] then any = true end end
+    if not any then return nil end
+    self:_compare(show, ox, oy, oz, opitch, oyaw, aspect, fov)
+    -- How many: small steps along the edges.
+    local u0, u1, v0, v1 = V.u0, V.u1, V.v0, V.v1
+    local xl, tl = spot(V, u0, v0)
+    local xr, tr = spot(V, u1, v0)
+    local xm, bl = spot(V, u0, v1)
+    local xn, br = spot(V, u1, v1)
+    if not V.lean then xl, xr = (column(V, 0)), (column(V, 1)) end
+    if xr <= xl or xl > 1 and xm > 1 or xr < 0 and xn < 0 then return nil end
+    self:_body(world, lens, x, y, aspect, fov)
+    local rise, lean = max(abs(tr - tl), abs(br - bl)), V.lean and max(abs(xm - xl), abs(xn - xr)) * aspect or 0
+    local n, m = Tv.cuts(rise * 1080, lean * 1080, most)
+    self:_strips(show, V, n, m)
+    -- Where he stands before it a strip is two pieces: fewer of them then, never more pieces than there may be.
+    local limit = most
+    while nstrips > limit and most > 1 do
+        most = max(1, most - max(1, nstrips - limit))
+        n, m = Tv.cuts(rise * 1080, lean * 1080, most)
+        if n * m > 4 then self:_strips(show, V, n, m) else self:_strips(show, V, n, 1) most = 1 end
+    end
+    return V, rise / ((xr - xl) * aspect), n, m
 end
 
 -- box(x, y, w, h, r, g, b) in parts of the screen. Returns how many were drawn.
-function Tv:_project(show, box)
-    local most = 12
-    local V = self:_glass(show, most)
+function Tv:_project(show, box, ...)
+    local V, _, n, m = self:_glass(show, 12, ...)
     if not V then return 0 end
     count = 0
     show.row.paint(put, self.clock)
@@ -913,9 +1154,9 @@ function Tv:_project(show, box)
             local q = rects[i]
             total = total + lay(V, q[1], q[2], q[3], q[4])
         end
-        if total <= Tv.PIECES * 2 or most <= 2 then break end
-        most = floor(most / 2)
-        self:_strips(show, V, most)
+        if total <= Tv.PIECES * 2 or n * m <= 2 then break end
+        if m > n then m = floor(m / 2) else n = max(1, floor(n / 2)) end
+        self:_strips(show, V, n, m)
     end
     local drawn = 0
     for i = 1, count do
@@ -961,9 +1202,9 @@ end
 
 -- One frame of a "photo". P: the port ; D: the drawing library. Returns how many things were drawn.
 local letter = { size = 20, face = "bold", align = "center", capline = true, color = { 255, 255, 255, 1 } }
-function Tv:_photo(show, D)
+function Tv:_photo(show, D, ...)
     local row, t, port = show.row, self.clock, self.port
-    local V, slope = self:_glass(show, Tv.STRIPS)
+    local V, slope = self:_glass(show, Tv.STRIPS, ...)
     if not V then return 0 end
     self.drawn_at = self.clock
     local W, H, used, most = D.width(), D.height(), 0, Tv.SPRITES
@@ -1002,7 +1243,7 @@ function Tv:_photo(show, D)
         picture(second, k + 1, -left / (row.every or Tv.SHOT), floor(255 * fade))
     end
     -- The banner, or the name of the channel now and then ; the time of the game beside it.
-    local wide = (V[2][1] / V[2][3] - V[1][1] / V[1][3]) * W
+    local wide = (across(V, V.u1, V.v0) - across(V, V.u0, V.v0)) / (V.u1 - V.u0) * W
     local since = t - (show.since or 0)
     local news = row.look == "news"
     if slope < Tv.FLAT and (news or since < 5 or t % 40 < 4) then
@@ -1020,7 +1261,7 @@ function Tv:_photo(show, D)
                     for n = 1, nstrips do
                         local q = strips[n]
                         if at >= q[1] and at < q[2] and q[3] <= v1 and q[4] >= v2 then
-                            local x, ya, yb = column(V, at), high(q, v1), high(q, v2)
+                            local x, ya, yb = across(V, at, (v1 + v2) / 2), high(q, v1), high(q, v2)
                             letter.size = (yb - ya) * H * 0.78
                             D.text(ch, x * W, (ya + (yb - ya) * 0.24) * H, letter)
                             used = used + 1
@@ -1040,19 +1281,80 @@ function Tv:_photo(show, D)
     return used
 end
 
+-- One frame of the picture on the canvas, W by H: only the part of it that the glass shows. Returns how many things were drawn.
+function Tv:_canvas(show, D, W, H)
+    local row, t, port, c, used = show.row, self.clock, self.port, Tv.canvas(show.piece.model).crop, 0
+    local du, dv = c.u2 - c.u1, c.v2 - c.v1
+    self.drawn_at = self.clock
+    local function bar(u1, v1, u2, v2, r, g, b, a)
+        D.rect((c.u1 + u1 * du) * W, (c.v1 + v1 * dv) * H, (u2 - u1) * du * W, (v2 - v1) * dv * H, { r, g, b, a })
+        used = used + 1
+    end
+    bar(-0.02, -0.02, 1.02, 1.02, 6, 6, 8, 1)
+    local lit = t - (show.lit or 0)
+    if lit < Tv.WARM then
+        local q = lit / Tv.WARM
+        local half, wide = q < 0.4 and 0.006 or 0.006 + 0.494 * ((q - 0.4) / 0.6) ^ 2, min(0.5, 0.05 + q * 1.2)
+        bar(0.5 - wide, 0.5 - half, 0.5 + wide, 0.5 + half, 255, 255, 255, q < 0.4 and 1 or 1 - 0.7 * q)
+        return used
+    end
+    if not row.pictures then
+        count = 0
+        row.paint(put, t)
+        for i = 1, count do
+            local q = rects[i]
+            bar(q[1], q[2], q[3], q[4], q[5], q[6], q[7], 1)
+        end
+        return used
+    end
+    local k, f, fade, left = Tv.shot(row, t)
+    local first, second = self:_name(row, k), nil
+    if not first then
+        show.row = self:_row(show, "glass")         -- the game has none of them: the next channel, or ours
+        return used
+    end
+    if left < Tv.AHEAD then second = self:_name(row, k + 1) end
+    local ready, next_ready = self:_pictures(first, second)
+    local shape = du * W / (dv * H)
+    local function picture(name, n, at, alpha)
+        local u1, v1, u2, v2 = Tv.window(n, at, shape, row.a or 2)
+        port.sprite(name, c.u1 + du / 2, c.v1 + dv / 2, du, dv, u1, v1, u2, v2, alpha)
+        used = used + 1
+    end
+    if ready then picture(first, k, f, 255) end
+    if fade > 0 and next_ready and second ~= first then picture(second, k + 1, -left / (row.every or Tv.SHOT), floor(255 * fade)) end
+    -- The banner with the time of the game, or the name of the channel now and then.
+    local news = row.look == "news"
+    if news or t - (show.since or 0) < 5 or t % 40 < 4 then
+        local v1, v2, b = news and 0.82 or 0.05, news and 0.94 or 0.17, row.bar
+        local size = (v2 - v1) * dv * H * 0.72
+        local function words(text, u, align)
+            D.text(text, (c.u1 + u * du) * W, (c.v1 + (v1 + (v2 - v1) * 0.16) * dv) * H, { size = size, face = "bold", align = align, color = { 255, 255, 255, 1 } })
+            used = used + 1
+        end
+        bar(news and 0 or 0.03, v1, news and 1 or 0.09 + 0.045 * #row.title, v2, b[1], b[2], b[3], 0.9)
+        words(row.title, news and 0.03 or 0.055, "left")
+        local clock = news and port.time and port.time() or nil
+        if clock then words(clock, 0.97, "right") end
+    end
+    return used
+end
+
 -- Is the glass where the game itself says its corners are? Looked at a few times, because one look while the view turns can
 -- be a frame apart. If it never is: no picture rather than one beside the TV.
-function Tv:_compare(show, V)
+function Tv:_compare(show, ex, ey, ez, pitch, yaw, aspect, fov)
     if self.compared or not self.port.project then return end
     show.frames = (show.frames or 0) + 1
     if show.frames % 10 ~= 0 then return end
-    local off = 0
-    for i, s in ipairs({ { -0.5, 0.5 }, { 0.5, 0.5 }, { -0.5, -0.5 }, { 0.5, -0.5 } }) do
+    -- The game answers for the last picture: with the camera of that one, not with the one carried on.
+    local off, lens = 0, Tv.lens(ex, ey, ez, pitch, yaw, aspect, fov)
+    for _, s in ipairs({ { -0.5, 0.5 }, { 0.5, 0.5 }, { -0.5, -0.5 }, { 0.5, -0.5 } }) do
         local w = show.world
         local p = add(add(w.c, w.r, s[1] * w.w), w.u, s[2] * w.t)
         local x, y = self.port.project(p[1], p[2], p[3])
         if not x then return end                -- not all of it is on the screen: another time
-        off = max(off, abs(x - V[i][1] / V[i][3]), abs(y - V[i][2] / V[i][3]))
+        local X, Y, W = lens(p)
+        off = max(off, abs(x - X / W), abs(y - Y / W))
     end
     self.looks = (self.looks or 0) + 1
     self.off = min(self.off or off, off)
@@ -1068,20 +1370,15 @@ function Tv:draw(D)
     local ok, n = pcall(function()
         local total, best = 0, nil
         local hidden = self.o.busy ~= nil and self.o.busy() == true
+        local eye = nil             -- asked once a frame, and only when there is something to lay over the glass
         for _, show in pairs(self.shows) do
             if show.ready and show.method == "glass" then
-                self.port.paint(show.h, function(C, W, H)
-                    count = 0
-                    show.row.paint(put, self.clock)
-                    for i = 1, count do
-                        local q = rects[i]
-                        C.rect(q[1] * W, q[2] * H, (q[3] - q[1]) * W, (q[4] - q[2]) * H, { q[5], q[6], q[7], 1 })
-                    end
-                    total = total + count
-                end)
+                -- One canvas, one picture: that of the TV that leads.
+                if show.key == self.leads then self.port.paint(show.h, function(C, W, H) total = total + self:_canvas(show, C, W, H) end) end
             elseif show.ready and (show.method == "drawn" or show.method == "photo") and not hidden then
                 -- One at a time: the nearest.
-                local x, y, z = self.port.camera()
+                eye = eye or { self:_eye() }
+                local x, y, z = eye[1], eye[2], eye[3]
                 local d = x and (show.world.c[1] - x) ^ 2 + (show.world.c[2] - y) ^ 2 + (show.world.c[3] - z) ^ 2
                 if d and (not best or d < best.d) then best = { d = d, show = show } end
             end
@@ -1089,7 +1386,7 @@ function Tv:draw(D)
         if best and D and D.rect then
             local W, H = D.width(), D.height()
             if best.show.method == "photo" then
-                local n = self:_photo(best.show, D)
+                local n = self:_photo(best.show, D, unpack(eye, 1, 12))
                 if n < 0 then
                     -- The game has none of the pictures of this channel: the next one, or no picture at all.
                     local row = self:_row(best.show, "photo")
@@ -1100,7 +1397,7 @@ function Tv:draw(D)
                 else
                     total = total + n
                 end
-            else total = total + self:_project(best.show, function(x, y, w, h, r, g, b) D.rect(x * W, y * H, w * W + 0.6, h * H + 0.6, { r, g, b, 1 }) end) end
+            else total = total + self:_project(best.show, function(x, y, w, h, r, g, b) D.rect(x * W, y * H, w * W + 0.6, h * H + 0.6, { r, g, b, 1 }) end, unpack(eye, 1, 12)) end
             if best.show.beside then
                 self:_refuse(best.show.piece.model, best.show.method, nil, "beside the glass")
                 Tv.TRY.drawn, Tv.TRY.photo = false, false

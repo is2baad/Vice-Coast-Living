@@ -680,3 +680,36 @@ T.test("a home saved along its wall: the wall he looks at is his door", function
     T.equal(tries, 2)
     T.equal(e:street("h", { heading = 0 }, 10, 20, 5, 0), nil)
 end)
+
+-- The floor goes missing (28 Dec 2026) ---------------------------------------------------------------------------
+local function drop_floor(w, rt)
+    local n = 0
+    for _, ob in ipairs(rt.shells["remote.1"].objs) do if ob.kind == "floor" and w.objects[ob.e] then w.objects[ob.e] = nil n = n + 1 end end
+    return n
+end
+T.test("the floor is gone when he presses the key: made again while he stands at the door, then the door opens, never dark", function()
+    local w, rt = setup()
+    run(w, rt, 9)
+    known(rt)
+    T.truthy(drop_floor(w, rt) >= 3, "slabs taken")
+    w.press = true
+    run(w, rt, 6)
+    T.truthy(rt.inside == "remote.1" and w.darkest == 0 and w.plays == 1 and rt:_whole("remote.1"), "in by the door: " .. table.concat(w.logs, " ; "))
+end)
+T.test("the floor goes while he walks through the door: asked for again before the gesture ends", function()
+    local w, rt = setup()
+    run(w, rt, 9)
+    known(rt)
+    w.press = true
+    local done
+    run(w, rt, 6, function()
+        if rt.inside and not done then
+            done = drop_floor(w, rt)
+            w.opened = w.clock
+        elseif done and not w.back and rt:_whole("remote.1") then
+            w.back = w.clock - w.opened
+        end
+    end)
+    T.truthy(done and w.back and w.back < 0.5, "back after " .. tostring(w.back))
+    T.truthy(rt.inside == "remote.1" and w.darkest == 0 and not w.held, "and he walks on")
+end)

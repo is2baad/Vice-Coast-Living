@@ -26,10 +26,18 @@ When it stops, it puts back what was there. If it could not finish, run it again
 | "This save was made with a newer version" | Install the newer VCL again. The older one changes nothing in that save |
 | Stuck in a home | `O` > Homes at doors > **Leave this home** |
 | `E` does nothing at the door | Step back, then up to the door again, on foot. A rented home opens only when the tenant expects you: Tenants > the tenant > Ask to come over. Or end the lease |
+| An inner door does not close | "Step aside and the door will close": you stand in its way, move and it closes. "Something is in the way of the door": a piece of furniture is, move it. `E` again leaves a waiting door open |
+| "A door was taken out: it has no room to open" | The piece you placed is in the way of a door. Move it, or keep the opening without a door |
+| "Unable to load the floor of this home", or "this home" | Use the door again: VCL asks for what is missing. After the third failure it says to restart the game: do so. If it comes back, report it with the lines of `vise.log` that hold `VCL` |
+| "Your home is still loading. Use its door in a moment." | You loaded a save inside, or changed the finish from inside, and it took too long. Go in again: nothing is lost |
+| "The floor of this home is missing. You are back at its door." | VCL took you out so that you do not fall. Go in again |
+| After a long session, doors no longer answer and nobody comes | Save, and start the game again. If you have VCL 0.1.0, update: it kept places that all scripts share ([KNOWN-ISSUES.md](KNOWN-ISSUES.md)) |
+| A tenant should come and nobody does | Stay in the home and leave some free floor: VCL asks again. If nobody comes, report it with the lines of `vise.log` that hold `PEOPLE`: they say why |
 | A home is gone | Homes are in the save: load one made after you bought it. In trial mode (orange banner) your real homes are not shown |
 | Homes of another story after New Game | Settings > **I started a new game**: [KNOWN-ISSUES.md](KNOWN-ISSUES.md) |
 | "VCL cannot write its file on the disk" | The home was not created and nothing was taken. Look at the free space of the disk, and that `scripts\.data\vcl.json` is not read-only |
 | A payment "to verify" | The game stopped in the middle of a payment. Look in BuckMe's transactions, then answer where VCL asks: Inbox, Maintenance, or the page of the home in Development. Nothing is paid twice without your answer |
+| The game closes when a file is changed in `scripts` | Close the game before you add, replace or remove a script, of VCL or of another mod. Seen by the author: taking out a script that shows a menu, while the game runs, sometimes closes the game |
 | VCL stops after a while, with "memory" in the log | VISE gives 16 MB to each script. In `vise.ini`, `max_memory_bytes` can be raised to 33554432. Then start the game again |
 
 ## vcl.json is damaged

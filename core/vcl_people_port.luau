@@ -15,6 +15,7 @@
 -- to somebody else is nobody of ours. Functions raise when the game refuses a call: vcl_people deals with it.
 -- Common subset of Luau and Lua 5.1.
 
+local Nearby = require("vcl_nearby")
 local Port = {}
 
 Port.PISTOL = 0x5875B5DC        -- the plain pistol of VISE's weapon catalog
@@ -102,35 +103,48 @@ function Port.new(opts)
     function W.ask(kind, model, x, y, z, h)
         return call(kind == "car" and "VISE::_CREATE_VEHICLE" or "VISE::_CREATE_PED", "u64,v3,f32->i32", hash(model), x, y, z, h) == 1
     end
-    local set
+    local told
     function W.find(kind, model, x, y, z, r)
         local out, seen = {}, {}
         if not N.available() then return out end
-        local mine = me()
+        local mine, listed = me(), 0
         for _, k in ipairs(Port.NEAR_KINDS[kind]) do
-            if not set or call("ITEMSETS::IS_ITEMSET_VALID", "u64->b", set) ~= true then
-                set = call("ITEMSETS::CREATE_ITEMSET", "b->u64", true)
+            listed = listed + (Nearby.each(call, N.handle_valid, k, x, y, z, r, 200, function(e)
+                if seen[e] or e == mine then return end
+                seen[e] = true
+                local right = call(kind == "car" and "ENTITY::IS_ENTITY_A_VEHICLE" or "ENTITY::IS_ENTITY_A_PED", "h->b", e) == true
+                if right and (kind == "car" or call("PED::IS_PED_A_PLAYER", "h->b", e) ~= true) and is(e, model) then
+                    local ex, ey, ez = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", e, true)
+                    out[#out + 1] = { handle = e, x = ex, y = ey, z = ez,
+                        hidden = call("ENTITY::IS_ENTITY_VISIBLE", "h->b", e) == false }
+                end
+            end) or 0)
+        end
+        -- The game gives no list any more: one name at least, the nearest (the call of VISE's own npc_director).
+        if #out == 0 and kind == "ped" and listed == 0 then
+            if not told then
+                told = true
+                if opts.log then opts.log("VCL|PEOPLE|NO_LIST|the nearest one is asked for instead") end
             end
-            call("ITEMSETS::_CLEAR_ITEMSET", "u64->", set)
-            call("ENTITY::_GET_ENTITIES_NEAR_POINT", "v3,f32,u64,i32->i32", x, y, z, r, set, k)
-            local n = math.min(call("ITEMSETS::GET_ITEMSET_SIZE", "u64->i32", set) or 0, 200)
-            for i = 0, n - 1 do
-                local item = call("ITEMSETS::GET_INDEXED_ITEM_IN_ITEMSET", "i32,u64->u64", i, set)
-                if type(item) == "string" and key(item) ~= "" then
-                    local e = call("MISC::_GET_ENTITY_FROM_ITEM", "u64->h", item)
-                    if N.handle_valid(e) and not seen[e] and e ~= mine then
-                        seen[e] = true
-                        local right = call(kind == "car" and "ENTITY::IS_ENTITY_A_VEHICLE" or "ENTITY::IS_ENTITY_A_PED", "h->b", e) == true
-                        if right and (kind == "car" or call("PED::IS_PED_A_PLAYER", "h->b", e) ~= true) and is(e, model) then
-                            local ex, ey, ez = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", e, true)
-                            out[#out + 1] = { handle = e, x = ex, y = ey, z = ez,
-                                hidden = call("ENTITY::IS_ENTITY_VISIBLE", "h->b", e) == false }
-                        end
-                    end
+            local b = buffer.create(16)
+            if call("PED::GET_CLOSEST_PED", "v3,f32,b,b,buf,b,b,b,b->b", x, y, z, r, true, true, b, false, false, false, false) == true then
+                local e = buffer.readstring(b, 0, 16)
+                if N.handle_valid(e) and e ~= mine and call("PED::IS_PED_A_PLAYER", "h->b", e) ~= true and is(e, model) then
+                    local ex, ey, ez = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", e, true)
+                    out[1] = { handle = e, x = ex, y = ey, z = ez, hidden = call("ENTITY::IS_ENTITY_VISIBLE", "h->b", e) == false }
                 end
             end
         end
         return out
+    end
+    -- How many more people the game can hold, for the log ; nil when it does not tell.
+    function W.room() return call("PED::_GET_NUM_FREE_SLOTS_IN_PED_POOL", "->u32") end
+    -- To the place he was asked for.
+    function W.bring(e, model, x, y, z, h)
+        return on(e, model, function()
+            call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", e, x, y, z, false, false, false, 0)
+            call("ENTITY::SET_ENTITY_HEADING", "h,f32->", e, h)
+        end)
     end
     -- x, y, z, heading ; false when he is not there any more ; nil when the game cannot be asked.
     function W.where(e, model)

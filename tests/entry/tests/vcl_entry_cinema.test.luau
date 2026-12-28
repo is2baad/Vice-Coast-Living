@@ -9,6 +9,7 @@ local LIST = Remote.KEY .. "_trial"
 local function seed(on)
     local list = {}
     Remote.create(list, { x = 4000, y = 4000, z = 20, heading = 1 }, { w = 8, d = 6 })
+    T.wait(2500)            -- since VISE 1.0 a script's file is written a moment later: the last writing of the test before must be over
     T.storage_seed("vcl", { [Ports.TRIAL_KEY] = { on = on, balance = 1000000, blocks = {} }, [on and LIST or Remote.KEY] = Remote.write(list) })
     T.reload("vcl")
     T.fake("PLAYER::PLAYER_PED_ID", "h", 1)

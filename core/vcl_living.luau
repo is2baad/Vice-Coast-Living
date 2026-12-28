@@ -606,7 +606,7 @@ end
 -- Starts a pose. One at a time: refused while another is in progress.
 function L:start(piece, point)
     if self.job or self.owing then return false, "busy" end
-    local x, y, z, h = self.port.where()
+    local x, y, z, h, who = self.port.where()
     if not x then return false, "no_player" end
     local list, key = L.ways(point)
     if not list then return false, "no_way" end
@@ -616,7 +616,7 @@ function L:start(piece, point)
     for i = 1, #list do if i ~= first then order[#order + 1] = i end end
     self.job = { piece = { id = piece.id, uid = piece.uid, model = piece.model, x = piece.x, y = piece.y, z = piece.z, h = piece.h },
         point = point, key = key, ways = list, order = order, n = 0, x = wx, y = wy, floor = piece.z,
-        h = G.norm(piece.h + point.h), from = { x, y, z, h or 0 }, t0 = self.clock }
+        h = G.norm(piece.h + point.h), from = { x, y, z, h or 0 }, who = who, t0 = self.clock }
     local more = L.VARY and self.choice[key] and L.VARIED[key]
     if more and #more > 0 then
         local k = (self.sat[key] or 0) % (#more + 1)
@@ -811,8 +811,9 @@ function L:_run()
     local why = self:_changed()
     if why then return self:release(why) end
     if o.busy and o.busy() then return self:release("busy") end
-    local x, y, height = port.where()
+    local x, y, height, _, who = port.where()
     if not x then return self:release("no_player") end
+    if who ~= job.who then return self:release("other") end        -- the player is somebody else now, who sits nowhere
     if not port.well() then return self:release("unwell") end
     local exit, moving = port.exit(), port.moving()
     -- He was still walking when he pressed E: that key counts once it has been let go (or held on purpose).
@@ -820,6 +821,8 @@ function L:_run()
     local out = (exit and self.clock > job.t0) or (moving and job.armed)
     if self.state == "entering" then
         if out then return self:release("cancelled") end
+        -- Taken elsewhere before he sat (a mission, another mod): the next way would bring him back here.
+        if flat(x, y, job.x, job.y) > L.WALK then return self:release("away") end
         if job.wait then
             -- The chair is being drawn back. If it cannot be, he sits all the same.
             local c = job.chair
@@ -941,7 +944,7 @@ end
 -- Does he have to be put somewhere? Not when he already stands clear of the furniture, nor when something else took
 -- him over (a car, a fall, another place).
 function L:_must_place(job, why)
-    if why == "unwell" or why == "no_player" then return false end
+    if why == "unwell" or why == "no_player" or why == "other" then return false end
     local x, y, z = self.port.where()
     if not x then return false end
     if flat(x, y, job.x, job.y) > L.AWAY + 0.9 then return false end
@@ -1322,11 +1325,20 @@ function L.game(ray)
         if not N.handle_valid(p) then return nil end
         return p
     end
+    -- The very character who sits: when the player takes the other one meanwhile, what was done to the first is undone on
+    -- them. One who is no longer in the game needs nothing: ok is then nil.
+    local mine = nil
+    local function sitter()
+        if not mine then return ped(), true end
+        if not N.available() then return nil end
+        return mine, N.handle_valid(mine) and call("ENTITY::DOES_ENTITY_EXIST", "h->b", mine) == true
+    end
+    -- x, y, z, heading, who (changes with the character)
     function P.where()
         local p = ped()
         if not p then return nil end
         local x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", p, true)
-        return x, y, z, call("ENTITY::GET_ENTITY_HEADING", "h->f32", p)
+        return x, y, z, call("ENTITY::GET_ENTITY_HEADING", "h->f32", p), tostring(p)
     end
     function P.move(x, y, z, h)
         local p = ped()
@@ -1335,13 +1347,17 @@ function L.game(ray)
         call("ENTITY::SET_ENTITY_HEADING", "h,f32->", p, h)
     end
     function P.hold(on)
-        local p = ped()
+        if on == true then mine = ped() end
+        local p, there = sitter()
         if not p then return false end
+        if not there then return end
         call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", p, on == true)
     end
     function P.collide(on)
-        local p = ped()
+        if on ~= true then mine = ped() end
+        local p, there = sitter()
         if not p then return false end
+        if not there then return end
         call("ENTITY::SET_ENTITY_COLLISION", "h,b,b->", p, on == true, on == true)
     end
     -- Is he on his feet and free to sit?
@@ -1354,6 +1370,7 @@ function L.game(ray)
     function P.start(way, x, y, z, h)
         local p = ped()
         if not p then return false end
+        mine = p
         local scenario = vise.joaat(way.scenario)
         if way.how == "at" then
             -- until told otherwise (-1), sitting straight away, put at the place
@@ -1371,8 +1388,9 @@ function L.game(ray)
     end
     -- hard: at once; otherwise the character gets up by himself.
     function P.stop(hard)
-        local p = ped()
+        local p, there = sitter()
         if not p then return false end
+        if not there then return end
         if hard then
             call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", p, false, false)
         else

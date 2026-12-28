@@ -20,11 +20,13 @@
 -- o.other(x, y, z, heading) (optional) -> what else the key would serve where he stands (an inner door, a bed, a lamp), as
 --            metres plus half the angle he looks away from it ; nil: nothing ; 0: something has the key for now
 -- o.entry    (optional) a vcl_entry: the way in and out through a door that opens, without the fade
+-- o.seated   (optional) () -> true while another part of VCL holds him (a seat, a bed): he is not held twice
 -- R.paint    (optional, set by vcl_paint on the runtime itself) function(id, home) -> { to, done } while the walls of a home
 --            are being painted by hand (vcl_shell, opts.paint), else nil
 --
 -- The passage is a move of the player, never a physical continuity: hidden behind the gesture at the door (vcl_entry)
 -- where it can be, else behind a short fade. Whatever goes wrong with the first, the second takes over.
+-- The picture goes black only for a room that stands whole: what is missing is waited for, and made again, in the light.
 -- Common subset of Luau and Lua 5.1.
 
 local Shell = require("vcl_shell")
@@ -58,15 +60,33 @@ R.OTHERS = 0.15         -- seconds between two looks at what else is near
 R.FADE = 0.35           -- seconds, each way
 R.PIECE_WAIT = 6        -- seconds a piece may take to appear
 R.AGAIN_WAIT = 4        -- and when it was asked for a second time (the two together stay under BUILD_WAIT)
-R.BUILD_WAIT = 12       -- seconds the passage waits, behind the curtain, for a room that gets no further
+R.BUILD_WAIT = 12       -- seconds the passage waits, at the door and in the light, for a room that gets no further
 R.BUILD_MOST = 45       -- seconds it waits at most, even for a large room that does get further
+R.DARK = 4              -- seconds he is held in the dark, when a room must be made around him: then to its door
+R.DARK_MOST = 10        -- the same when its floor is there and the rest keeps coming (a slow computer): he is not put out of it
+R.COMING = 1            -- seconds since the last piece came, for that
+R.STRAY = 1.5           -- metres past the reach of the door: he walked off, the passage is given up
+R.SLAB_WAIT = 2.5       -- seconds a slab of the floor may take before the next try: the same again, then what replaces it
+R.SLAB_SOON = 1.5       -- the same while he waits at the door
+R.SLAB_NOW = 0.8        -- and while he stands there without it
+R.REFUSED = 0.6         -- seconds a model may be refused by the game before it counts as missing
+R.CATCH = 4             -- seconds he is held over a floor that went from under him, before he is taken to the door
+R.MEND_REST = { 2, 5, 15, 30 }      -- seconds between two repairs of the same room, longer each time
+R.MEND_CALM = 300       -- seconds without any: counted from the start again
+R.CALM = 10             -- seconds a room that could not be made is left alone, unless he asks for it
+R.LOUD = 5              -- times the same trouble is written whole ; then one time in ten
+R.KEEP = false          -- make the walls and floors ours in the eyes of the game (Ports: W.keep). Off until seen in game
+R.OFF = 0.5             -- metres from its spot: a slab of the floor that far holds nobody
 R.LATE = 120            -- seconds a piece nobody waits for any more is watched for, to take it away when it comes
+R.NEAR = 0.4            -- metres round its spot where a new piece is looked for, and a late one (two tiles can be 0.3 m apart)
 R.SWEEP = 0.25          -- seconds between two looks for such pieces
 R.SWEPT = 10            -- of them looked for each time
 R.STRANGER = 5          -- metres from its spot: an object that far is no longer the piece we held
 R.NOTED = 40            -- such pieces remembered across a stop of the script
 R.GROUND_WAIT = 4       -- seconds the way back waits for the street to be solid
 R.BATCH = 4             -- pieces asked for at once
+R.SLOW = 1              -- seconds: a piece awaited for longer no longer keeps the others from being asked for
+R.OPEN = 12             -- pieces awaited at most, those included (VISE keeps 32 requests for all its scripts)
 R.REST = 0.7            -- seconds after a room is taken away before it may be built again
 R.FALL = 2.5            -- metres under the floor: the player is taken back to the door
 R.AWAY = 6              -- metres out of the room, any way, before the player counts as somewhere else
@@ -74,7 +94,6 @@ R.DEEP = 40             -- metres under the floor still counted as a fall (and r
 R.FIRST = 10            -- seconds during which a player found in a home he did not enter is taken as its visitor
 R.FALLING = 5           -- metres a second: on his way down
 R.WIDE = 60             -- metres around a home in the open air where falling from it is still a fall from it
-R.DOOR_WAIT = 2.5       -- seconds the gesture at the door waits for the room ; then the fade, which waits longer
 R.SITE_DOOR = { model = "mint_door_26a_1m1_xx_b", side = 1 }      -- the front door of a home on site
 R.SILL = 0.3            -- metres past the line of its door before he counts as in, or out, of a home on site
 R.SITE_SEEN = 90        -- metres from which a home on site is built: it is seen from the street
@@ -101,6 +120,10 @@ function R.new(o)
     self.claims = o.claims or Claims.new()
     self.styles = {}        -- id -> the door that opens of its room (see _style)
     self.sigs = {}          -- id -> what its room is made of, and the text of it (see _sig)
+    self.fixes = {}         -- id -> { n, at, last }: the repairs of its room (see _due)
+    self.fails = {}         -- id -> passages in a row that its room failed
+    self.calm = {}          -- id -> the clock before which its room is made only if he asks for it
+    self.told = {}          -- text of a trouble -> how often it came
     self.late = {}          -- pieces asked for whose room is gone: { model, x, y, z, lift, asked, till, lost }
     if o.late then
         local ok, list = pcall(o.late.get)
@@ -347,6 +370,7 @@ end
 -- An object of a room taken as ours: exactly where its piece says, turned as it says, a lamp set as it says.
 function R:_take(s, it, e)
     local W = self.o.props
+    self:_trade(it, e)
     W.place(e, it.x, it.y, it.z, it.heading, it.pitch, it.roll)
     W.freeze(e, true)
     if W.show then pcall(W.show, e, not it.hidden) end
@@ -355,7 +379,8 @@ function R:_take(s, it, e)
     s.held[e] = true
     self.claims:take(e, self)
     self.claims:done(it)
-    s.objs[#s.objs + 1] = { e = e, kind = it.kind, it = it }
+    s.objs[#s.objs + 1] = { e = e, kind = it.kind, it = it, since = self.clock }
+    if R.KEEP and W.keep and self:_needed(s, it) then W.keep(e) end
 end
 
 -- A piece we hold, taken away. We freeze our pieces on their spot: a handle that now answers from far away was given
@@ -400,12 +425,12 @@ function R:_relight(id, h)
     local okT, r, g, b = pcall(self.o.tone or function() end, id)
     if not okT or type(b) ~= "number" then r, g, b = nil, nil, nil end
     if s.level == want and s.sun == sun and s.tone_r == r and s.tone_g == g and s.tone_b == b then return end
-    local n, low = 0, 0
+    local n, low, share = 0, 0, Lighting.share(h.finish)
     for _, ob in ipairs(s.objs) do
         if ob.kind == "lamp" and ob.it.spot and W.exists(ob.e) then
             local okL, level = pcall(self.o.level or function() return 1 end, id, ob.it.spot[1], ob.it.spot[2], ob.it.spot.room)
             level = okL and type(level) == "number" and level or 1
-            pcall(W.glow, ob.e, ob.it.glow[1] * level * Lighting.stronger(ob.it.model, sun, ob.it.spot.area), r or ob.it.glow[2], g or ob.it.glow[3], b or ob.it.glow[4])
+            pcall(W.glow, ob.e, ob.it.glow[1] * level * Lighting.stronger(ob.it.model, sun, ob.it.spot.area, share), r or ob.it.glow[2], g or ob.it.glow[3], b or ob.it.glow[4])
             n = n + 1
             if level < 1 then low = low + 1 end
         end
@@ -540,7 +565,9 @@ end
 
 -- A piece asked for that nobody waits for any more (its room is gone, or it is too late): watched for, and taken away
 -- when it comes. The same piece wanted again meanwhile takes that request back instead of asking twice.
-function R:_leave(it, lost)
+-- (asked for twice, it may come twice: both are watched for, unless `one` of them is already there)
+function R:_leave(it, lost, one)
+    if it.twice and not one then self:_leave(it, true, true) end
     self.claims:done(it)
     local w = { model = it.model, x = it.x, y = it.y, z = it.z, lift = it.lift or 0,
         asked = it.asked or self.clock, till = self.clock + R.LATE, lost = lost or nil }
@@ -562,6 +589,40 @@ function R:_again(it)
     end
     return false
 end
+-- Where an object lies, against the spot of a piece (or its raised spot, where the game may have stood it).
+function R:_at(e)
+    local ok, x, y, z = pcall(self.o.props.where or function() end, e)
+    if not ok or type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then return nil end
+    return function(w) return math.min(dist(x, y, z, w.x, w.y, w.z), dist(x, y, z, w.x, w.y, w.z + (w.lift or 0))) end
+end
+-- Which of the late pieces is this object? Not always the one it was found for: two tiles can be 0.3 m apart, or one above
+-- the other, and the wrong one struck off the list would leave the other in the world for good. Nil: a room being made
+-- waits for it.
+function R:_whose(e, i)
+    local off, model = self:_at(e), self.late[i].model
+    if not off then return i end
+    local best, far = i, off(self.late[i])
+    for n, w in ipairs(self.late) do
+        if w.model == model and off(w) < far - 0.001 then best, far = n, off(w) end
+    end
+    for _, s in pairs(self.shells) do
+        for _, p in ipairs(s.pending) do if p.model == model and off(p) < far - 0.001 then return nil end end
+    end
+    return best
+end
+-- A new object is taken for `it`, though it lies nearer the spot of a late one: the two change places, and what `it` asked
+-- for is watched for in its turn.
+function R:_trade(it, e)
+    local off = #self.late > 0 and self:_at(e)
+    if not off then return end
+    local best, far = nil, off(it) - 0.02
+    for n, w in ipairs(self.late) do
+        if w.model == it.model and off(w) < far then best, far = n, off(w) end
+    end
+    if not best then return end
+    self:_forget(best)
+    if it.asked then self:_leave(it, true, true) end
+end
 function R:_sweep(dt)
     self.sweep_in = (self.sweep_in or 0) - dt
     if self.sweep_in > 0 or #self.late == 0 then return end
@@ -580,20 +641,21 @@ function R:_sweep(dt)
             end
         end
         local W = self.o.props
-        local e = not wanted and self:_seek(nil, w, 0.25) or nil
-        if not wanted and not e and W.same and W.find(w.model, w.x, w.y, w.z, 0.25) then
+        local e = not wanted and self:_seek(nil, w, R.NEAR) or nil
+        if not wanted and not e and W.same and W.find(w.model, w.x, w.y, w.z, R.NEAR) then
             -- The nearest one is held by the room made since: the late one may stand right behind it.
             for _, up in ipairs(w.lift > 0.02 and { 0, w.lift } or { 0 }) do
-                for _, h in ipairs(W.same(w.model, w.x, w.y, w.z + up, 0.25) or {}) do
+                for _, h in ipairs(W.same(w.model, w.x, w.y, w.z + up, R.NEAR) or {}) do
                     if not e and self.claims.held[h] == nil and not self.claims:theirs(h, self, w.model, W.where, w.x, w.y, w.z + up) then
                         e = h
                     end
                 end
             end
         end
-        if e and pcall(W.delete, e) then
+        local mine = e and self:_whose(e, i) or nil
+        if mine and pcall(W.delete, e) then
             self:_say("late", "VCL|REMOTE|LATE|taken away|" .. w.model)
-            self:_forget(i)
+            self:_forget(mine)
         elseif not wanted and self.clock > w.till then
             self:_forget(i)
         end
@@ -619,6 +681,8 @@ function R:_wipe(id)
         for _, it in ipairs(s.swap.pending) do self:_leave(it) end
     end
     for _, it in ipairs(s.pending) do self:_leave(it) end
+    for _, g in ipairs(s.groups or {}) do if not g.whole then self:_leave(g.it, true) end end
+    self:_tell(id, s, true)
     self.shells[id] = nil
     -- The game takes a deleted object away a moment later: until then it can still be found, and a room built
     -- again at once would take dying pieces for its own (seen in game, 24 Dec 2026: "the room is not whole").
@@ -634,9 +698,213 @@ R.DRESS = { lamp = true, hall_lamp = true, leaf = true, tile = true, cladding = 
 function R:_needed(s, it)
     return not R.DRESS[it.kind] or (s.place ~= nil and it.kind == "leaf")
 end
+-- (one that cannot be missing leaves the list for s.lost, from which a repair takes it again)
 function R:_lack(s, it)
-    if self:_needed(s, it) then s.missed = s.missed + 1 else s.dark = s.dark + 1 end
-    self.log("VCL|REMOTE|LACK|" .. it.kind .. "|" .. it.model)
+    self:_note(s, "LACK", it)
+    if not self:_needed(s, it) then s.dark = s.dark + 1 return end
+    s.missed = s.missed + 1
+    s.lost[#s.lost + 1] = it
+    self:_unlist(s, { [it] = true })
+end
+function R:_unlist(s, gone)
+    local list, i = {}, s.i
+    for n, it in ipairs(s.list) do
+        if not gone[it] then list[#list + 1] = it elseif n < s.i then i = i - 1 end
+    end
+    s.list, s.i = list, i
+end
+
+-- The troubles of a room: AGAIN (asked for a second time), INSTEAD (another model takes its place), LACK (given up). One
+-- line for each word, however many pieces: what, how many of each, and how long the first was waited for.
+function R:_note(s, word, it)
+    local key = it.kind .. ":" .. it.model
+    local n = s.notes[word]
+    if not n then
+        n = { waited = self.clock - (it.asked or self.clock), keys = {} }
+        s.notes[word] = n
+    end
+    if not n[key] then n.keys[#n.keys + 1] = key end
+    n[key] = (n[key] or 0) + 1
+end
+function R:_loud(text)
+    local n = (self.told[text] or 0) + 1
+    self.told[text] = n
+    return n <= R.LOUD or n % 10 == 0, n
+end
+function R:_tell(id, s, all)
+    for _, word in ipairs({ "AGAIN", "INSTEAD", "LACK" }) do
+        local n = s.notes[word]
+        if n and (all or word ~= "LACK") then
+            s.notes[word] = nil
+            local what = {}
+            for i, key in ipairs(n.keys) do if i <= 6 then what[i] = key .. "=" .. n[key] end end
+            if #n.keys > 6 then what[7] = "and " .. #n.keys - 6 .. " more" end
+            what = table.concat(what, ",")
+            local loud, times = self:_loud(word .. id .. what)
+            if loud then self.log(string.format("VCL|REMOTE|%s|%s|%s|waited=%.1f|times=%d", word, id, what, n.waited, times)) end
+        end
+    end
+end
+
+-- A slab of the floor, or of a plain ceiling, that does not come: other models take its place (Shell.instead).
+local function slab(it) return it.slab ~= nil or it.model == Shell.FLOOR.name and (it.kind == "floor" or it.kind == "ceiling") end
+function R:_ungroup(s, g)
+    local gone, pending, objs, groups = {}, {}, {}, {}
+    for _, p in ipairs(g.pieces) do gone[p] = true end
+    for _, p in ipairs(s.pending) do if gone[p] then self:_leave(p, true) else pending[#pending + 1] = p end end
+    for _, ob in ipairs(s.objs) do
+        if gone[ob.it] then
+            s.held[ob.e] = nil
+            if not pcall(self._remove, self, ob) then self:_leave(ob.it, true) end
+        else
+            objs[#objs + 1] = ob
+        end
+    end
+    for _, o in ipairs(s.groups) do if o ~= g then groups[#groups + 1] = o end end
+    s.pending, s.objs, s.groups = pending, objs, groups
+    self:_unlist(s, gone)
+end
+-- `it` (no longer in the list) is replaced by the first choice from the k-th on that the game knows. False: none is left.
+function R:_instead(s, it, k)
+    for n = k, #Shell.INSTEAD do
+        local known = true
+        if self.o.props.valid then
+            local ok, yes = pcall(self.o.props.valid, Shell.INSTEAD[n].model)
+            known = ok and yes == true
+        end
+        local new = known and Shell.instead(s.frame, it, n) or nil
+        if new then
+            local g = { it = it, k = n, pieces = new }
+            for _, p in ipairs(new) do
+                p.slab = g
+                s.list[#s.list + 1] = p
+            end
+            s.groups[#s.groups + 1] = g
+            self:_note(s, "INSTEAD", { kind = it.kind, model = Shell.INSTEAD[n].model, asked = it.asked })
+            return true
+        end
+    end
+    return false
+end
+-- The next try for a piece that did not come in time, or that the game refuses.
+function R:_overdue(s, it, refused)
+    local W, first = self.o.props, it.slab and it.slab.it or it
+    local many = #s.objs > 0 or s.mending
+    if slab(it) and not many and not refused and self.clock - it.asked <= R.PIECE_WAIT then return end     -- nothing came at all: not this model
+    if not refused and not it.slab and not it.twice and many and self:_needed(s, it) and W.request(it.model, it.x, it.y, it.z - (it.lift or 0)) then
+        -- One wall the game was slow to bring made the whole room be taken down and built again, in the dark all that
+        -- time (seen in game, 27 Dec 2026: 16 s): that wall alone is asked for once more. Not when nothing came at all:
+        -- a game that brings nothing is not asked twice, he is not kept waiting for it.
+        self:_note(s, "AGAIN", it)
+        it.twice, it.asked = true, self.clock
+        return
+    end
+    local pending = {}
+    for _, p in ipairs(s.pending) do if p ~= it then pending[#pending + 1] = p end end
+    s.pending = pending
+    if not slab(it) or not (many or refused) then
+        -- A lamp that does not come leaves the room darker, nothing more: the room is still closed.
+        self:_lack(s, it)
+        if it.asked then self:_leave(it, true) end
+        return
+    end
+    local k = it.slab and it.slab.k or 0
+    if it.slab then
+        if it.asked then self:_leave(it, true) end
+        self:_ungroup(s, it.slab)
+    else
+        self:_unlist(s, { [it] = true })
+    end
+    if not self:_instead(s, first, k + 1) then
+        self:_lack(s, first)
+        if first.asked then self:_leave(first, true) end
+    end
+end
+function R:_patience(s, it)
+    if slab(it) then return s.hurry or R.SLAB_WAIT end
+    return it.twice and R.AGAIN_WAIT or R.PIECE_WAIT
+end
+
+-- Has every slab of the floor come?
+local function floored(s)
+    for _, list in ipairs({ s.pending, s.lost }) do
+        for _, it in ipairs(list) do if it.kind == "floor" then return false end end
+    end
+    for k = s.i, #s.list do if s.list[k].kind == "floor" then return false end end
+    return true
+end
+
+-- Does what we hold still stand where it was put? A slab of the floor is looked at more closely: he stands on it, and a
+-- handle can answer for something else.
+function R:_stands(ob)
+    local W = self.o.props
+    if not W.exists(ob.e) then return false end
+    if ob.kind == "floor" and W.where then
+        local ok, x, y, z = pcall(W.where, ob.e)
+        if ok and type(x) == "number" and type(y) == "number" and type(z) == "number"
+            and dist(x, y, z, ob.it.x, ob.it.y, ob.it.z) > R.OFF then return false end
+    end
+    return true
+end
+-- What is missing in a room, and that alone, is asked for again. Returns how many pieces. In a room still being made, only
+-- what stood already and went is looked at: the rest is on its way.
+function R:_mend(id, hurry, why)
+    local s = self.shells[id]
+    if not s or s.bad then return 0 end
+    local busy = not s.done
+    self:_unswap(s)
+    local objs, back, gone, floor, since = {}, {}, {}, 0, math.huge
+    for _, ob in ipairs(s.objs) do
+        if self:_stands(ob) then
+            objs[#objs + 1] = ob
+        else
+            s.held[ob.e] = nil
+            if not pcall(self._remove, self, ob) then self.claims:free(ob.e, self) end
+            back[#back + 1], gone[ob.it] = ob.it, true
+            if ob.kind == "floor" then floor = floor + 1 end
+            if ob.kind == "lamp" then s.level = nil end
+            since = math.min(since, self.clock - (ob.since or self.clock))
+        end
+    end
+    s.hole = nil
+    if #back + (busy and 0 or #s.lost) == 0 then return 0 end
+    -- What only dresses the room and did not come is asked for once more on the same occasion.
+    local bare, there = {}, {}
+    for _, ob in ipairs(s.objs) do there[ob.it] = true end
+    if not busy then
+        for _, it in ipairs(s.list) do if not there[it] then bare[#bare + 1], gone[it] = it, true end end
+    end
+    if #back > 0 then
+        local loud, times = self:_loud("VANISHED" .. id)
+        if loud then
+            self.log(string.format("VCL|REMOTE|VANISHED|%s|pieces=%d|floor=%d|%s|stood=%.0f|left=%d|%s|times=%d", id, #back, floor, back[1].model, since, #objs, tostring(why), times))
+        end
+    end
+    self:_unlist(s, gone)
+    if not busy then
+        for _, it in ipairs(s.lost) do back[#back + 1] = it end
+        for _, it in ipairs(bare) do back[#back + 1] = it end
+        s.i, s.dark, s.lost, s.missed, s.mending, s.t0 = #s.list + 1, 0, {}, 0, 0, self.clock
+    end
+    for _, it in ipairs(back) do
+        it.asked, it.twice = nil, nil
+        if it.slab then it.slab.whole = nil end
+        s.list[#s.list + 1] = it
+    end
+    s.objs, s.done, s.refused, s.refusing = objs, false, {}, nil
+    s.mending, s.hurry = (s.mending or 0) + #back, hurry
+    return #back
+end
+-- May the room be repaired by itself now? Longer and longer apart.
+function R:_due(id)
+    local f = self.fixes[id]
+    if f and self.clock - f.last > R.MEND_CALM then f = nil end
+    if f and self.clock < f.at then return false end
+    f = f or { n = 0 }
+    f.n, f.last = f.n + 1, self.clock
+    f.at = self.clock + R.MEND_REST[math.min(f.n, #R.MEND_REST)]
+    self.fixes[id] = f
+    return true
 end
 
 -- One step of the building of a home's room. Returns its shell state.
@@ -650,14 +918,14 @@ function R:_build(row)
         self:_wipe(id)
         s = nil
     end
-    if not s and (self.rest[id] or 0) > self.clock then return { done = false, resting = true } end
+    if not s and ((self.rest[id] or 0) > self.clock or not self.job and (self.calm[id] or 0) > self.clock) then return { done = false, resting = true } end
     if not s then
         local frame = Remote.shell_frame(h)
         local walls, version = self:_walls(id)
         local job = self:_job_of(id, h)
         local list, room = Shell.plan(frame, h.w, h.d, { finish = h.finish, walls = walls, things = self:_things(id), entry = style or nil,
             outside = h.place and "travertine" or nil, paint = job })
-        s = { sig = sig, frame = frame, list = list or {}, room = room, i = 1, pending = {}, objs = {}, held = {}, missed = 0, dark = 0, walls = version, light = h.finish and h.finish.light or nil,
+        s = { sig = sig, frame = frame, list = list or {}, room = room, i = 1, pending = {}, objs = {}, held = {}, missed = 0, dark = 0, lost = {}, groups = {}, notes = {}, refused = {}, walls = version, light = h.finish and h.finish.light or nil,
             place = h.place, done = false, t0 = self.clock, bad = list == nil and tostring(room) or nil,
             door = { x = h.x, y = h.y, z = h.z, heading = h.heading } }
         self.shells[id] = s
@@ -677,28 +945,46 @@ function R:_build(row)
         end
     end
     if s.done then return s end
+    local slow, fresh = {}, 0
     for k = #s.pending, 1, -1 do
         local it = s.pending[k]
-        local e = self:_seek(s, it, 0.4)
+        local e = self:_seek(s, it, R.NEAR)
         if e then
             self:_take(s, it, e)
             table.remove(s.pending, k)
-            if it.twice then self:_leave(it, true) end          -- the other one of the two may still come
-        elseif self.clock - it.asked > R.PIECE_WAIT and not it.twice and #s.objs > 0 and self:_needed(s, it) and W.request(it.model, it.x, it.y, it.z - (it.lift or 0)) then
-            -- One wall the game was slow to bring made the whole room be taken down and built again, in the dark all that
-            -- time (seen in game, 27 Dec 2026: 16 s): that wall alone is asked for once more. Not when nothing came at all:
-            -- a game that brings nothing is not asked twice, he is not kept waiting for it.
-            it.twice, it.asked = true, self.clock
-            self.log("VCL|REMOTE|AGAIN|" .. it.kind .. "|" .. it.model)
-        elseif self.clock - it.asked > (it.twice and R.AGAIN_WAIT or R.PIECE_WAIT) then
-            -- A lamp that does not come leaves the room darker, nothing more: the room is still closed.
-            self:_lack(s, it)
-            self:_leave(it, true)
-            table.remove(s.pending, k)
+            if it.twice then self:_leave(it, true, true) end    -- the other one of the two may still come
+        elseif self.clock - it.asked > self:_patience(s, it) then
+            slow[#slow + 1] = it
+        elseif self.clock - it.asked < R.SLOW then
+            fresh = fresh + 1
+        end
+    end
+    for _, it in ipairs(slow) do
+        local still = false                                     -- (it went with the others of its slab)
+        for _, p in ipairs(s.pending) do if p == it then still = true end end
+        if still then self:_overdue(s, it) end
+    end
+    for _, g in ipairs(s.groups) do
+        if not g.whole then
+            local e, n = self:_seek(s, g.it, R.NEAR), 0
+            if e then
+                -- The slab itself came after all: what was to replace it goes.
+                self:_ungroup(s, g)
+                table.insert(s.list, 1, g.it)
+                s.i = s.i + 1
+                self:_take(s, g.it, e)
+                if g.it.twice then self:_leave(g.it, true, true) end
+            else
+                for _, ob in ipairs(s.objs) do if ob.it.slab == g then n = n + 1 end end
+                if n == #g.pieces then
+                    g.whole = true
+                    self:_leave(g.it, true)
+                end
+            end
         end
     end
     local refused = 0
-    while s.i <= #s.list and #s.pending < R.BATCH and refused < 4 do
+    while s.i <= #s.list and fresh < R.BATCH and #s.pending < R.OPEN and refused < 4 do
         local it = s.list[s.i]
         -- A piece already there (the script was reloaded): taken over, never made twice.
         local e = self:_seek(s, it, 0.12)
@@ -706,19 +992,31 @@ function R:_build(row)
             self:_take(s, it, e)
         elseif self:_again(it) or W.request(it.model, it.x, it.y, it.z - (it.lift or 0)) then
             it.asked = self.clock
+            s.refused[it.model], s.refusing = nil, nil
             self.claims:ask(it, self, it.model, it.x, it.y, it.z)
             s.pending[#s.pending + 1] = it
+            fresh = fresh + 1
         else
+            -- VISE refuses for a moment when its own list of requests is full: not a missing piece yet.
+            s.refused[it.model], s.refusing = s.refused[it.model] or self.clock, s.refusing or self.clock
+            if self.clock - math.min(s.refused[it.model], s.refusing) < R.REFUSED then break end
             refused = refused + 1           -- the rest at the next tick: a game that refuses everything must not flood the log
-            self:_lack(s, it)
+            self:_overdue(s, it, true)
+            if s.list[s.i] ~= it then s.i = s.i - 1 end         -- it left the list: the next one took its place
         end
         s.i = s.i + 1                       -- (last: a piece whose turn ended in a fault is looked at again)
     end
+    self:_tell(id, s, false)
     if s.i > #s.list and #s.pending == 0 then
         s.done = true
         s.holed = s.place and s.missed > 0 or nil
-        self.log(string.format("VCL|REMOTE|BUILT|%s|pieces=%d|placed=%d|missed=%d|lamps=%d|dark=%d|seconds=%.1f", id,
-            #s.list, #s.objs, s.missed, s.room and s.room.lamps or 0, s.dark, self.clock - s.t0))
+        self:_tell(id, s, true)
+        local more = s.mending and "|mended=" .. s.mending - s.missed or ""
+        if s.missed == 0 or self:_loud("BUILT" .. id) then
+            self.log(string.format("VCL|REMOTE|BUILT|%s|pieces=%d|placed=%d|missed=%d|lamps=%d|dark=%d|seconds=%.1f%s", id,
+                #s.list + #s.lost, #s.objs, s.missed, s.room and s.room.lamps or 0, s.dark, self.clock - s.t0, more))
+        end
+        s.mending, s.hurry = nil, nil
     end
     return s
 end
@@ -728,7 +1026,7 @@ function R:_whole(id)
     local s = self.shells[id]
     if not s or not s.done or s.bad or s.missed > 0 then return false end
     for _, ob in ipairs(s.objs) do
-        if not self.o.props.exists(ob.e) then return false end
+        if not self:_stands(ob) then return false end
     end
     return #s.objs + s.dark == #s.list
 end
@@ -827,7 +1125,7 @@ function R:_start(kind, row, door)
         self.log("VCL|REMOTE|" .. string.upper(kind) .. "|" .. row.id .. "|door")
         return
     end
-    self.job = { kind = kind, id = row and row.id or self.inside, row = row, phase = "down", t = 0,
+    self.job = { kind = kind, id = row and row.id or self.inside, row = row, phase = kind == "in" and "wait" or "down", t = 0,
         door = door or (row and { x = row.home.x, y = row.home.y, z = row.home.z, heading = row.home.heading }) }
     if kind == "resume" then
         self.job.stay = self.inside == row.id           -- already in: a lock does not put him out, a tenant does
@@ -840,8 +1138,26 @@ function R:_start(kind, row, door)
     self.log("VCL|REMOTE|" .. string.upper(kind) .. "|" .. tostring(self.job.id) .. "|start")
 end
 
+-- What the player reads when his home did not open: what is missing, and whether trying again can help.
+function R:_excuse(id, text)
+    if text == "no longer allowed" then return "This home cannot be opened right now." end
+    local s, floor = self.shells[id], text == "no floor under the player"
+    for _, it in ipairs(s and s.lost or {}) do if it.kind == "floor" then floor = true end end
+    for _, it in ipairs(s and s.pending or {}) do if it.kind == "floor" then floor = true end end
+    local n = (self.fails[id] or 0) + 1
+    self.fails[id] = n
+    if n > 2 then return (floor and "The floor of this home" or "This home") .. " still does not load. Restart the game." end
+    return "Unable to load " .. (floor and "the floor of this home" or "this home") .. ". Please try again."
+end
+
 function R:_fail(text)
     local j = self.job
+    local said = self:_excuse(j and j.id, text)
+    if j and j.kind == "in" and not j.resumed and text ~= "no longer allowed" and text ~= "no floor under the player" then
+        -- Nothing half made stays: the next try starts from a clean place.
+        self:_wipe(j.id)
+        self.calm[j.id] = self.clock + R.CALM
+    end
     self.job = nil
     if j and j.resumed and j.door then
         -- He was found in the room's place and the room cannot be made: to the door, never left in the void.
@@ -851,7 +1167,57 @@ function R:_fail(text)
     self:_curtain(0)
     pcall(self.o.travel.hold, false)
     self.log("VCL|REMOTE|FAILED|" .. tostring(j and j.id) .. "|" .. text)
-    if self.o.notify then self.o.notify("This home cannot be opened right now.") end
+    if self.o.notify then self.o.notify(said) end
+end
+
+-- He was to find himself in a room, and it does not come: held in the dark no longer, he is put in the street, at its door.
+function R:_put_out(j, text)
+    local said = self:_excuse(j.id, text)
+    self.log(string.format("VCL|REMOTE|PUT_OUT|%s|%s|dark=%.1f", j.id, text, j.all or 0))
+    pcall(self.o.travel.collide, j.door.x, j.door.y, j.door.z)
+    self.o.travel.move(j.door.x, j.door.y, j.door.z, j.door.heading + math.pi)
+    j.kind, j.resumed, j.phase, j.t = "rescue", nil, "street", 0
+    if self.o.notify then self.o.notify(text == "not ready yet" and "Your home is still loading. Use its door in a moment." or said) end
+end
+
+-- Before anything goes dark: is the room there, whole? He stands at the door, free, while what is missing is made. True
+-- when he may go in ; false while it is not so, or when the passage is over (self.job is then nil).
+function R:_await(j, dt, rows)
+    local row, o = row_of(rows, j.id), self.o
+    local function over(why)
+        self.log("VCL|REMOTE|LEFT|" .. j.id .. "|" .. why)
+        self.job = nil
+        if o.hint then o.hint(nil) end
+        return false
+    end
+    if not row or row.evict or not row.may then return over("no longer allowed") end
+    if not self:_well() then return over("not on his feet") end
+    local h, x, y, z = row.home, o.travel.where()
+    if type(x) ~= "number" or dist(x, y, z, h.x, h.y, h.z) > (row.reach or R.REACH) + R.STRAY then return over("walked away") end
+    j.row = row
+    local s = self:_build(row)
+    if s.done and self:_whole(j.id) then
+        if o.hint then o.hint(nil) end
+        return true
+    end
+    j.all = (j.all or 0) + dt
+    if s.objs and #s.objs ~= j.placed then j.placed, j.still = #s.objs, 0 else j.still = (j.still or 0) + dt end
+    if s.done then
+        if s.bad or j.mended then
+            self:_fail("the room is not whole")
+            return false
+        end
+        j.mended = true
+        if self:_mend(j.id, R.SLAB_SOON, "at the door") == 0 then self:_wipe(j.id) end
+    elseif j.still > R.BUILD_WAIT or j.all > R.BUILD_MOST then
+        self:_fail("the room took too long")
+        return false
+    end
+    if j.all > 0.3 and o.hint then
+        self.at = { h.x - math.sin(h.heading) * R.AHEAD, h.y + math.cos(h.heading) * R.AHEAD, h.z - Shell.STAND + R.HANDLE }
+        o.hint("Preparing " .. row.name .. "...")
+    end
+    return false
 end
 
 -- The leaf of the room's door that opens, for vcl_entry.
@@ -882,14 +1248,7 @@ function R:_door(j, dt, rows)
     end
     if not j.begun then
         if j.kind == "in" then
-            local row = row_of(rows, j.id)
-            if not row or row.evict or not row.may then
-                self.job = nil
-                return
-            end
-            local s = self:_build(row)
-            if not s.done and (s.missed or 0) == 0 and j.t < R.DOOR_WAIT then return end
-            if not s.done or not self:_whole(j.id) then return fade("not ready") end
+            if not self:_await(j, dt, rows) then return end
         end
         local leaf, inner = self:_leaf(j.id)
         if not leaf then return fade("no leaf") end
@@ -918,11 +1277,12 @@ function R:_door(j, dt, rows)
         j.begun, j.known = true, known
         return
     end
+    if j.cut and j.kind == "in" and not h.place then self:_ground(j.row) end
     local what, why = E:step(dt)
     if what == "cut" then
         j.cut = true
         self.inside = j.kind == "in" and j.id or nil
-        self.greeted[j.id] = true
+        self.greeted[j.id], self.fails[j.id] = true, nil
         self:_emit(j.id, j.kind == "in")
         self.log(string.format("VCL|REMOTE|%s|%s|%s|door=%s", string.upper(j.kind), j.id, h.place and "physical" or "animated", tostring(j.known)))
     elseif what == "done" then
@@ -953,6 +1313,10 @@ function R:_job(dt, rows)
     local j, T = self.job, self.o.travel
     j.t = j.t + dt
     if j.phase == "door" then return self:_door(j, dt, rows) end
+    if j.phase == "wait" then
+        if self:_await(j, dt, rows) then j.phase, j.t = "down", 0 end
+        return
+    end
     -- Nothing but this hold keeps him up in these phases, and something else may just have let go of him (the app put
     -- away for the passage gives back what it held): asked again every tick, not once.
     if j.phase == "floor" or j.phase == "street" or (j.phase == "room" and j.resumed) then T.hold(true) end
@@ -973,17 +1337,27 @@ function R:_job(dt, rows)
         local row = row_of(rows, j.id)
         if not row or row.evict or not (row.may or j.stay) then return self:_fail("no longer allowed") end
         local s = self:_build(row)
-        j.all = (j.all or 0) + dt
-        if s.objs and #s.objs ~= j.placed then j.placed, j.t = #s.objs, 0 end       -- it gets further: worth waiting for
-        -- A wall or a slab that did not come: no use waiting for the rest.
-        if s.done or (s.missed or 0) > 0 then
-            if not self:_whole(j.id) then
-                self:_wipe(j.id)
-                -- Built once more before giving up: a piece can vanish for a reason that does not last.
+        j.dark = (j.dark or 0) + dt
+        if s.objs and #s.objs ~= j.placed then j.placed, j.still = #s.objs, 0 else j.still = (j.still or 0) + dt end
+        if not (s.done and self:_whole(j.id)) then
+            if not j.resumed then
+                -- Something of it went in the instant the picture faded: back in the light, once.
                 if j.again then return self:_fail("the room is not whole") end
-                j.again, j.t, j.placed = true, 0, nil
+                j.again, j.phase, j.t, j.all, j.mended = true, "wait", 0, 0, nil
+                self:_curtain(0)
                 return
             end
+            pcall(T.collide, j.door.x, j.door.y, j.door.z)          -- the street, in case he must be put there
+            if s.done then
+                if s.bad or j.mended then return self:_put_out(j, "the room is not whole") end
+                j.mended = true
+                if self:_mend(j.id, R.SLAB_NOW, "around him") == 0 then self:_wipe(j.id) end
+            elseif j.dark > R.DARK and (j.still > R.COMING or j.dark > R.DARK_MOST or not floored(s)) then
+                return self:_put_out(j, "not ready yet")
+            end
+            return
+        end
+        do
             local x, y, z, hd = Shell.arrival(s.frame)
             T.hold(true)
             pcall(T.collide, x, y, z)
@@ -991,9 +1365,6 @@ function R:_job(dt, rows)
             if T.face then pcall(T.face) end
             j.arrive = { x = x, y = y, z = z }
             j.phase, j.t = "floor", 0
-        elseif j.t > R.BUILD_WAIT or j.all > R.BUILD_MOST then
-            self:_wipe(j.id)
-            return self:_fail("the room took too long")
         end
     elseif j.phase == "floor" then
         if T.face then pcall(T.face) end
@@ -1005,9 +1376,11 @@ function R:_job(dt, rows)
             self.inside = j.id
             j.phase, j.t = "up", 0
             self:_emit(j.id, true)
+            self.fails[j.id] = nil
             self.log(string.format("VCL|REMOTE|IN|%s|floor=%.2f", j.id, a.z - hz))
         elseif j.t > 2 then
             T.move(j.door.x, j.door.y, j.door.z, j.door.heading)
+            self:_doubt(j.id, a)
             return self:_fail("no floor under the player")
         end
     elseif j.phase == "street" then
@@ -1031,6 +1404,99 @@ function R:_job(dt, rows)
             self.job = nil
         end
     end
+end
+
+-- The floor under him --------------------------------------------------------------------------------------------
+
+-- Is a point over the slab this piece is of, or `past` metres beside it?
+local function over(it, x, y, past)
+    local t = it.slab and it.slab.it or it
+    local c, n, dx, dy = math.cos(t.heading), math.sin(t.heading), x - t.x, y - t.y
+    local half = Shell.FLOOR.size / 2 + past
+    return math.abs(dx * c + dy * n) <= half and math.abs(dy * c - dx * n) <= half
+end
+-- The slabs stand, and nothing answers under his feet: at the next try others take their place.
+function R:_doubt(id, at)
+    local s = self.shells[id]
+    if not s or not s.done then return end
+    local done = {}
+    for _, ob in ipairs({ table.unpack(s.objs) }) do
+        local it = ob.it
+        local g = it.slab or it
+        if ob.kind == "floor" and not done[g] and over(it, at.x, at.y, 0) then
+            done[g] = true
+            local first, k = it.slab and it.slab.it or it, it.slab and it.slab.k or 0
+            if Shell.INSTEAD[k + 1] then
+                if it.slab then
+                    self:_ungroup(s, it.slab)
+                else
+                    for n, o in ipairs(s.objs) do if o == ob then table.remove(s.objs, n) break end end
+                    s.held[ob.e] = nil
+                    if not pcall(self._remove, self, ob) then self:_leave(it, true) end
+                    self:_unlist(s, { [it] = true })
+                end
+                if not self:_instead(s, first, k + 1) then
+                    s.lost[#s.lost + 1], s.missed = first, s.missed + 1
+                end
+                s.done = false
+            end
+        end
+    end
+end
+-- The slabs he stands on, or is about to: one that went is asked for at once.
+function R:_ground(row)
+    local s, x, y = self.shells[row.id], self.o.travel.where()
+    if type(x) ~= "number" then return end
+    for _, ob in ipairs(s and s.objs or {}) do
+        if ob.kind == "floor" and over(ob.it, x, y, 0.6) and not self:_stands(ob) then
+            return self:_mend(row.id, R.SLAB_NOW, "under him")
+        end
+    end
+    -- (during the gesture nothing else goes on with it)
+    if s and not s.done and self.job then self:_build(row) end
+end
+-- Each tick he is in the room. Until such a slab is back he is held where he stands ; too long, and he is taken to the
+-- door. True while he is held.
+function R:_footing(row, dt, x, y, z, facing)
+    local s, T = self.shells[row.id], self.o.travel
+    if row.home.place or not s or s.bad then return false end
+    self:_ground(row)
+    local open = false
+    if not s.done then
+        for _, it in ipairs(s.pending) do if it.kind == "floor" and over(it, x, y, 0.6) then open = true end end
+        for i = s.i, #s.list do if s.list[i].kind == "floor" and over(s.list[i], x, y, 0.6) then open = true end end
+    end
+    for _, it in ipairs(s.lost) do if it.kind == "floor" and over(it, x, y, 0.6) then open = true end end
+    local c = self.catch
+    local ok, seated = pcall(self.o.seated or function() return false end)
+    seated = ok and seated == true
+    if not open then
+        if c then
+            self.catch = nil
+            if not seated then T.hold(false) end
+            self.log(string.format("VCL|REMOTE|CAUGHT|%s|held=%.1f", row.id, c.t))
+        end
+        return false
+    end
+    if not c then
+        c = { t = 0 }
+        self.catch = c
+        if s.done then self:_mend(row.id, R.SLAB_NOW, "under him") end      -- (one given up before: tried again now)
+    end
+    c.t = c.t + dt
+    if c.t > R.CATCH then
+        self.catch = nil
+        self:_start("rescue", row)
+        self.log("VCL|REMOTE|RESCUE|" .. row.id .. "|floor gone")
+        if self.o.notify then self.o.notify("The floor of this home is missing. You are back at its door.") end
+        return true
+    end
+    if not seated then
+        local up = s.frame.z + Shell.STAND
+        if z < up - 0.15 then T.move(x, y, up, facing) end
+        T.hold(true)
+    end
+    return true
 end
 
 -- The way out, inside ------------------------------------------------------------------------------------------
@@ -1126,9 +1592,13 @@ function R:tick(dt)
             local ob = s.objs[s.seen]
             if not o.props.exists(ob.e) then
                 self.claims:free(ob.e, self)
-                if s.place then s.holed = true end
+                if s.place then s.holed = true else s.hole = true end
             end
         end
+    end
+    if self.catch and (self.job or not self.inside) then
+        self.catch = nil
+        if not self.job then o.travel.hold(false) end
     end
     if self.job then
         self.last_z, self.falls = nil, 0
@@ -1164,6 +1634,12 @@ function R:tick(dt)
     end
 
     self:_stand(self:_choose(rows, x, y, z))
+    do
+        -- What went from the room that stands is put back, whether he is in it or still in the street.
+        local id = self.inside or self.pick
+        local s = id and self.shells[id]
+        if s and s.done and not s.place and not s.bad and (s.hole or #s.lost > 0) and self:_due(id) then self:_mend(id, nil, self.inside and "he is in" or "he is outside") end
+    end
     local here, here_d = nil, math.huge
     for _, row in ipairs(rows) do
         local h = row.home
@@ -1250,6 +1726,10 @@ function R:tick(dt)
                 self:_say("view", string.format("VCL|REMOTE|VIEW_BACK|%s|%.0f m", row.id, away))
             end
         end
+        if self:_footing(row, dt, x, y, z, facing) then
+            if o.hint then o.hint(nil) end
+            return
+        end
         self:_rehang(row.id, h)
         self:_relight(row.id, h)
         -- The lamps of a finished room light it by themselves; a script light on top turns it grey (seen in game).
@@ -1306,7 +1786,7 @@ function R:step(dt)
     self.pause = R.PAUSE[math.min(self.faults, #R.PAUSE)]
     if self.faults <= 5 then self.log("VCL|REMOTE|ERROR|tick|" .. self.faults .. "|" .. tostring(err)) end
     if not pcall(self.release, self) then
-        self.job, self.inside = nil, nil
+        self.job, self.inside, self.catch = nil, nil, nil
         pcall(self.o.travel.hold, false)
         pcall(self._curtain, self, 0)
     end
@@ -1342,7 +1822,7 @@ function R:release()
         if door then pcall(T.move, door.x, door.y, door.z, door.heading + math.pi) end
         self.inside = nil
     end
-    self.job = nil
+    self.job, self.catch = nil, nil
     pcall(T.hold, false)
     self:_curtain(0)
     local ids = {}

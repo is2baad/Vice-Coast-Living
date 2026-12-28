@@ -9,8 +9,11 @@ Print this page. Keyboard letters are the same on AZERTY, except the camera: `Z 
 | `M` | Open or close VCL's app (Backspace on its first page closes it too) |
 | `O` | Open or close the side menu |
 | `E` | At a door: go in or out. In a home: what the line on the screen says (sit, lamp, TV, door, work) |
+| `E`, again | At an inner door that waits for you to step aside: leave it open |
 | `G` | In a home: the second choice of that line (channel, colour, all the blinds) |
 | Backspace | Stop a work, go back in a menu |
+
+**An inner door you close while you stand in its way** waits, then closes by itself when you have stepped aside. It stays open if you press `E` again, walk more than about 4 m away, or do not move for 12 seconds.
 
 **In a menu:** arrows, Enter opens, Backspace goes back. In the app also `W A S D`, and the mouse: click opens, right click goes back.
 

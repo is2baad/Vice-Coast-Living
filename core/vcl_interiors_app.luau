@@ -128,7 +128,7 @@ function App.trouble()
 end
 
 -- o: core, catalog (the property list), UI, ports { props(), interior_slots(), prefs(name) }, data (furniture data),
---    door_pressed, door_hint, door_busy, door_facing, door_other: see vcl_inner_doors (optional),
+--    door_pressed, door_hint, door_busy, door_facing, door_other, door_people: see vcl_inner_doors (optional),
 --    log, input { is_down, pad_is_down, pad_axis, pad_type } (default vise.input), unsteady() (optional: a passage or a screen of
 --    VCL is up, the frame rate says nothing of the home), typing (optional, true: the keys that open the menus of VCL are left alone
 --    while app.typing() is true, so a word can be typed), trouble() (optional: why the edit mode must end at once, or nil)
@@ -309,7 +309,8 @@ function App.start(o)
                     return Doors.boxes(interiors:list(id, function(it) return math.abs(it.x - lx) < far and math.abs(it.y - ly) < far end),
                         function(m) return catalog:def(m) end, x, y)
                 end,
-                pressed = o.door_pressed, hint = o.door_hint, busy = o.door_busy, facing = o.door_facing, other = o.door_other })
+                pressed = o.door_pressed, hint = o.door_hint, busy = o.door_busy, facing = o.door_facing, other = o.door_other,
+                people = o.door_people, editing = function() return app.busy() end, tell = function(text) UI.notify(text) end })
         end)
         if okD then inner_doors = res else log("VCL|DOORS|START_ERROR|" .. tostring(res)) end
         app.inner_doors = inner_doors

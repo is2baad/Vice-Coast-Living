@@ -19,7 +19,10 @@
 --
 -- The way must stay open whatever happens. So:
 --   * a leaf has a collision only when it stands still AND nobody is in it ; while it turns it has none ;
---   * it stops before it touches the player: an opening leaf waits for him, a closing one opens again ;
+--   * it stops before it touches the player, or one of the people of the home: an opening leaf waits, a closing one waits a
+--     moment, then opens again ;
+--   * a door asked to close while somebody stands in its arc closes by itself once the way is clear (r.wish) ; it is given up when
+--     he uses the door again, walks away, furnishes, or after D.WISH seconds ;
 --   * a door that furniture keeps from opening wide enough is not shown at all: the opening stays free ;
 --   * a leaf that does not turn when told to is taken away, and after a few faults all of them are.
 -- He opens it himself: his hand goes to the handle and the leaf moves when it is there (vcl_reach). A leaf that comes to him makes
@@ -74,14 +77,26 @@ D.LEAST = math.rad(60)  -- a leaf that cannot open this far is not shown: under 
 D.STEP = math.rad(4)    -- between two looks along an arc
 D.LIFT = 0.012          -- metres: the leaf stands above the finished floor (as the front door of vcl_shell does)
 D.BODY = 0.38           -- metres from the player's middle that a leaf never comes to
+D.THEIRS = 0.28         -- the same for the people of the home: they sit and stand close to things
 D.REACH = 1.5           -- metres from the door, or from the free edge of its leaf, where the player can use it
+D.REACH_OPEN = 2.2      -- the same for a door that is open ; past D.REACH it gives way to all that has the same key nearby
+D.YIELD = 1             -- metres added there to what it costs
+D.WISH = 12             -- seconds a door asked to close waits for its arc to be clear
+D.OUT = 0.12            -- metres more than D.BODY between him and the way of the leaf after the step he takes out of it
+D.CLEAR = 0.25          -- seconds it has to be clear, so that the leaf is never at his heels
+D.GONE = 4              -- metres from the door: he walked away, it stays open
+D.PAUSE = 0.4           -- seconds a closing leaf stands before somebody, before it goes back
+D.PATIENCE = 2.5        -- seconds an opening leaf waits for one of the people of the home: they may never move, and he has to pass
 D.FACING = math.rad(80) -- how far aside of the door he may look, unless he stands in it
 D.IN_IT = 0.5           -- metres
 D.HANDLE = { edge = 0.07, up = 1 }      -- of every leaf of the list: from its free edge, and from its foot
 D.OTHERS = 0.15         -- seconds between two looks at what else the key would serve
+-- The door he has just used keeps the key while he stays there: metres he may move, how far he may turn, and what it then costs.
+D.MINE = { move = 0.6, turn = math.rad(35), cost = 0.3 }
 D.LEVEL = 1.6           -- metres of height: the same storey
 D.STAND = 1.0           -- the player's origin above the floor
-D.APART = 1.9           -- a leaf appears only when the player is at least this far from its hinge
+D.APART = 1.9           -- a leaf comes back only when the player is at least this far from its hinge
+D.FRESH = 0.6           -- the same from the leaf itself for one that was never there: he has just come in, nothing appears before him
 D.EVERY = 0.1           -- seconds between two doors looked at again (furniture may have moved into an arc)
 D.LARGEST = 5           -- metres from its hinge within which the origin of a piece in a door's way may be
 D.NEAR = 0.3            -- metres of leaf beside the hinge that may graze a wall or a piece of furniture
@@ -429,7 +444,7 @@ local function around(r, boxes, out, more)
         if b.own ~= r.own and dx * dx + dy * dy <= reach * reach and b.zmax > r.z + 0.03 and b.zmin < r.z + r.m.h then
             local h = b.heading or 0
             local bc, bs = cos(h), sin(h)
-            if not r.slides or crosses(r, dx, dy, b, bc, bs) then out[#out + 1] = { x = dx, y = dy, hx = b.hx, hy = b.hy, c = bc, s = bs } end
+            if not r.slides or crosses(r, dx, dy, b, bc, bs) then out[#out + 1] = { x = dx, y = dy, hx = b.hx, hy = b.hy, c = bc, s = bs, wall = b.own ~= nil } end
         end
     end
 end
@@ -467,6 +482,30 @@ local function sweep(r, from, to, boxes)
         last = a
     end
     return to
+end
+
+-- Can the leaf come back from where it stands to its opening? The same looks as when it opened, so that what let it open lets it
+-- close ; and nothing new may stand in the opening. What touched the closed leaf from the start (the next wall, often drawn
+-- up to the opening) never holds it: see rested.
+local function shuts(r)
+    if abs(sweep(r, 0, r.a, r.boxes)) < abs(r.a) - step_of(r) - 1e-6 then return false end
+    for _, b in ipairs(r.boxes) do
+        if not b.rest and meets(r, 0, { b }) then return false end
+    end
+    return true
+end
+-- Marks the boxes that touch the leaf at rest: walls always, furniture only if it did while the door was shut.
+local function rested(r)
+    local was, now = r.rest or {}, {}
+    local shut = r.a == 0 and not r.move
+    for _, b in ipairs(r.slides and {} or r.boxes) do
+        if meets(r, 0, { b }) then
+            local key = string.format("%.2f %.2f %.2f %.2f", b.x, b.y, b.hx, b.hy)
+            b.rest = b.wall or shut or was[key] == true
+            now[key] = b.rest or nil
+        end
+    end
+    r.rest = now
 end
 
 -- For who gives an opening its door (the Studio, a menu): the hinges and swings that work there, the widest first:
@@ -865,18 +904,43 @@ end
 local function level(r, pz) return abs(pz - D.STAND - r.z) < D.LEVEL end
 
 -- Is he in the leaf, as it stands?
-local function touches(r, a, p) return p ~= nil and level(r, p.z) and gap_to(r, a, p.x, p.y) < D.BODY end
+local function touches(r, a, p, body) return p ~= nil and level(r, p.z) and gap_to(r, a, p.x, p.y) < (body or D.BODY) end
 
 -- Would the leaf come against the player between these two angles? One that goes away from him never does, however
 -- close he stands: he is at the door when he opens it.
-local function catches(r, from, to, p)
+local function catches(r, from, to, p, body)
     if not p or not level(r, p.z) then return false end
     local n = max(1, math.ceil(abs(to - from) / step_of(r)))
     local last = gap_to(r, from, p.x, p.y)
     for i = 1, n do
         local g = gap_to(r, from + (to - from) * i / n, p.x, p.y)
-        if g < D.BODY and g < last - 1e-5 then return true end
+        if g < (body or D.BODY) and g < last - 1e-5 then return true end
         last = g
+    end
+    return false
+end
+
+-- Does a wall stand between two points? The last centimetres do not count: a leaf may lie against it.
+local function hidden(walls, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local far = math.sqrt(dx * dx + dy * dy)
+    if far < 0.3 then return false end
+    local cut = (far - 0.15) / far
+    dx, dy = dx * cut, dy * cut
+    for _, b in ipairs(walls) do
+        local c, s = cos(b.heading), sin(b.heading)
+        local u, v, du, dv = (ax - b.x) * c + (ay - b.y) * s, (ay - b.y) * c - (ax - b.x) * s, dx * c + dy * s, dy * c - dx * s
+        -- The part of the way inside its length, then inside its thickness.
+        local a, e = 0, 1
+        if abs(du) > 1e-9 then
+            local p, q = (-b.hx - u) / du, (b.hx - u) / du
+            a, e = max(a, min(p, q)), min(e, max(p, q))
+        elseif abs(u) >= b.hx then e = -1 end
+        if abs(dv) > 1e-9 then
+            local p, q = (-b.hy - v) / dv, (b.hy - v) / dv
+            a, e = max(a, min(p, q)), min(e, max(p, q))
+        elseif abs(v) >= b.hy then e = -1 end
+        if a < e then return true end
     end
     return false
 end
@@ -897,6 +961,9 @@ local function spot(x, y, z) return string.format("%.4f %.4f %.4f", x, y, z) end
 -- opts.facing() -> the way he looks (radians), optional: a door behind his back does not take the key
 -- opts.other(x, y, z, heading) -> what else the key would serve there (a bed, a lamp), as D:near says it, optional: the
 --                 door leaves it the key when it is nearer
+-- opts.people(id) -> who else is in the home: { { x, y, z }, ... } (z: as the player's), optional
+-- opts.editing() -> true while he furnishes, optional: no door then closes by itself
+-- opts.tell(text): a message for him, optional
 -- opts.log
 function D.new(opts)
     local self = setmetatable({}, D)
@@ -909,7 +976,8 @@ function D.new(opts)
     self.hint = opts.hint or function() end
     self.busy = opts.busy or function() return false end
     self.facing, self.other = opts.facing or function() return nil end, opts.other
-    self.log = opts.log or function() end
+    self.people, self.editing = opts.people or function() return nil end, opts.editing or function() return false end
+    self.log, self.tell = opts.log or function() end, opts.tell or function() end
     -- Who puts his hand on the handle: opts.reach (a port of vcl_reach, false: nobody), else that of the walls when the world is the
     -- game itself (the made-up ones of the tests have no view_leave).
     local hand = opts.reach
@@ -963,6 +1031,7 @@ local function measure(self, id, r)
     if ok and type(list) == "table" then around(r, list, boxes) end
     r.looked = self.clock
     r.boxes, r.free, r.usable = boxes, { [1] = 0, [-1] = 0 }, false
+    rested(r)
     for _, s in ipairs(ways(r)) do
         r.free[s] = abs(sweep(r, 0, s * wide_of(r), boxes))
         if r.free[s] >= least_of(r) then r.usable = true end
@@ -1089,7 +1158,7 @@ end
 local function show(home, r, on)
     if r.shown == on then return end
     r.shown = on
-    if not on then r.move, r.solid, r.handle = nil, nil, nil end
+    if not on then r.move, r.solid, r.handle, r.wish, r.out = nil, nil, nil, nil, nil end
     home.rev = home.rev + 1
 end
 
@@ -1107,12 +1176,25 @@ local function give_up(self, id, home, r, why)
 end
 
 local function start(r, target)
+    r.out = nil
     r.move = { from = r.a, to = target, t = 0, time = max(0.15, r.slides and D.SLIDE.time * abs(target - r.a) or D.TIME * abs(target - r.a) / D.WIDE) }
     r.waits = false
 end
 
+-- The other doorways of the home, as lines: no gesture nor step takes him through one of them.
+local function doorways(self, id, r)
+    local out = {}
+    for _, o in ipairs(self.homes[id].doors) do
+        if o ~= r and level(o, r.z + D.STAND) then
+            local c, s, e = cos(o.base), sin(o.base), 0.15
+            out[#out + 1] = { o.x - c * e, o.y - s * e, o.x + c * (o.m.w + e), o.y + s * (o.m.w + e) }
+        end
+    end
+    return out
+end
+
 -- Moves it to `target` with his hand on it, when he can stand before the handle: the plan of that, or nil.
-local function plan_of(self, r, target)
+local function plan_of(self, id, r, target)
     if not self.reach or r.move then return nil end
     local h = heading_of(r, r.a)
     local moves, leaf = 0, nil
@@ -1130,6 +1212,7 @@ local function plan_of(self, r, target)
         local side = (px - r.x) * -sin(h) + (py - r.y) * cos(h)
         moves = side * r.turn * (target - r.a) > 0 and -1 or 1
     end
+    leaf.ways = doorways(self, id, r)
     local ok, plan, why = pcall(self.reach.plan, self.reach, leaf, moves)
     if ok and plan then return plan end
     self.log("VCL|DOORS|NO_HANDLE|" .. tostring(ok and why or plan))
@@ -1156,26 +1239,129 @@ local function go(self, r, target, plan)
     end)
 end
 
--- Opens or closes a door as the player asks. Returns true, or nil and what keeps it: "loading", "blocked" (furniture),
--- "player" (he stands where the leaf would come down).
+local SAY = { blocked = "Something is in the way of the door", loading = "The door is not ready" }
+local LATER = { player = "Step aside and the door will close", people = "Somebody is in the way of the door" }
+D.SAY_FOR = 2           -- seconds a refusal stays
+
+-- Who the leaf would come against between these two angles: "player", "people" (somebody else of the home), or nil.
+local function caught(self, id, r, from, to, p)
+    if catches(r, from, to, p) then return "player" end
+    local ok, list = pcall(self.people, id)
+    for _, q in ipairs(ok and type(list) == "table" and list or {}) do
+        if type(q.x) == "number" and type(q.y) == "number" and catches(r, from, to, { x = q.x, y = q.y, z = q.z or r.z + D.STAND }, D.THEIRS) then return "people" end
+    end
+    return nil
+end
+-- Is one of them in the leaf as it stands? Then it is not made solid.
+local function leaned(self, id, r)
+    local ok, list = pcall(self.people, id)
+    for _, q in ipairs(ok and type(list) == "table" and list or {}) do
+        if type(q.x) == "number" and type(q.y) == "number" and touches(r, r.a, { x = q.x, y = q.y, z = q.z or r.z + D.STAND }, D.THEIRS) then return true end
+    end
+    return false
+end
+
+-- The nearest place out of the way of a leaf that comes to him, down or open, one ring a tick: on the side of the door where he stands, not
+-- through a wall, the leaf, another doorway, nor into furniture. He walks there by himself ; a key of his ends it.
+local RINGS = { 0.3, 0.45, 0.6, 0.8, 1.0, 1.25, 1.5 }
+local function step_out(self, id, r, p, to)
+    if not r.out then return end
+    local ring = RINGS[r.out]
+    r.out = ring and r.out + 1 or nil
+    if not ring then return self.log("VCL|DOORS|ASIDE|no room") end
+    local c, s, h = cos(r.base), sin(r.base), heading_of(r, r.a)
+    local mx, my = shift_of(r, r.a)
+    local lx, ly = r.x + mx, r.y + my
+    local function side(x, y) return (y - r.y) * c - (x - r.x) * s end
+    local mine, best, most, others = side(p.x, p.y), nil, -math.huge, doorways(self, id, r)
+    for i = 0, 11 do
+        local a = i * math.pi / 6
+        local x, y = p.x + cos(a) * ring, p.y + sin(a) * ring
+        -- In the doorway itself both sides are his.
+        if (abs(mine) < 0.3 or side(x, y) * mine > 0) and not catches(r, r.a, to, { x = x, y = y, z = p.z }, D.BODY + D.OUT)
+            and gap_to(r, r.a, x, y) > D.BODY and gap_to(r, to, x, y) > D.BODY
+            and not Reach.through({ { lx, ly, lx + cos(h) * r.m.w, ly + sin(h) * r.m.w } }, p.x, p.y, x, y) then
+            -- Of those as near, the one farthest from the leaf's hinge.
+            local v = (x - r.x) ^ 2 + (y - r.y) ^ 2
+            if v > most and not Reach.through(others, p.x, p.y, x, y, Reach.OFF) and Reach.room(self.hand.ray, p.x, p.y, p.z, x, y, true) then best, most = { x, y }, v end
+        end
+    end
+    if best then
+        r.out = nil
+        self.reach:aside(best[1], best[2])
+    end
+end
+
+-- The door stays open after all.
+local function forget(self, id, r, why)
+    if r.wish and self.reach then self.reach:stay() end
+    r.wish = nil
+    self.log("VCL|DOORS|CLOSE|dropped|" .. id .. "|" .. why)
+end
+
+-- Opens or closes a door as the player asks. Returns true, or nil and what keeps it: "loading", "blocked" (furniture).
+-- true, "later": somebody stands where the leaf would come down, it closes once the way is clear ; true, "stays": he asked that
+-- before, and takes it back.
 function D:use(id, r, p)
     if not r.shown or not leaf_of(self, id, r) then return nil, "loading" end
     if self.reach and self.reach:active() then return true end          -- his hand is on its way
+    self.mine = { r = r }
+    if r.wish then
+        local shutting = r.move and r.move.to == 0
+        forget(self, id, r, "key")
+        if not shutting then return true, "stays" end                  -- (one that is closing opens again, as ever)
+    end
     measure(self, id, r)          -- as things stand now
     local closing = r.a ~= 0
     if r.move then closing = r.move.to ~= 0 end
     if closing then
-        if abs(sweep(r, r.a, 0, r.boxes)) > 1e-6 then return nil, "blocked" end
-        local plan = plan_of(self, r, 0)
-        if catches(r, r.a, 0, plan and { x = plan.ex, y = plan.ey, z = p.z } or p) then
-            plan = nil
-            if catches(r, r.a, 0, p) then return nil, "player" end
+        if not shuts(r) then return nil, "blocked" end
+        r.wish = { left = D.WISH, clear = 0, age = 0 }
+        local plan = plan_of(self, id, r, 0)
+        if plan and caught(self, id, r, r.a, 0, { x = plan.ex, y = plan.ey, z = p.z }) then plan = nil end
+        local who = not plan and caught(self, id, r, r.a, 0, p)
+        if who then
+            r.wish.who = who
+            r.out = who == "player" and self.reach and Reach.LEGS and self.hand.walk and 1 or nil
+            self.log("VCL|DOORS|CLOSE|later|" .. id .. "|" .. who)
+            return true, "later"
         end
         return go(self, r, 0, plan)
     end
     local way = r.a ~= 0 and (r.a > 0 and 1 or -1) or choose(r, p)
     if not way or r.free[way] < least_of(r) then return nil, "blocked" end
-    return go(self, r, way * r.free[way], plan_of(self, r, way * r.free[way]))
+    return go(self, r, way * r.free[way], plan_of(self, id, r, way * r.free[way]))
+end
+
+-- A door he asked to close: it does as soon as nobody is where the leaf comes down.
+local function wish_tick(self, id, r, p, dt)
+    local w = r.wish
+    if r.a == 0 and not r.move then
+        if self.reach and self.reach:active() then return end
+        r.wish = nil
+        return
+    end
+    if r.move and r.move.to == 0 or self.reach and self.reach:active() then return end
+    w.left, w.age = w.left - dt, w.age + dt
+    local ok, furnishes = pcall(self.editing)
+    if ok and furnishes == true then return forget(self, id, r, "furnishing") end
+    if not p or not level(r, p.z) or (p.x - r.cx) ^ 2 + (p.y - r.cy) ^ 2 > D.GONE ^ 2 then return forget(self, id, r, "gone") end
+    if w.left <= 0 then
+        self.said = { text = "The door stays open", left = D.SAY_FOR, r = r }
+        return forget(self, id, r, "late")
+    end
+    if r.move then return end
+    local who = caught(self, id, r, r.a, 0, p)
+    if who == "player" then step_out(self, id, r, p, 0) else r.out = nil end
+    w.who, w.clear = who or w.who, who and 0 or w.clear + dt
+    if w.clear < D.CLEAR then return end
+    measure(self, id, r)
+    if not shuts(r) then
+        self.said = { text = SAY.blocked, left = D.SAY_FOR, r = r }
+        return forget(self, id, r, "blocked")
+    end
+    self.log(string.format("VCL|DOORS|CLOSE|clear|%s|%.1f", id, w.age))
+    start(r, 0)
 end
 
 local function animate(self, id, home, r, e, p, dt)
@@ -1184,13 +1370,29 @@ local function animate(self, id, home, r, e, p, dt)
     local t = min(m.time, m.t + dt)
     local k = t / m.time
     local a = m.from + (m.to - m.from) * k * k * (3 - 2 * k)
-    if catches(r, r.a, a, p) then
-        -- Never against him: an opening leaf waits, a closing one goes back.
-        if m.to == 0 and abs(r.a) > 1e-6 then
+    local who = caught(self, id, r, r.a, a, p)
+    if who == "people" and m.to ~= 0 and (m.held or 0) >= D.PATIENCE then who = nil end
+    if who then
+        -- Never against him: an opening leaf waits ; a closing one waits a moment, goes back, and closes later.
+        if who == "player" and m.to ~= 0 then
+            -- It opens towards him and he has no room to pull it: he makes way, once.
+            if not m.held and self.reach and Reach.LEGS and self.hand.walk and not self.reach:active() then r.out = 1 end
+            step_out(self, id, r, p, m.to)
+        end
+        m.held = (m.held or 0) + dt
+        if m.to == 0 and abs(r.a) > 1e-6 and m.held >= D.PAUSE then
             local way = r.a > 0 and 1 or -1
             if r.free[way] >= least_of(r) then start(r, way * r.free[way]) end
+            if r.wish then r.wish.who, r.wish.clear, r.wish.age = who, 0, 0 end
         end
-        r.waits = true
+        r.waits = who
+        return
+    end
+    if r.waits and m.t > 0 then
+        -- It starts again as it started, slowly.
+        local held = m.held
+        start(r, m.to)
+        r.move.held = held
         return
     end
     r.waits, m.t = false, t
@@ -1199,7 +1401,10 @@ local function animate(self, id, home, r, e, p, dt)
     self.world.place(e.handle, r.item.x, r.item.y, r.z, r.item.h)
     if t >= m.time then
         r.move = nil
-        if m.to == 0 then sound(self, "close", r) end
+        if m.to == 0 then
+            r.wish = nil
+            sound(self, "close", r)
+        end
         if r.slides and self.world.where then
             local x, y = self.world.where(e.handle)
             if type(x) == "number" and (x - r.item.x) ^ 2 + (y - r.item.y) ^ 2 > 0.0025 then return give_up(self, id, home, r, "did not slide") end
@@ -1211,13 +1416,29 @@ local function animate(self, id, home, r, e, p, dt)
     end
 end
 
+-- A door without room to open is not there: said in the log, and to him when it was there and something he put took it away.
+local function left_out(self, id, r)
+    if r.usable or r.failed or r.a ~= 0 then r.told = nil return end
+    if r.told then return end
+    local ok, furnishes = pcall(self.editing)
+    if ok and furnishes == true then return end            -- he is not done
+    r.told = true
+    local most = max(r.free[1], r.free[-1])
+    self.log(string.format(r.slides and "VCL|DOORS|LEFT_OUT|%s|%s|opens %.2f m" or "VCL|DOORS|LEFT_OUT|%s|%s|opens %.0f degrees", id, r.door.model, r.slides and most or math.deg(most)))
+    if r.stood then pcall(self.tell, "A door was taken out: it has no room to open") end
+end
+
 local function door_tick(self, id, home, r, p, dt)
     local away = not p or not level(r, p.z) or math.sqrt((p.x - (r.slides and r.cx or r.x)) ^ 2 + (p.y - (r.slides and r.cy or r.y)) ^ 2) > D.APART
+        or not r.stood and gap_to(r, r.a, p.x, p.y) > D.FRESH
     -- An open door stays, even with something put in its arc since: it only cannot be closed.
     local wanted = not r.failed and (r.usable or r.a ~= 0)
+    left_out(self, id, r)
     if r.shown and not wanted then show(home, r, false)
     elseif not r.shown and wanted and away then show(home, r, true) end
     if not r.shown then return end
+    r.stood = true
+    if r.wish then wish_tick(self, id, r, p, dt) end
     local e = leaf_of(self, id, r)
     if not e then
         -- Not there (yet, or any more): it will be made where the movement was going.
@@ -1230,12 +1451,12 @@ local function door_tick(self, id, home, r, p, dt)
         animate(self, id, home, r, e, p, dt)
     else
         -- Made solid only when he is out of it ; and it stays so while he leans on it.
-        if r.solid ~= true then harden(self, r, e, p ~= nil and not touches(r, r.a, p)) end
+        if r.solid ~= true then harden(self, r, e, p ~= nil and not touches(r, r.a, p) and not leaned(self, id, r)) end
     end
 end
 
--- The door the player can use: the nearest one that stands, what he looks at first. Returns it, its home, and what it
--- costs: metres, plus half the angle he looks away from it (nothing when it is not known).
+-- The door the player can use: the nearest one that stands, what he looks at first, never through a wall. Returns it, its home,
+-- and what it costs: metres, plus half the angle he looks away from it (nothing when it is not known).
 local function nearest(self, p)
     local best, best_id, bd = nil, nil, math.huge
     local function away(x, y)
@@ -1250,16 +1471,35 @@ local function nearest(self, p)
                     local h = heading_of(r, r.a)
                     local ex, ey = r.x + cos(h) * r.m.w, r.y + sin(h) * r.m.w
                     if r.slides then ex, ey = r.item.x, r.item.y end            -- the edge that leaves the opening
-                    local d = min(math.sqrt((p.x - r.cx) ^ 2 + (p.y - r.cy) ^ 2), math.sqrt((p.x - ex) ^ 2 + (p.y - ey) ^ 2))
-                    if d < D.REACH then
+                    local reach = (r.a ~= 0 or r.move) and D.REACH_OPEN or D.REACH
+                    local d1, d2 = math.sqrt((p.x - r.cx) ^ 2 + (p.y - r.cy) ^ 2), math.sqrt((p.x - ex) ^ 2 + (p.y - ey) ^ 2)
+                    if d1 < reach and hidden(home.walls, p.x, p.y, r.cx, r.cy) then d1 = math.huge end
+                    if d2 < reach and hidden(home.walls, p.x, p.y, ex, ey) then d2 = math.huge end
+                    local d = min(d1, d2)
+                    if d < reach then
                         local off = min(away(r.cx, r.cy), away(ex, ey))
-                        if (off <= D.FACING or d <= D.IN_IT) and d + 0.5 * off < bd then best, best_id, bd = r, id, d + 0.5 * off end
+                        local cost = d + 0.5 * off + (d < D.REACH and 0 or D.YIELD)
+                        -- (Whichever way a step of ours has turned him: he has not turned since.)
+                        if self.mine and self.mine.r == r and self.mine.x then return r, id, min(cost, D.MINE.cost) end
+                        if (off <= D.FACING or d <= D.IN_IT) and cost < bd then best, best_id, bd = r, id, cost end
                     end
                 end
             end
         end
     end
     return best, best_id, bd
+end
+
+-- The door he used last is his until he goes or turns away: two doors stand side by side in many homes, and the key pressed twice
+-- is for one of them (seen in game on 28 Dec 2026: the second press opened the neighbour).
+local function keep(self, p)
+    local m = self.mine
+    if not m then return end
+    local ok, h = pcall(self.facing)
+    h = ok and type(h) == "number" and h or nil
+    -- Where a gesture or a step of ours leaves him is where he stays.
+    if p and (not m.x or self.reach and (self.reach:active() or self.reach.walk)) then m.x, m.y, m.h = p.x, p.y, h return end
+    if not p or (p.x - m.x) ^ 2 + (p.y - m.y) ^ 2 > D.MINE.move ^ 2 or h and m.h and abs(G.delta(h, m.h)) > D.MINE.turn then self.mine = nil end
 end
 
 -- For the others who have the same key: what the nearest door costs from there, or nil without one.
@@ -1280,16 +1520,15 @@ local function beaten(self, p, cost, pressed)
     return self.others ~= nil and self.others < cost
 end
 
-local SAY = { blocked = "Something is in the way of the door", player = "Step out of the way of the door", loading = "The door is not ready" }
-D.SAY_FOR = 2           -- seconds a refusal stays
 
 function D:_tick(dt)
     self.runtime:tick(dt)
     if self.reach then
-        if self.reach:active() and self.busy() then self.reach:release("busy") end
+        if (self.reach:active() or self.reach.walk) and self.busy() then self.reach:release("busy") end
         self.reach:step(dt)
     end
     local p = player(self)
+    keep(self, p)
     -- One door a tick, no more: one that waits for its place first, else one to look at again.
     self.clock = self.clock + dt
     local worked, due, due_id = false, nil, nil
@@ -1304,7 +1543,7 @@ function D:_tick(dt)
             end
             for _, r in ipairs(home.doors) do door_tick(self, id, home, r, p, dt) end
         else
-            for _, r in ipairs(home.doors) do r.solid, r.handle = nil, nil end      -- he went away: its leaves are gone
+            for _, r in ipairs(home.doors) do r.solid, r.handle, r.wish = nil, nil, nil end      -- he went away: its leaves are gone
         end
     end
     if due and not worked and self.clock - self.look_at >= D.EVERY then
@@ -1332,7 +1571,11 @@ function D:_tick(dt)
             local closes = r.a ~= 0
             if r.move then closes = r.move.to ~= 0 end
             if self.said and self.said.r == r then text = self.said.text
-            elseif r.waits then text = "Step back from the door"
+            elseif r.wish and (r.waits or not r.move or r.move.to ~= 0) and not (self.reach and self.reach:active()) then
+                -- It closes by itself, unless he says no.
+                local note = r.waits or r.wish.age < D.SAY_FOR
+                text = note and LATER[r.waits or r.wish.who or "player"] or "E   Leave the door open"
+            elseif r.move and r.waits then text = r.waits == "people" and LATER.people or "Step back from the door"
             else text = closes and "E   Close the door" or "E   Open the door" end
             -- Its handle, for whoever draws the line on the thing.
             local a = heading_of(r, r.a)

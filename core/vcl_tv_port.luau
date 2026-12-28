@@ -8,7 +8,8 @@
 -- and GET_SCREEN_COORD_FROM_WORLD_COORD "v3,buf,buf->b" (the tablet) ; the render target calls, word for word those of
 -- Ports.phone_screen (the phone, 24 Dec 2026): _GET_ENTITY_RENDER_TARGET_ID "h,i32->i32", _ALLOCATE_RENDER_TARGET
 -- "i32,i32,i32,b->i32", _UPDATE_RENDER_TARGET_ON_ENTITY "h,i32,i32->i32", _DEALLOCATE_RENDER_TARGET "i32->",
--- GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID "->i32", SET_TEXT_RENDER_ID "i32->". Never tried on a TV.
+-- GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID "->i32", SET_TEXT_RENDER_ID "i32->" ; and _GET_RENDERTARGET_NUM_OF_MODEL "u64->u32",
+-- _REMOVE_PER_ENTITY_RENDER_TARGET "h->". Seen in game on the TVs on 28 Dec 2026, also on one enlarged 1.4 times.
 -- The pictures: vise.gameui.texture_set(key) and GRAPHICS::_DRAW_SPRITE_WITH_UV "u64,u64,f32,f32,f32,f32,f32,i32,i32,i32,i32,f32,
 -- f32,f32,f32->" (picture, group, middle, size, turn, colour, the part of it), VISE's docs/ui/pictures.md ; seen in game on 27 Dec
 -- 2026, as well as that a rectangle drawn afterwards lies over them. The bones: the calls of vcl_wall_port, the names those of
@@ -18,6 +19,8 @@
 -- A guess: the films (Port.MOVIES). The forms are in docs/re-shards/hud-ui-camera-1.0.2.1.md, but no name of a film and no
 -- meaning of the arguments: nothing is called while the list is empty, and vcl_tv has them off as well.
 -- Common subset of Luau and Lua 5.1 (but for `buffer`, which only the game's side has).
+
+local Canvas = require("vcl_canvas")
 
 local Port = {}
 
@@ -31,7 +34,6 @@ Port.TRUST_SCALE = true     -- keep the enlarged screen although its size cannot
 Port.BONES = { "skel_head", "skel_spine3", "skel_pelvis", "skel_l_upperarm", "skel_l_forearm", "skel_l_hand", "skel_r_upperarm", "skel_r_forearm",
     "skel_r_hand", "skel_l_thigh", "skel_l_calf", "skel_l_foot", "skel_r_thigh", "skel_r_calf", "skel_r_foot" }
 Port.MOVIES = {}            -- names of films of the game, once some are known
-Port.PIXELS = 640           -- width of the picture painted on a glass that has a target
 Port.SOUND = { near = 1.5, far = 14, volume = 0.35 }
 Port.CLICK = { near = 1.5, far = 10, volume = 0.5 }
 
@@ -142,34 +144,90 @@ function Port.new(view, opts)
         once("PROBE|" .. tostring(model) .. "|target=" .. tostring(id))
         return type(id) == "number" and id > 0 and id or nil
     end
-    local glass = {}
+    -- The canvas of our script, on the glass of the TV itself or of a twin of it (see Tv.CROPS). There is one canvas: all that is
+    -- open shares it, and nothing is painted while the phone has it (vcl_canvas).
+    local glass, sheet, open_ones = {}, nil, {}
+    local screen = {}
+    local function wear(h, e)
+        if try("GRAPHICS::_UPDATE_RENDER_TARGET_ON_ENTITY", "h,i32,i32->i32", e, 0, sheet.id) == nil then return false end
+        h.on = e
+        return true
+    end
+    local function bare(h)
+        if h.on and view.exists(h.on) then try("GRAPHICS::_REMOVE_PER_ENTITY_RENDER_TARGET", "h->", h.on) end
+        h.on = nil
+    end
+    local function put_away()
+        for h in pairs(open_ones) do bare(h) h.closed = true end
+        open_ones = {}
+        if sheet then try("GRAPHICS::_DEALLOCATE_RENDER_TARGET", "i32->", sheet.id) end
+        sheet = nil
+    end
+    function P.canvas_free() return Canvas.open_to("tv") end
     function glass.open(job)
         if not Draw or not Draw.set_screen then return nil, "no drawing" end
         if not job.e or not view.exists(job.e) then return nil, "no TV" end
-        local prev = target(job.e, job.tv)
-        if not prev then return nil, "no target" end
-        local w = Port.PIXELS
-        local h = math.floor(w * job.t / job.w)
-        local id = try("GRAPHICS::_ALLOCATE_RENDER_TARGET", "i32,i32,i32,b->i32", w, h, 28, false)
-        if type(id) ~= "number" or id < 0 or id == prev then return nil, "no memory" end
-        if try("GRAPHICS::_UPDATE_RENDER_TARGET_ON_ENTITY", "h,i32,i32->i32", job.e, 0, id) == nil then
-            try("GRAPHICS::_DEALLOCATE_RENDER_TARGET", "i32->", id)
-            return nil, "not taken"
+        local crop, twin = job.crop, job.twin
+        if not crop then return nil, "no target" end
+        local model = twin and twin.model or job.tv
+        local n = try("GRAPHICS::_GET_RENDERTARGET_NUM_OF_MODEL", "u64->u32", vise.mm3_64(model))
+        once("PROBE|" .. tostring(model) .. "|targets=" .. tostring(n))
+        if type(n) ~= "number" or n < 1 then return nil, "no target" end
+        if not Canvas.open_to("tv") then return nil, "canvas taken" end
+        if sheet and (sheet.w ~= crop.w or sheet.h ~= crop.h) then return nil, "another canvas" end
+        if not sheet then
+            Canvas.take("tv", put_away)
+            local id = try("GRAPHICS::_ALLOCATE_RENDER_TARGET", "i32,i32,i32,b->i32", crop.w, crop.h, 28, false)
+            if type(id) ~= "number" or id <= 0 then
+                Canvas.free("tv")
+                return nil, "no memory"
+            end
+            sheet = { id = id, w = crop.w, h = crop.h }
         end
-        return { e = job.e, prev = prev, id = id, w = w, h = h }
+        local h = { e = job.e }
+        open_ones[h] = true
+        local why
+        if twin then
+            h.twin, why = screen.open(twin)
+        elseif not wear(h, job.e) then why = "not taken" end
+        if why then
+            glass.close(h)
+            return nil, why
+        end
+        return h
     end
-    function glass.poll(s) if view.exists(s.e) then return "ok" end return "no", "gone" end
-    function glass.close(s)
+    function glass.poll(h, dt)
+        if not view.exists(h.e) then return "no", "gone" end
+        if h.closed then return "wait" end          -- the phone took the canvas: vcl_tv puts this away
+        if h.twin then
+            local state, why = screen.poll(h.twin, dt)
+            if state ~= "ok" then return state, why end
+            if not h.on and not wear(h, h.twin.e) then return "no", "not taken" end
+        end
+        return "ok"
+    end
+    function glass.close(h)
         if not N.available() then return false end
-        if view.exists(s.e) then try("GRAPHICS::_UPDATE_RENDER_TARGET_ON_ENTITY", "h,i32,i32->i32", s.e, 0, s.prev) end
-        try("GRAPHICS::_DEALLOCATE_RENDER_TARGET", "i32->", s.id)
+        bare(h)
+        open_ones[h] = nil
+        if h.twin then
+            if screen.close(h.twin) == false then return false end
+            h.twin = nil
+        end
+        if sheet and next(open_ones) == nil then
+            put_away()
+            Canvas.free("tv")
+        end
         return true
     end
     -- Whatever fn does, the drawing goes back to the screen of the player.
-    function P.paint(s, fn)
+    function P.paint(h, fn)
+        if h.closed or not sheet then return end
+        local s = sheet
         local default = try("HUD::GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID", "->i32")
         if type(default) ~= "number" then error("no default render id") end
-        local W, H = Draw.width(), Draw.height()
+        local state = type(Draw.state) == "table" and Draw.state or {}
+        local W, H = state.screen_w or Draw.width(), state.screen_h or Draw.height()
         call("HUD::SET_TEXT_RENDER_ID", "i32->", s.id)
         local ok, err = pcall(function()
             Draw.set_screen(s.w, s.h)
@@ -180,8 +238,7 @@ function Port.new(view, opts)
         if not ok then error(err) end
     end
 
-    -- A screen of the game on the glass --------------------------------------------------------------------------------------
-    local screen = {}
+    -- A screen of the game on the glass, or a TV that takes a picture before one that does not --------------------------------
     -- The objects of that model that were there before ours: never touched.
     local function near(a) return view.same(a.model, a.x, a.y, a.z, Port.FIND) or {} end
     local function ours(a)
@@ -195,7 +252,7 @@ function Port.new(view, opts)
     function screen.open(job)
         if job.scale and not Port.SCALE then return nil, "too small" end
         if not view.valid(job.model) then return nil, "no model" end
-        local s = { model = job.model, x = job.x, y = job.y, z = job.z, h = job.h, pitch = job.pitch, u = job.u, scale = job.scale,
+        local s = { model = job.model, x = job.x, y = job.y, z = job.z, h = job.h, pitch = job.pitch, u = job.u, scale = job.scale, stands = job.stands,
             till = Port.WAIT, wait = 0, step = "come" }
         s.old = near(s)
         if not view.request(s.model, s.x, s.y, s.z) then return nil, "no object" end
@@ -237,8 +294,8 @@ function Port.new(view, opts)
         if s.step == "ok" then return "ok" end
         if s.wait > 0 then return "wait" end
         if s.step == "turn" then
-            -- Its own y must point up along the glass, its own x to the right.
-            local x, y, z = axis(s.e, 0, 1, 0)
+            -- Its own y (z for one that stands as a TV does) must point up along the glass, its own x to the right.
+            local x, y, z = axis(s.e, 0, s.stands and 0 or 1, s.stands and 1 or 0)
             local n = math.sqrt(x * x + y * y + z * z)
             local up = (x * s.u[1] + y * s.u[2] + z * s.u[3]) / math.max(n, 1e-6)
             local rx, ry = axis(s.e, 1, 0, 0)

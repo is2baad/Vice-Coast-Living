@@ -26,6 +26,36 @@ local function every(fn)
     return n, models
 end
 
+T.test("the taps of the wide sinks: each is a sink of the catalogue, and its tap is on it", function()
+    local rows, seen = {}, 0
+    for _, c in ipairs(require("vcl_furniture_data").categories) do
+        for _, s in ipairs(c.subs) do
+            for _, row in ipairs(s.items) do
+                seen += 1
+                if seen % 200 == 0 then T.wait(1) end
+                local pattern, letters, _, lo, hi = string.match(row, "^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)")
+                if string.find(pattern, "sink", 1, true) or string.find(pattern, "kitchen", 1, true) then
+                    for i = 1, math.max(1, #letters) do rows[(string.gsub(pattern, "%*", string.sub(letters, i, i)))] = { lo, hi } end
+                end
+            end
+        end
+    end
+    T.wait(1)
+    local n = 0
+    for model, at in pairs(Fixtures.TAPS) do
+        n += 1
+        local k = Fixtures.kind(model)
+        T.truthy(k == "sink" or k == "basin", model .. " is " .. tostring(k))
+        T.truthy(rows[model], model .. " is not in the catalogue")
+        local ax, ay = string.match(rows[model][1], "^(-?[%d%.]+),(-?[%d%.]+)")
+        local bx, by = string.match(rows[model][2], "^(-?[%d%.]+),(-?[%d%.]+)")
+        T.truthy(at[1] * 100 > tonumber(ax) and at[1] * 100 < tonumber(bx) and at[2] * 100 > tonumber(ay) and at[2] * 100 < tonumber(by), model .. ": beside it")
+    end
+    T.truthy(n >= 15)
+    local x, y = Fixtures.tap("mint_sink_01")
+    T.truthy(x == 0 and y == 0, "the others: their origin is at the tap")
+end)
+
 T.test("the whole catalogue: how many models of each kind, and none in a place where it cannot be", function()
     local by, wrong = {}, {}
     -- Where each kind may be found. Anything else is a false match.

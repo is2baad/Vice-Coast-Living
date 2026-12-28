@@ -9,7 +9,7 @@
 | [Python](https://www.python.org) | 3.8+ | PSF | No | The Studio's link with the game, tools, tests |
 | [Node.js](https://nodejs.org) | 18+ | MIT | No | Tests of the Studio |
 | [lupa](https://github.com/scoder/lupa) | 2.x | MIT | No | Tests of the rules, and the generators in `tools/` |
-| VISE's `vise-mod-test`, in its Developer SDK | 0.9.7 to 1.1.0 | MIT | No | Tests of the scripts |
+| VISE's `vise-mod-test`, in its Developer SDK | 0.9.7 to 1.2.0 | MIT | No | Tests of the scripts |
 
 VCL needs no modified version of VISE. The Python and Node.js programs here use only the standard libraries, plus `lupa` where it is said.
 

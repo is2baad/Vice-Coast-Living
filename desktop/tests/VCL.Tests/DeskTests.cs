@@ -57,7 +57,7 @@ static partial class DeskTests
             Game = InstallTests.NewGame(D);
             Data = new AppData(D.At("data"));
             Studio = new StudioService(Path.Combine(Payload, "studio"), D.At("pages"), "https://studio.vcl.example") { Running = _ => GameRun.Closed };
-            Desk = new Desk(D.At("program"), Payload, Data, Studio, Shell, "0.1.0", updates ?? new Updates(null, new FakeNetwork(HttpStatusCode.NotFound, "")), () => Running, [D.Path]);
+            Desk = new Desk(D.At("program"), Payload, Data, Studio, Shell, "0.1.1", updates ?? new Updates(null, new FakeNetwork(HttpStatusCode.NotFound, "")), () => Running, [D.Path]);
         }
         public JObj Ask(string name, params (string, object?)[] args)
         {
@@ -82,7 +82,7 @@ static partial class DeskTests
         s = O(b.Do("game.use", ("path", b.Game)));
         Check.That(O(s["game"])["path"] as string == b.Game && O(s["mod"])["state"] is "notinstalled" && b.Studio.Storage == GameFolder.Storage(b.Game), "chosen, and the Studio is linked");
         var r = O(b.Do("mod.install"));
-        Check.That(r["version"] is "0.1.0" && b.Shell.Did.Contains("tell progress"), "installed, with real progress");
+        Check.That(r["version"] is "0.1.1" && b.Shell.Did.Contains("tell progress"), "installed, with real progress");
         Check.That(O(b.Do("mod.check"))["state"] is "installed" && O(b.Do("backups.list"))["data"] is JArr { Count: 0 }, "a first installation has nothing to keep");
         File.WriteAllText(Path.Combine(b.Game, @"scripts\lib\vcl_core.luau"), "x");
         b.Do("mod.install");

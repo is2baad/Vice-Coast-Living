@@ -346,6 +346,76 @@ T.test("a game that never brings anybody is asked a few times, then left alone",
     T.equal(w.ours(), 0)
 end)
 
+-- Seen in the log of 27 December 2026: five times nobody came, and the next try waited 45 seconds, at the same place.
+T.test("nobody came: the log says why, and he is asked for again soon, elsewhere", function()
+    local w = world()
+    w.never = true
+    w.enter()
+    w.run(12)
+    T.equal(#w.asked, 1)
+    T.truthy(w.logged("NOSHOW|nobody came|"), table.concat(w.lines, "\n"))
+    w.never = false
+    w.run(9)
+    T.equal(#w.asked, 2, "he is asked for again within seconds")
+    local a, b = w.asked[1], w.asked[2]
+    T.truthy(dist(a, b) >= P.APART, "not where the first one may still come")
+    T.equal(w.ours(), 1)
+    w.run(60)
+    T.equal(w.ours(), 1)
+    T.equal(w.most, 1)
+end)
+
+T.test("the first one comes at last, when another was asked for: only one is ever seen", function()
+    local w = world()
+    w.delay = 20
+    w.enter()
+    w.run(13)
+    w.delay = 0.4
+    w.run(40, function() local n = 0 for _, p in pairs(w.peds) do if p.ours and not p.hidden and not p.dying then n = n + 1 end end T.truthy(n <= 1, "seen twice") end)
+    T.equal(w.ours(), 1)
+    T.equal(#w.people.recs, 1)
+end)
+
+T.test("he came far under the room: he is found, brought to his place, and nobody of the game is moved", function()
+    local w = world()
+    local moved = {}
+    w.port.bring = function(h, model, x, y, z)
+        local p = w.peds[h]
+        T.truthy(p.ours, "one of the game")
+        moved[#moved + 1] = p.z
+        p.x, p.y, p.z = x, y, z
+        return true
+    end
+    w.stranger("a_m_x_aa_genpop_casual_mixed_mid_00", 0, 3, { z = FLOOR - 20 })
+    w.enter()
+    w.run(1.2, function() for _, q in ipairs(w.queue) do if q.z > FLOOR - 10 then q.z = q.z - 20 end end end)
+    w.run(8)
+    T.equal(#moved, 1)
+    T.equal(#w.asked, 1)
+    T.truthy(w.logged("ASTRAY|"))
+    T.equal(w.people:present("h1")[1].state ~= "coming", true)
+    T.equal(w.ours(), 1)
+end)
+
+T.test("asked for at the door, he is not sent away while the owner goes in", function()
+    local w = world()
+    w.delay = 3
+    w.run(1.5)
+    T.equal(#w.asked, 1)
+    w.busy, w.me.y = true, -40                      -- the passage takes the owner through nowhere
+    w.run(4)
+    w.busy = false
+    w.enter()
+    w.run(4)
+    T.equal(#w.asked, 1)
+    T.equal(w.logged("|far"), false)
+    T.equal(w.ours(), 1)
+    -- A menu left open far away keeps nobody.
+    w.busy, w.me.y = true, -40
+    w.run(P.PASSAGE + 2)
+    T.equal(w.ours(), 0)
+end)
+
 T.test("far away, he is taken away; back, he is one person", function()
     local w = world()
     for _ = 1, 4 do
