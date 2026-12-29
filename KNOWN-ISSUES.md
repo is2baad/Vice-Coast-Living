@@ -3,7 +3,7 @@
 ## Read this first
 
 - Tried in the game by its author on 27 and 28 December 2026, **on one computer only**: game build 1.0.2.1, mostly in trial mode (simulated bank), and on a copy of a save.
-  Version 0.1.0 was played with VISE 0.9.7 and 1.1.0, version 0.1.1 with VISE 1.2.0 and 0.9.7. Version 0.1.2 has the same mod: only VCL Desktop changed.
+  Version 0.1.0 was played with VISE 0.9.7 and 1.1.0, version 0.1.1 with VISE 1.2.0 and 0.9.7. Version 0.1.2 has the same mod: only VCL Desktop changed. Version 0.1.3 changes the inner doors, played with VISE 1.2.0 and 0.9.7.
 - **Seen working in the game, with 0.1.0**: the app on the tablet and the side menu; buying, entering and selling each of the twelve furnished homes; renting out, rents paid once,
   tenants who complain, talk or leave; the game's own bank, in a copy of a save, on VISE 0.9.7 (thirty operations, each checked to the dollar, and the same balance after a restart); a repair done by a contractor; plans sent from the Studio; furnishing; inner doors, light switches, blinds, television; sitting on
   chairs and sofas, lying down; painting and repairs by hand; everything still there after a restart.
@@ -11,13 +11,14 @@
   a whole lease (visitors, a tenant at home, rents, a wish, a late rent, a kitchen tap repaired by hand and a repair by a contractor, a tenant who moves out), a wall painted by hand, purchases and a sale with the game's own bank in a copy of a save.
   An installation of 0.1.0 updated to 0.1.1, with VISE 0.9.7: the homes, their 71 pieces of furniture and the balance were still there, and so they were after a restart. A plan changed in the Studio format was imported.
   The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
+- **Seen working in the game, with the doors of 0.1.3**, as Jason and as Lucia: four inner doors of two homes, pushed at a walk and at a run, and their lock, kept after a restart. Not seen: a gamepad, the other homes and door models.
 - **Changed in 0.1.1**. Please report it if you still see one of these: a character who kneels at a window, a tap repaired a metre away from it, a tenant who should come and does not. The cause of the last one is not established.
 - **Still imperfect**:
   - **Television**: the game gives VCL one picture at a time. With several sets on in a home, those near you show the same channel, or the farther one stays dark. Only the nearest one is heard. The old round set has its picture laid over the screen: it can shift when you turn the camera.
     On that one, an object the game does not make solid never hides the picture, and the other characters may not either.
   - **Fridge**: one gesture serves for all of them, so the hand can pass above a low fridge. One double fridge (`prop_am_fridge_03a`) has no door the game can turn, so it stays closed: it is in the Family Homes and Ocean Beach Flats bought before 0.1.1, and in your own homes if you chose it. So does any other whose hinge is not known, or that has no room: you get its light and its sound.
   - **Interior doors**: VCL leaves a door out, and the opening free, when furniture or a wall would keep it from opening by at least 60 degrees.
-    **Check** in the Studio names the doors that cannot turn. If nothing is in the way, please report it with the plan. A door does not wait for visitors who come to argue, nor for workmen.
+    **Check** in the Studio names the doors that cannot turn. If nothing is in the way, please report it with the plan. A door does not wait for visitors who come to argue, nor for workmen. A lock stops you, not the people of the home: it is for the look of it. It has no button on a gamepad.
   - **A home whose floor does not load**: seen by one player, and the cause is not known. VCL now asks again for what is missing, and puts you back at the door if it does not come. If the message says to restart the game, do that, and please send the lines of `vise.log` with `VCL|`.
 - **Searches near a point**: the game shares about 256 places between all scripts for them. VCL gives its own back at once since 0.1.1, but it cannot free those that something else keeps. If doors, people and objects near you stop answering after a long session,
   save and start the game again.

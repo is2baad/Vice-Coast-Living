@@ -30,6 +30,7 @@ try {
   await until('the welcome', async () => (await text('#layer .box')).length > 0);
   await p.run(`(async () => { App.close(); App.state = await App.call('game.use', { path: ${JSON.stringify(game)} }); await App.call('mod.install'); await App.set('welcome.done', true); localStorage.setItem('vcl-studio/projects', '{"Kept é":{"saved":"2026-12-28T00:00:00Z","project":null}}'); })()`);
   check('the old version is in the game', inGame() === was, inGame());
+  const oldMod = readFileSync(join(game, 'scripts/vcl.luau'));
   // the question, once
   await p.run('App.show()'); await until('the question', async () => (await text('#layer .box')).includes('Tell you when a new version is out?'));
   check('nothing was asked of GitHub before the answer', (await p.run('App.state.updates.checked')) === false && !(await p.run(`App.state.settings['updates.auto']`)));
@@ -50,7 +51,8 @@ try {
     check('the new version is open', (await p.run('App.state.version')) === version, await p.run('App.state.version'));
     check('it says it', await until('the message', async () => (await text('#toasts')).includes('VCL is now ' + version), 5000).catch(() => false), await text('#layer .box'));
     check('every file is there and right', wrong().length === 0, wrong().slice(0, 5));
-    check('the mod in the game is the new one', inGame() === version && readFileSync(join(game, 'scripts/vcl.luau'), 'utf8').includes('test of an update'), inGame());
+    const mod = join(at, 'payload/mod/scripts'), list = readdirSync(mod, { recursive: true }).filter((f) => statSync(join(mod, f)).isFile()), missed = list.length < 100 ? ['only ' + list.length + ' files'] : list.filter((f) => !existsSync(join(game, 'scripts', f)) || !readFileSync(join(game, 'scripts', f)).equals(readFileSync(join(mod, f))));
+    check('the mod in the game is the new one', inGame() === version && missed.length === 0 && !readFileSync(join(game, 'scripts/vcl.luau')).equals(oldMod), missed.slice(0, 5));
     check('the other mod is as it was', readFileSync(join(game, 'scripts/other_mod.luau'), 'utf8') === 'other');
     if (setup) check('Windows knows the new version', reg('DisplayVersion') === version, reg('DisplayVersion'));
   }

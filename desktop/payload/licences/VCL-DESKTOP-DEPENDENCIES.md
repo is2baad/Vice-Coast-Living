@@ -6,7 +6,7 @@ Everything below is an official release. Nothing is downloaded by the program or
 
 | What | Version | From | Licence |
 |---|---|---|---|
-| VCL: the mod, and VCL Studio | 0.1.2 | this project, copied unchanged into `payload` | GPL-3.0-or-later, see `payload/licences` |
+| VCL: the mod, and VCL Studio | 0.1.3 | this project, copied unchanged into `payload` | GPL-3.0-or-later, see `payload/licences` |
 | three.js, inside VCL Studio | r160 | threejs.org | MIT |
 | .NET runtime (`microsoft.netcore.app.runtime.win-x64`) | 10.0.16 | nuget.org, Microsoft | MIT |
 | WPF (`microsoft.windowsdesktop.app.runtime.win-x64`) | 10.0.16 | nuget.org, Microsoft | MIT; a few native files of Microsoft (`D3DCompiler_47_cor3.dll`, `vcruntime140_cor3.dll`, `wpfgfx_cor3.dll`, `PresentationNative_cor3.dll`, `PenImc_cor3.dll`) are redistributed under Microsoft's own terms |

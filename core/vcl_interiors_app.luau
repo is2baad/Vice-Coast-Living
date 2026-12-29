@@ -309,7 +309,7 @@ function App.start(o)
                     return Doors.boxes(interiors:list(id, function(it) return math.abs(it.x - lx) < far and math.abs(it.y - ly) < far end),
                         function(m) return catalog:def(m) end, x, y)
                 end,
-                pressed = o.door_pressed, hint = o.door_hint, busy = o.door_busy, facing = o.door_facing, other = o.door_other,
+                locks = o.door_locks, pressed = o.door_pressed, hint = o.door_hint, busy = o.door_busy, facing = o.door_facing, other = o.door_other,
                 people = o.door_people, editing = function() return app.busy() end, tell = function(text) UI.notify(text) end })
         end)
         if okD then inner_doors = res else log("VCL|DOORS|START_ERROR|" .. tostring(res)) end

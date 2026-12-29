@@ -16,6 +16,8 @@ public sealed class AppData
     public string Library => Path.Combine(Backups, "Library");
     /// <summary>A new version while it is prepared. Emptied at each start.</summary>
     public string Updates => Path.Combine(Root, "Updates");
+    /// <summary>The last list of releases that GitHub gave, as it came.</summary>
+    public string Releases => Path.Combine(Root, "releases.json");
     public string Logs => Path.Combine(Root, "Logs");
     public string Browser => Path.Combine(Root, "WebView2");
     string SettingsFile => Path.Combine(Root, "settings.json");

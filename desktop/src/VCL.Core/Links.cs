@@ -5,13 +5,13 @@ namespace Vcl.Core;
 /// <summary>
 /// Every page of the Internet that the application can open: in the player's own browser, on a click, and nothing else. A page of the
 /// application names one by its short name or by its whole address; an address that is not here is refused.
-/// Each was read on 28 December 2026, but the two of the project itself: it is not public yet.
+/// Each was read on 28 December 2026.
 /// </summary>
 public static class Links
 {
     public static readonly IReadOnlyDictionary<string, string> All = new Dictionary<string, string>
     {
-        ["project"] = Updates.Pages, ["releases"] = Updates.Pages + "releases",
+        ["project"] = Updates.Pages, ["releases"] = Updates.Pages + "releases", ["issues"] = Updates.Pages + "issues", ["community"] = "https://fluxer.gg/AEbmsRSW",
         ["vise"] = "https://github.com/letilav0/VISE", ["vise-releases"] = "https://github.com/letilav0/VISE/releases",
         ["webview"] = "https://developer.microsoft.com/microsoft-edge/webview2/",
         ["three"] = "https://threejs.org", ["three-source"] = "https://github.com/mrdoob/three.js", ["three-r160"] = "https://github.com/mrdoob/three.js/tree/r160",

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.3 (inner doors you push)
+
+Homes, leases and saves are kept as they are. From 0.1.2, press "Update" in VCL Desktop.
+
+**In the game: inner doors you push, and their lock.** Played by the author on 28 December 2026 on one computer, in trial mode: two doors of the Rockridge Family Home with Lucia (VISE 1.2.0), and two doors of an apartment with Jason (VISE 0.9.7).
+
+- **Walk into an inner door and it opens**, away from you, from either side, walking or running. It comes back by itself about a second after you have left its way. `E` still opens and closes it by hand; opened with `E`, it stays open.
+- **Lock it** with `G`, from either side, while it is closed. A locked door opens neither to your walk nor to `E`; `G` unlocks it. The lock is kept in the save.
+- A door does not give way on a side where furniture or a wall leaves it less than 60 degrees: there, `E` opens it towards you. Doors that slide along the wall are still opened with `E`.
+
+**In VCL Desktop**
+
+- A new version is still told when you close VCL and open it again. It used to be forgotten until the next check, up to a day later. When you press "Update", GitHub is asked again, so that you get the newest one.
+- **Community** in the credits and in Settings opens the Fluxer of the project, and **Report a problem** the issues on GitHub. Both in your browser.
+
 ## 0.1.2 (updates from inside VCL Desktop)
 
 The mod and the Studio are those of 0.1.1, unchanged. Only VCL Desktop is new. If you use the ZIP without the application, you do not need this version.

@@ -40,7 +40,9 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
     readonly DataBackups backups = new(Path.Combine(data.Backups, "Game"), data.Log);
     readonly LibraryCopies library = new(data.Library);
     readonly SemaphoreSlim one = new(1, 1);
-    List<Release>? releases;
+    List<Release>? releases = Remembered(data, updates, version);
+    /// <summary>The list was read from the disk: good enough to tell what is new, never to choose or to judge a file.</summary>
+    bool remembered = true;
     string Mod => Path.Combine(payload, "mod");
     public DataBackups GameBackups => backups;
 
@@ -144,8 +146,7 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
             }
             // ---- updates ----
             case "updates.check":
-                releases = await updates.Check();
-                data.Set("updates.last", DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+                await Look();
                 return UpdateState();
             case "updates.state": return UpdateState();
             case "updates.start": return await PrepareUpdate();
@@ -164,7 +165,7 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
             case "updates.result": return UpdateResult();
             case "updates.verify":
             {
-                if (releases is null) throw new InstallException("Check for updates first: the list of what was published is needed to compare.");
+                if (releases is null || remembered) throw new InstallException("Check for updates first: the list of what was published is needed to compare.");
                 if (shell.PickFiles("Choose the file you downloaded", "All files (*.*)|*.*", false).FirstOrDefault() is not { } file) return null;
                 var (from, hash, named) = Updates.Verify(file, releases);
                 return new JObj { ["file"] = Path.GetFileName(file), ["hash"] = hash, ["release"] = from?.Version, ["named"] = named };
@@ -280,6 +281,30 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
     CancellationTokenSource? cancel;
     int preparing;
 
+    async Task Look(CancellationToken stop = default)
+    {
+        releases = await updates.Check(stop, came =>
+        {
+            try { Files.WriteWhole(data.Releases, came); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { data.Log("the list of the releases was not kept: " + e.Message); }
+        });
+        remembered = false;
+        data.Set("updates.last", DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>The last list, so that a new version is still told when VCL is opened again. Without a newer version, it says something for a day only.</summary>
+    static List<Release>? Remembered(AppData data, Updates updates, string version)
+    {
+        if (updates.Test) return null;
+        try
+        {
+            if (new FileInfo(data.Releases) is not { Exists: true, Length: < 4 << 20 }) return null;
+            var all = Updates.Read(File.ReadAllBytes(data.Releases));
+            bool recent = DateTime.TryParse(data.Text("updates.last"), System.Globalization.CultureInfo.InvariantCulture, out var last) && DateTime.Now - last is { TotalHours: >= 0 and < 24 };
+            return recent || all.Any(r => Updates.Compare(r.Version, version) > 0) ? all : null;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return null; }
+    }
+
     Release? Newest() => releases?.FirstOrDefault(r => Channel == "preview" || !r.Preview) is { } top && Updates.Compare(top.Version, version) > 0 ? top : null;
     string UpdateFile => SelfUpdate.Installed(program) ? SelfUpdate.SetupName : SelfUpdate.ArchiveName;
 
@@ -294,6 +319,7 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
         try
         {
             prepared = null;
+            if (releases is not null && remembered) await Look(stop.Token);                        // the player pressed "Update": the list of now, not the one of this morning
             var release = Newest() ?? throw new InstallException("Check for updates first: there is no newer version in the list.");
             var game = GameToUpdate(release.Version);
             if (game is not null && GameFolder.FindRunning(game, programs) is { } busy) throw new InstallException($"Close the game first ({Path.GetFileNameWithoutExtension(busy)} is running). Nothing was changed.");

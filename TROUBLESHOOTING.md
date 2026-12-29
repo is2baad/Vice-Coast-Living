@@ -26,6 +26,7 @@ When it stops, it puts back what was there. If it could not finish, run it again
 | "This save was made with a newer version" | Install the newer VCL again. The older one changes nothing in that save |
 | Stuck in a home | `O` > Homes at doors > **Leave this home** |
 | `E` does nothing at the door | Step back, then up to the door again, on foot. A rented home opens only when the tenant expects you: Tenants > the tenant > Ask to come over. Or end the lease |
+| An inner door does not open when you walk into it | It is locked: `G`. Or furniture is too close behind it: open it with `E`. Doors that slide need `E` too |
 | An inner door does not close | "Step aside and the door will close": you stand in its way, move and it closes. "Something is in the way of the door": a piece of furniture is, move it. `E` again leaves a waiting door open |
 | "A door was taken out: it has no room to open" | The piece you placed is in the way of a door. Move it, or keep the opening without a door |
 | "Unable to load the floor of this home", or "this home" | Use the door again: VCL asks for what is missing. After the third failure it says to restart the game: do so. If it comes back, report it with the lines of `vise.log` that hold `VCL` |

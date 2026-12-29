@@ -34,7 +34,7 @@ try {
   await press('Install', '#layer');
   await until('installed', async () => (await dialogText()).includes('is in your game'));
   await shot('04-setup-done');
-  check('the mod is there', existsSync(join(game, 'scripts/vcl.luau')) && JSON.parse(readFileSync(join(game, 'vcl-installed.json'), 'utf8')).version === '0.1.2');
+  check('the mod is there', existsSync(join(game, 'scripts/vcl.luau')) && JSON.parse(readFileSync(join(game, 'vcl-installed.json'), 'utf8')).version === '0.1.3');
   await press('Done', '#layer');
   await until('the home page', async () => (await text()).includes('Installed, all files in order'));
   await until('the question about new versions', async () => (await dialogText()).includes('Tell you when a new version is out?'));
@@ -157,10 +157,15 @@ try {
   await go('updates'); check('updates: nothing was asked by itself', (await text()).includes('Not checked since VCL was opened'));
   await shot('12-updates');
   await go('settings'); check('the settings show the folder', (await text()).includes('Vice City é')); await shot('13-settings');
+  // what a click asks the program to open, seen on its way out
+  await p.run(`(() => { const w = chrome.webview, was = w.postMessage.bind(w); window.sentOut = []; Object.defineProperty(w, 'postMessage', { configurable: true, value: (m) => { window.sentOut.push(typeof m === 'string' ? m : JSON.stringify(m)); return was(m); } }); })()`);
+  const asks = async (words, which, where) => { await p.run('window.sentOut.length = 0'); const there = await press(words, where); await wait(250); return there !== false && (await p.run('window.sentOut.join()')).includes(which); };
+  check('the community and the issues open from the settings', await asks('Join us on Fluxer', 'community') && await asks('Report a problem', 'issues'));
   await go('diagnostics'); await until('the diagnostics', async () => (await text()).includes('Export support report')); check('the diagnostics are good', /Everything is in order|remark/.test(await text()), await text()); await shot('14-diagnostics');
   await press('Export support report'); await until('the report', async () => (await dialogText()).includes('support')); check('the report hides the folders', !(await dialogText()).includes('Vice City é')); await shot('15-report'); await press('Cancel', '#layer');
   // ---- credits, and what VCL needs ----
   await go('about');
+  check('the community opens from the credits', await asks('Community', 'community'));
   check('the author is named exactly', (await p.run(`document.getElementById('author').textContent`)) === 'is2baad | @i2b' && (await text()).includes('Created by is2baad | @i2b') && !(await p.run(`!!document.querySelector('#author a, #author button')`)));
   check('it says what the project is not', (await text()).includes('unofficial fan project, not affiliated with Rockstar Games or Take-Two Interactive'));
   const words = (t) => t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim(), credits = readFileSync(join(ROOT, 'payload/licences/CREDITS.md'), 'utf8').replace(/\r/g, '');

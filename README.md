@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.2-ff3d8b" alt="Version 0.1.2"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.3-ff3d8b" alt="Version 0.1.3"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-7a3cff" alt="Windows 10 or 11"></a>
   <a href="docs/VISE-COMPATIBILITY.md"><img src="https://img.shields.io/badge/VISE-0.9.7%2B%20%C2%B7%20tested%20on%200.9.7,%201.1.0%20%26%201.2.0-2fc9ba" alt="VISE 0.9.7+, tested on 0.9.7, 1.1.0 and 1.2.0"></a>
   <a href="#faq"><img src="https://img.shields.io/badge/story%20mode-only-ff9a4d" alt="Story mode only"></a>
@@ -72,7 +72,7 @@ Repaint a wall with the mouse in your hand and the roller on the screen. Tighten
 
 Applicants come with a job, an income, an offer and a reputation. Rent arrives while you play. So do the messages: a leak, a request for a new colour, a late payment, sometimes a real argument. Look after them and they stay. Ignore them and they leave, or worse.
 
-### Everything in 0.1.2
+### Everything in 0.1.3
 
 | | |
 |---|---|
@@ -80,7 +80,7 @@ Applicants come with a job, an income, an offer and a reputation. Rent arrives w
 | **Money** | Purchases, rents and works go through BuckMe, the game's own bank app. A sale gives back about 80% of the price |
 | **Furniture** | 6,975 of the game's own objects, by name and size. Place, turn, copy, undo, ready-made sets, saved layouts. 182 of them were seen in the game by the project; the others are listed but not checked one by one |
 | **Rooms** | Partitions, inner doors, windows, walls, floors, ceilings and light. Up to 400 pieces in one home |
-| **Daily life** | Sit, lie down, watch television, use the lamps, light switches, blinds, fridge and doors ([some still need work](#known-issues)) |
+| **Daily life** | Sit, lie down, watch television, use the lamps, light switches, blinds and fridge. Push inner doors open by walking into them, or lock them ([some still need work](#known-issues)) |
 | **Rentals** | 11 kinds of tenant, rents, requests, negotiation, late payments, conflicts, the end of a lease. Four difficulty levels, and each part can be switched off |
 | **Upkeep** | Wear, incidents, repairs by hand or by a contractor, painting, larger works that raise the value |
 | **Tablet** | One app for your homes, tenants, works and money, on a tablet your character holds |
@@ -97,7 +97,7 @@ Homes, furniture and leases are kept in your story save and come back after a re
 |---|---|---|
 | **Recommended** | [`VCL-Setup.exe`](https://github.com/is2baad/Vice-Coast-Living/releases/latest/download/VCL-Setup.exe) | Installs VCL Desktop, which puts the mod in your game |
 | Portable | [`VCL-Desktop-Portable.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest/download/VCL-Desktop-Portable.zip) | The same application, with nothing to install: extract it, start `VCL.exe` |
-| Manual | [`Vice-Coast-Living-0.1.2.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest) | No application: scripts you can read, and the Studio in your browser |
+| Manual | [`Vice-Coast-Living-0.1.3.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest) | No application: scripts you can read, and the Studio in your browser |
 
 > **The two applications are not signed**, so Windows will probably warn you. Before you go on, compare the file with the SHA-256 written on the release page: `Get-FileHash .\VCL-Setup.exe` in PowerShell. If the numbers differ, delete the file. Never turn your antivirus off.
 
@@ -205,7 +205,7 @@ For a home you already own, go in once, save and close the game. The Studio then
 | `M` | The app, on the tablet |
 | `O` | The side menu: the same pages, and the furniture |
 | `E` | Go in or out, and use what is in front of you. While a door waits for you to step aside: leave it open |
-| `G` | The second choice: another channel, another colour |
+| `G` | The second choice: another channel, another colour, the lock of an inner door |
 | Backspace | Go back, or stop a work |
 | `Ctrl+Z` | Undo, in Edit mode and in the Studio |
 
@@ -248,7 +248,7 @@ The full list is in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
 
 ## What's next
 
-No dates, and no promises. What is listed here is **not** in 0.1.2.
+No dates, and no promises. What is listed here is **not** in 0.1.3.
 
 | | Status | |
 |---|---|---|

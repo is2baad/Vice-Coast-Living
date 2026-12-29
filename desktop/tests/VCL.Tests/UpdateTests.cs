@@ -11,13 +11,14 @@ namespace Vcl.Tests;
 /// <summary>GitHub as the test wants it: a list, and one file.</summary>
 sealed class FakeGitHub(string list, byte[] file) : HttpMessageHandler
 {
+    public string List = list;
     public List<string> Asked = [];
     public HttpStatusCode Code = HttpStatusCode.OK;
     public Stream? Slow;
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
     {
         Asked.Add(request.RequestUri!.ToString());
-        if (request.RequestUri.Host == "api.github.com") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(list) });
+        if (request.RequestUri.Host == "api.github.com") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(List) });
         return Task.FromResult(new HttpResponseMessage(Code) { Content = Slow is null ? new ByteArrayContent(file) : new StreamContent(Slow) });
     }
 }
@@ -56,15 +57,18 @@ static class UpdateTests
 
     sealed class Bench : IDisposable
     {
-        public readonly Scratch D = new(); public readonly FakeShell Shell = new(); public readonly AppData Data; public readonly Desk Desk; public readonly string Program, Game; public IReadOnlyList<RunningProgram> Running = [];
+        public readonly Scratch D = new(); public readonly FakeShell Shell = new(); public readonly AppData Data; public Desk Desk; public readonly string Program, Game; public IReadOnlyList<RunningProgram> Running = [];
         public Bench(HttpMessageHandler net, bool installed)
         {
             Game = InstallTests.NewGame(D); Data = new AppData(D.At("data")); Program = D.At("program");
             Put(Program, Small("0.1.1"));
             File.WriteAllText(Path.Combine(Program, installed ? "unins000.exe" : "portable.txt"), "x");
             var payload = Path.Combine(Path.GetDirectoryName(Tests.Program.Here)!, "payload");
-            Desk = new Desk(Program, payload, Data, new StudioService(Path.Combine(payload, "studio"), D.At("pages"), "https://studio.vcl.example"), Shell, "0.1.1", new Updates(null, net), () => Running, [D.Path]);
+            Open = v => Desk = new Desk(Program, payload, Data, new StudioService(Path.Combine(payload, "studio"), D.At("pages"), "https://studio.vcl.example"), Shell, v, new Updates(null, net), () => Running, [D.Path]);
+            Desk = Open("0.1.1");
         }
+        /// <summary>VCL closed and opened again, on the same data.</summary>
+        public readonly Func<string, Desk> Open;
         public JObj Ask(string name, params (string, object?)[] args) { var a = new JObj(); foreach (var (k, v) in args) a[k] = v; return Desk.Call(name, a).GetAwaiter().GetResult(); }
         public object? Do(string name, params (string, object?)[] args) { var r = Ask(name, args); Check.That(r["ok"] is true, $"{name}: {r.Get("error")}"); return r["value"]; }
         public string Refused(string name, params (string, object?)[] args) { var r = Ask(name, args); Check.That(r["ok"] is false, name + " should be refused"); return (string)r["error"]!; }
@@ -88,6 +92,31 @@ static class UpdateTests
         Check.Same("0.2.0", b.Data.Text("updates.pending"), "remembered for the next start");
         var after = O(b.Do("updates.result"));
         Check.That(after["done"] is false && after["version"] is "0.2.0" && b.Do("updates.result") is null, "an update that did not happen is said once");
+    }
+
+    [Test] static void A_new_version_is_still_told_after_a_restart()
+    {
+        var file = Encoding.UTF8.GetBytes("a setup"); var net = new FakeGitHub(List("VCL-Setup.exe", file), file);
+        using var b = new Bench(net, true);
+        b.Open("0.1.1");
+        Check.That(O(b.Do("updates.state"))["checked"] is false, "nothing is known before the first check");
+        b.Do("updates.check"); b.Open("0.1.1");
+        var s = O(b.Do("updates.state"));
+        Check.That(s["newer"] is "0.2.0" && s["ready"] is "7 bytes" && s["checked"] is true && net.Asked.Count == 1, "told again, and GitHub was not asked");
+        Check.That(b.Refused("updates.verify").Contains("Check for updates first"), "a file is never judged with a list of the disk");
+        // the list on the disk chooses nothing: it is asked again when the player presses Update
+        File.WriteAllText(b.Data.Releases, File.ReadAllText(b.Data.Releases).Replace(Sha(file), Sha([1])).Replace("0.2.0", "0.9.0")); b.Open("0.1.1");
+        Check.That(O(b.Do("updates.state"))["newer"] is "0.9.0", "the trial is right");
+        Check.That(O(b.Do("updates.start"))["version"] is "0.2.0" && net.Asked.Count == 3 && net.Asked[1].StartsWith(Updates.Address) && net.Asked[2].Contains("/v0.2.0/"), "the version and the fingerprint are those of GitHub");
+        net.List = List("VCL-Setup.exe", file, version: "0.3.0"); b.Open("0.1.1");
+        Check.That(O(b.Do("updates.start"))["version"] is "0.3.0", "a version published meanwhile is the one that is taken");
+        // up to date: it stays said for a day, then VCL no longer claims to know
+        b.Open("0.3.0");
+        Check.That(O(b.Do("updates.state")) is { } now && now["newer"] is null && now["checked"] is true, "up to date");
+        foreach (var last in (string[])["2026-01-01 10:00", "2999-01-01 10:00", "?"]) { b.Data.Set("updates.last", last); b.Open("0.3.0"); Check.That(O(b.Do("updates.state"))["checked"] is false, "no longer known: " + last); b.Open("0.1.1"); Check.That(O(b.Do("updates.state"))["newer"] is "0.3.0", "a newer version is still one: " + last); }
+        foreach (var bad in (string[])["", "{", "{}", "[1]"]) { File.WriteAllText(b.Data.Releases, bad); b.Open("0.1.1"); Check.That(O(b.Do("updates.state"))["newer"] is null, "a damaged list is nothing: " + bad); }
+        b.Do("updates.check"); b.Open("0.1.1");
+        Check.That(O(b.Do("updates.state"))["newer"] is "0.3.0", "and the next check repairs it");
     }
 
     [Test] static void Only_the_published_file_is_kept()

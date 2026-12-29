@@ -52,8 +52,8 @@ static class InstallTests
         var more = NewPackage(d, "0.0.1", ("vcl.luau", "a")); d.Write(@"package 0.0.1\scripts\lib\vcl_older.luau", "left by an older version");
         Check.That(ModInstaller.ReadPackage(more).Files.Count == 1, "a file that is not in the list is not part of the package");
         var r = m.Install(Payload);
-        Check.That(r is { Version: "0.1.2", Backup: null, Notes.Count: 0 } && r.Files > 80 && r.Written == r.Files, $"a clean installation writes everything ({r})");
-        Check.That(m.Check() is { State: ModState.Installed, Version: "0.1.2" }, "checked after the installation");
+        Check.That(r is { Version: "0.1.3", Backup: null, Notes.Count: 0 } && r.Files > 80 && r.Written == r.Files, $"a clean installation writes everything ({r})");
+        Check.That(m.Check() is { State: ModState.Installed, Version: "0.1.3" }, "checked after the installation");
         Check.Same(others, Tree(game, Others), "nothing else changed");
         var installed = Tree(game);
         r = m.Install(Payload);
@@ -121,10 +121,10 @@ static class InstallTests
         Check.That(r.Backup is not null && m.Check() is { State: ModState.Installed, Version: "0.2.0", Files: 3 }, "updated");
         Check.That(Tree(g, Mod).Split('\n').Length == 4, "the files of the former version are gone, the player's own stays");
         Check.That(r.Notes.Any(n => n.Contains("vcl_mine.luau")), "and it is named");
-        Check.That(m.Backups().SequenceEqual([r.Backup!]) && m.ReadBackup(r.Backup!) is { Version: "0.1.2", Wrong.Count: 0 }, "the former version is kept whole");
+        Check.That(m.Backups().SequenceEqual([r.Backup!]) && m.ReadBackup(r.Backup!) is { Version: "0.1.3", Wrong.Count: 0 }, "the former version is kept whole");
         File.Delete(Path.Combine(g, @"scripts\lib\vcl_mine.luau"));
         var back = m.Restore();
-        Check.That(back.Version == "0.1.2" && back.Backup is not null, "back to the former version, the newer one kept");
+        Check.That(back.Version == "0.1.3" && back.Backup is not null, "back to the former version, the newer one kept");
         Check.Same(first, Tree(g, Mod), "exactly as before the update");
         // a damaged copy is refused
         File.AppendAllText(Path.Combine(g, r.Backup!, "vcl.luau"), "x");
@@ -157,7 +157,7 @@ static class InstallTests
         int kept = m.Backups().Count;
         var r = m.Install(next);
         Check.That(m.Check() is { State: ModState.Installed, Version: "0.2.0" } && r.Notes.Any(n => n.Contains("half way")) && m.Backups().Count == kept, "finished, with no copy of the half new files");
-        Check.That(m.ReadBackup(r.Backup!).Version == "0.1.2", "the copy is the whole former version");
+        Check.That(m.ReadBackup(r.Backup!).Version == "0.1.3", "the copy is the whole former version");
         Check.That(!Directory.EnumerateFiles(g, "*.vcl-new", SearchOption.AllDirectories).Any(), "no temporary file is left");
         // and the other way: back to the former version from a half way state
         Files.BeforeMove = to => { if (Path.GetFileName(to) == "vcl_core.luau" && !to.Contains("vcl-backup")) throw new OperationCanceledException("power"); };
@@ -242,7 +242,7 @@ static class InstallTests
         Check.That(c.Code == 0, "the check of the ZIP accepts our installation: " + c.Text);
         m.Install(NewPackage(d, "0.2.0", ("vcl.luau", "new"), (@"lib\vcl_core.luau", "new core")));
         var u = Run("Install-VCL.ps1");
-        Check.That(u.Code == 0 && m.Check() is { State: ModState.Installed, Version: "0.1.2" }, "the ZIP installs over ours, and we read its record: " + u.Text);
+        Check.That(u.Code == 0 && m.Check() is { State: ModState.Installed, Version: "0.1.3" }, "the ZIP installs over ours, and we read its record: " + u.Text);
         Check.That(m.Backups().Count == 2 && m.Backups().All(b => m.ReadBackup(b).Wrong.Count == 0), "we read its copies");
         Check.That(m.Restore().Version == "0.2.0", "and restore from them");
         m.Install(Payload);

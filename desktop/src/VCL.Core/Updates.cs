@@ -59,7 +59,8 @@ public sealed partial class Updates(string? testFile = null, HttpMessageHandler?
         return found;
     }
 
-    public async Task<List<Release>> Check(CancellationToken stop = default)
+    /// <param name="keep">Gets the answer as it came, once it was read without fault. Never test data.</param>
+    public async Task<List<Release>> Check(CancellationToken stop = default, Action<byte[]>? keep = null)
     {
         try
         {
@@ -73,7 +74,10 @@ public sealed partial class Updates(string? testFile = null, HttpMessageHandler?
             if (r.StatusCode == HttpStatusCode.NotFound) return [];                                  // the project is not public yet
             if (r.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests) throw new InstallException("GitHub asks to wait a little before the next check. Try again in an hour.");
             if (!r.IsSuccessStatusCode) throw new InstallException($"GitHub did not answer as expected ({(int)r.StatusCode}). Try again later.");
-            return Read(await r.Content.ReadAsByteArrayAsync(stop));
+            var came = await r.Content.ReadAsByteArrayAsync(stop);
+            var all = Read(came);
+            keep?.Invoke(came);
+            return all;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { throw new InstallException("GitHub could not be reached. Check your connection: VCL itself works without it."); }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { throw new InstallException("The list of the releases could not be read."); }

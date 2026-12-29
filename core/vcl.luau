@@ -293,7 +293,12 @@ do
             unsteady = function() return shown() ~= nil or (remote ~= nil and remote.job ~= nil) end,
             typing = not Buildings.BUILDER,
             door_pressed = function() return travel.pressed() end,
-            door_hint = function(text, x, y, z) doorHint, doorAt = text, x and { x, y, z } or nil end,
+            door_hint = function(text, x, y, z, more) doorHint, doorAt = text, x and { x, y, z, more = more } or nil end,
+            -- Which of its inner doors are locked: kept with the home.
+            door_locks = {
+                load = function(id) return core:get_data(id, "locks") end,
+                save = function(id, text) return core:set_data(id, "locks", text) end,
+            },
             door_busy = function()
                 return busyUI() or remoteHint ~= nil or (remote ~= nil and remote.job ~= nil)
                     or (living ~= nil and (living:active() or living:switch_ahead())) or wall.active()
@@ -485,7 +490,7 @@ if okRemote and okRemoteRt then
         elseif telly.cold then if telly.cold_at then x, y, z = telly.cold_at[1], telly.cold_at[2], telly.cold_at[3] end
         elseif telly.at then x, y, z = telly.at[1], telly.at[2], telly.at[3] end
         local bar = clear and life and life.hand and life.hand:bar() or nil
-        local drawn = prompt ~= nil and prompt:frame(D, dt, { line = clear and line or nil, more = clear and (there and there[2] or line == telly.cold and telly.cold_more or line == telly.hint and telly.more) or nil, x = x, y = y, z = z,
+        local drawn = prompt ~= nil and prompt:frame(D, dt, { line = clear and line or nil, more = clear and (there and there[2] or line == doorHint and doorAt and doorAt.more or line == telly.cold and telly.cold_more or line == telly.hint and telly.more) or nil, x = x, y = y, z = z,
             share = bar and bar.share, near = clear and living and living:around() or nil })
         if clear and bar and (not drawn or not line) then life.hand:draw(D) end
         if clear and line and not drawn then UI.text(line, W / 2 - #line * 5, H - 205, { size = 18, face = "bold" }) end

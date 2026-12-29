@@ -68,8 +68,8 @@
       [button('Cancel', (e) => { e.currentTarget.disabled = true; call('updates.cancel').catch(() => {}); })], { locked: true, label: 'Getting the update', wide: true });
     updating = (v) => { bar.style.width = Math.round(v.part * 100) + '%'; text.textContent = v.text; };
     try {
-      await call('updates.start');
-      dialog([el('h2', {}, 'VCL closes now'), el('p', {}, 'It opens again by itself with version ' + u.newer + ', after a few seconds.')], [], { locked: true, label: 'VCL closes now' });
+      const got = await call('updates.start');
+      dialog([el('h2', {}, 'VCL closes now'), el('p', {}, 'It opens again by itself with version ' + got.version + ', after a few seconds.')], [], { locked: true, label: 'VCL closes now' });
       await call('updates.apply');
     } catch (e) {
       dialog([el('h2', {}, 'The update did not start'), el('p', {}, e.message)], [button('Open the release page', () => act(null, () => call('page.open', { which: 'releases' }))), button('Close', () => { close(); App.show(); }, 'main')], { label: 'The update did not start', wide: true });
@@ -232,6 +232,7 @@
       row('Your data', 'Projects, settings and copies stay in one folder of this computer.' + (s.portable ? ' This is a portable copy: it is beside the program.' : ''), button('Open the folder', () => act(null, () => call('folder.open', { which: 'data' })))))),
     el('section.section', {}, el('h2', {}, 'About'), el('div.lines', { style: 'margin-top:12px' },
       row('Vice Coast Living ' + s.version, 'Created by ' + App.AUTHOR + '. Free software, GNU GPL version 3 or later. ' + App.UNOFFICIAL, button('About and credits', () => App.go('about')), button('Requirements', () => App.go('requirements'))),
+      row('Community', 'Questions, ideas, homes to show: on Fluxer. Something does not work? The issues of GitHub keep it from being lost. Both open in your browser.', button('Report a problem', () => act(null, () => call('page.open', { which: 'issues' }))), button('Join us on Fluxer', () => act(null, () => call('page.open', { which: 'community' })))),
       row("Player's guide", 'Everything you can do in the game, in plain words. It opens in your browser and needs no connection.', button('Open the guide', () => act(null, () => call('guide.open')))),
       row('Privacy', 'No account, no statistics, nothing sent. The only connections are to GitHub: the check for updates when you ask for it or allow it, and the download when you press Update.'))));
     return page;
