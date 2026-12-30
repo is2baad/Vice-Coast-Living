@@ -116,4 +116,4 @@ function Snap.find(u, v, hu, hv, zmin, zmax, near, walls, out)
     return out
 end
 
-return Snap
+return require("vcl_memory").page("vcl_placement_snap", Snap)

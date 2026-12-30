@@ -1,5 +1,7 @@
 # Known issues and limits
 
+What concerns 0.2.0 alone is in [its own part](#version-020). The rest is true of the earlier versions too, unless a line says otherwise.
+
 ## Read this first
 
 - Tried in the game by its author on 27 and 28 December 2026, **on one computer only**: game build 1.0.2.1, mostly in trial mode (simulated bank), and on a copy of a save.
@@ -33,14 +35,16 @@
 - **New Game**: VISE does not tell mods that a new story was started from the pause menu, so the homes of the story you played before may still be yours in it. Open Settings > **I started a new game**, and confirm.
   The saves on your disk are not touched. Other mods that keep data in the save are reset too in that game. No such row in the menu: start the game again after New Game, before you save (not tried).
 
+- **VISE 1.2.1 and 1.2.2 were not tried with VCL.** With 1.2.1, a player told us of a loading screen that ends in an endless black screen. The same fault was reported to VISE, by somebody for whom 1.2.0 works: [report 655](https://github.com/letilav0/VISE/issues/655). The cause is not established. VCL Desktop can go back to 1.2.0 when you ask: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
 ## Limits
 
 - Rooms at a door are private rooms placed elsewhere in the world: you go in through a short fade or a door that opens, not by walking through a wall.
-- **Only one such room stands at a time.** Going from one home to another builds the other.
+- **Only one such room stands at a time.** Going from one home to another builds the other. In 0.2.0 this counts for homes, parkings and villas alike; only a lobby or the garage of a house can stand beside a home.
 - **All your homes share one space in the save for furniture: about 900 to 1,500 pieces in all**, depending on how varied they are. The twelve furnished homes fit together and use a little over half of it.
   When something does not fit, the app refuses it before any payment, says why, and nothing you placed is lost.
-- At most 400 pieces in one home, 24 homes at doors (furnished ones included; about 18 when all of them are let), and 3 building works at a time. VCL says so before it takes any money.
-- BuckMe has a limit (2,000,000 $ when we measured it). A home that costs more can be created, not bought.
+- At most 400 pieces kept in one home (0.2.0 shows fewer: see [below](#version-020)), 24 homes at doors (furnished ones included; about 18 when all of them are let), and 3 building works at a time. VCL says so before it takes any money.
+- BuckMe has a limit (2 000 000 $ when we measured it). In 0.1.3, a home that costs more can be created, not bought. In 0.2.0 it is paid in parts.
 - The room is not a real interior for the game: rain would fall inside. VCL keeps the sky dry while you are in, and gives the weather back when you leave.
 - Homes with windows stand above the roofs around their door, not at the height of the door.
 - 167 buildings and 240 addresses were found by computation. Most were never visited: a door can be missing or badly placed. Use "Mark as not usable" on its page.
@@ -52,13 +56,104 @@
   At a corner, a painted partition (16 cm thick) shows a strip of its end beside a thinner one: give both the same thin finish. The twelve furnished homes are drawn that way, the plan "One-bedroom apartment" of the Studio is not yet;
   a home you bought or built from an earlier version keeps its old partitions.
 - A part of a home cut off by a partition can stay dark: add a lamp there.
-- Second floors in the Studio are a preview: the game builds one level.
+- An apartment has one level. Its second floors in the Studio are a preview. Only the villas of 0.2.0 have several floors in the game.
+
+## Version 0.2.0
+
+Garages, lobbies and villas: [docs/GARAGES.md](docs/GARAGES.md), [docs/PROPERTIES.md](docs/PROPERTIES.md), [docs/VILLAS.md](docs/VILLAS.md). Played on one computer, with VISE 1.2.0, mostly with pretend money on a copy of a save, and in a shorter game with the game's own bank on another copy.
+
+**Seen working in the game**
+
+- Driving in and out, also backwards. Keeping a car, and finding it again after a restart with the same paint, rims and parts.
+- **106 cars in several garages, all the same after a restart.** They were added over about ten games, with a restart between each: 24 in the first one, then 7 to 15 more each time.
+- Convertibles, a quad, golf carts and several motorcycles kept and found again. An ambulance, an armored truck, a tow truck and a tractor refused as too big.
+- Selling a home with seven cars in it: refused with a clear message, its cars moved in one go, then sold, and no car lost.
+- A save loaded while standing in the parking, at the wheel in it, in the lift and in the lobby: no car lost, none twice, no fall. A death in the parking and one at the wheel.
+- A car damaged for real, kept, and found again with its wear. A burnt-out car made again. A car moved to another garage.
+- Tires repaired, a car washed all round and a paint given by hand, with the money taken at the last gesture. A look that was not paid goes away after a death. New rims.
+- One more place bought, with pretend money and with the game's own bank. A home let with its place, at a higher rent. "Bring it to the gate", "Bring it here" and "Bring my cars back".
+- The shared lift, the lobby, the front door, and the private lift of Ocean Drive Penthouse. A Private Lift bought from a Studio plan.
+- A parking drawn in the Studio, sent, and used in the game.
+- The entrance of each of the twelve furnished homes.
+- The villas standing, furnished floor by floor. Leaf Links Coastal Villa bought, changed by a plan, and found again after a restart. A car driven into the garage of a villa.
+- A villa paid in two parts. The money of a sale that BuckMe could not hold, collected in two times.
+- 42 to 54 pictures a second beside the cars of a parking, on that one computer. VCL used 7 to 11.5 MB of memory, 14.1 MB for a moment.
+- Version 0.1.3 updated to 0.2.0 with VCL Desktop beside other mods, and put back to 0.1.3: no other file changed.
+
+**Tested outside the game only**
+
+- More than 106 cars, the copies of the storage files, and what happens when they are lost.
+- Swapping two cars, choosing a place, naming a car. Two characters who share the garages.
+- What VCL does when the water under a street is only seen once you are in the lift or down there: it takes you back to the street and builds the parking further. A car left there without keeping it comes along.
+- Giving up a home that is partly paid. The place that comes back at the end of a lease.
+- Some garden pieces of the villas were never looked at in the game.
+
+**Experimental**
+
+- **Cars that come from other mods.** Fifteen cars of the game were changed and made again on purpose: one lost 1 part out of 109. No car that a mod adds was tried: [docs/GARAGES.md](docs/GARAGES.md#cars-from-other-mods).
+- The two villas and the three building plots of the trial mode. A house was built on two of the plots.
+- The parking of a home you create at another door. Its entrance is found by computation, and there is none when the game has no place for a car nearby.
+
+**Not tried**: garages with both characters, the game's own bank with payments in parts, a gamepad.
+
+**Not possible for now**
+
+- **Window tint.** 160 parts were tried, and none changes the windows.
+- **Swimming.** The pools of the villas are ornamental.
+- **A basement, or stairs that turn**, in a villa.
+
+**Your cars: what can still go wrong**
+
+- **A car that you did not keep can be lost**, as anywhere in the game. Press `E` on your place, then save.
+- **The own car of your character** can be kept like any other, with all its parts. The game still parks another one of it in the city. (Seen)
+- **Your cars are in your story save.** A save that is damaged, deleted, or made without VCL or with 0.1.3 no longer holds them. Keep copies.
+- **What the cars look like is kept twice in six small files**, `scripts\.data\vcl_garage_shelf_1.json` to `_6.json`. If both copies of a look are lost, that car stays but comes back plain, in its own color. Put the files back, or run `Restore-Garage.cmd`, and it finds its look again.
+- **About 20 to 25 cars fit the first evening, in all your garages together.** Save, close the game and start it again: there is room for 6 to 18 more, then for fewer each time past 100. **About 145 is the most.** VCL refuses the next one before it takes it, and nothing is lost.
+- The shape of the dents is not remembered. The rest of the damage is.
+- Neon, or a special paint, put by a trainer on a car of the game may not come back. VCL remembers it and tells you. Ride height, wheel stance, engine sound and handling set by another mod are not kept.
+- On one motorcycle, the Avarus, the game refuses one part when it is made again. No difference was seen side by side. VCL remembers the part. (Seen)
+- Studio: stairs in the middle of a room are refused, because they have glass on one side only. Put them along a wall.
+- Paved squares are smaller than before: in a villa plan made earlier, squares 5 m apart no longer touch. Move them closer in VCL Studio.
+- **Do not keep the same car in VCL and in another garage mod**: it may appear twice.
+- Jason's and Lucia's own cars: if the game does not mark one as personal, VCL cannot tell it from any other car.
+- **A car you did not keep can still be lost.** Stop on a place of yours, press `E`, then save.
+- Two cars with the same model, plate and parts cannot be told apart.
+- Where there is water all round a building, its parking is for you on foot only.
+
+**Garages**
+
+- Not every car takes other rims or every color. VCL says so, and you pay nothing.
+- The signs over the places are seen through walls and pillars. The garage door of a house does not move when seen from the street.
+- "Bring it to the gate" works only for a car of the garage you are in.
+- The name you give a car goes with its model and its plate: sold and bought again, it has the same name. A car of another mod is called "Modded car" until you name it.
+- The Private Workshop Bay exists in four homes: Downtown Loft, Coral Bay Villa, Bayside Tower Residence and Ocean Drive Penthouse. The other ready-made garages have no room for it.
+- Places, stations, equipment and a Private Lift go with the home when you sell. They are not paid back. A home that has some cannot move to another door.
+- A Private Lift needs a home that is one rectangular room, in a building with a VCL parking. A villa cannot have one.
+
+**Homes and villas**
+
+- **Memory**: VCL uses 60 to 80 % of the memory VISE gives one script (16 MB). If `vise.log` says "memory budget exceeded", close the game and give it more, up to 32 MB: see [Troubleshooting](TROUBLESHOOTING.md).
+- **The game has 400 lines for what mods and missions make, all together**, and it stops when they are full (measured in the game, version 1.0.2.1). VCL keeps to 300, your cars counted. Another mod that makes many objects or cars takes from the same 400. With more than about 34 of your cars out at once, a car may wait, or the last pieces of a very full home may be missing: put some cars back on their places.
+- **A home stands with 266 objects at most**, everything counted: its walls, doors, switches, blinds, and the garden of a villa. What is left is for your furniture. The Furnishing page shows "Pieces n / limit", and a full home says so before you pay.
+  Pieces above the limit are kept in your save and not shown. Large homes bought furnished before this version may have a few of those. A home you buy now has room for at least 15 more.
+- Beside a lobby or the garage of a house, some furniture of a very full home waits until you are inside.
+- **BuckMe holds 2 000 000 $ at most.** A home that costs more is paid in parts, three homes at the same time at most. When BuckMe is full, the rest of a sale waits in VCL: collect it at the top of the VCL menu. It does not go to BuckMe by itself.
+- A villa goes away while you are in another home or in a parking, and comes back after. If the ground does not fit when you arrive, it is not built.
+- **A car left where a villa is built keeps the wall there from standing**, and the front door of the villa stays shut until you move the car. VCL says so.
+- A plan for a villa holds at most 250 objects: a large house cannot have every floor furnished. What the works take down is not paid back.
+- Five plans at most for each villa, and about six large ones in all. A floor with nothing under it, or a pool under the house, is not refused.
+- The plans of your villas are in `vcl.json`, one file for all your saves. If a plan is no longer there, the house stands as it was sold: send the same plan again and it comes back without a new bill.
+
+**Versions**
+
+- **Going back to 0.1.3**: a game that you save with 0.1.3 no longer holds the cars of your garages. Keep a save made with 0.2.0 first: [docs/UPGRADING.md](docs/UPGRADING.md#go-back-to-013). (Read in the code, not tried)
+- A test version of 0.2.0 older than the published one does not show the garages of a save made with this one. It writes nothing over them.
 
 ## Conflicts
 
 - Keys `M` and `O` are fixed. Another script may use them.
-- The launcher also gives `E` and `G` to the game (`bindings.ini`: `E` is the right of a pad's cross, `G` the quick throw). Press `E` shortly: held, it may open a menu of the game. Put grenades away before you use `G` in a home (read in the launcher's file, not tried).
-- VISE lets all scripts together keep 16 named blocks in a save. VCL uses 13.
+- The game may receive `E` and `G` too, whatever VCL does with them. Press `E` shortly: held, it may open a menu of the game. Put grenades away before you use `G` in a home (not tried).
+- VISE lets all scripts together keep 16 named blocks in a save. VCL 0.1.3 uses 13. **VCL 0.2.0 can use all 16**: another mod that also keeps data in the save may then find no room.
 - Another script that moves the player, the camera or the doors at the same place can interfere.
 
 ## Studio

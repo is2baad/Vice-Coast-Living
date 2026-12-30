@@ -23,7 +23,7 @@ function open(doc, more) {
   vm.createContext(box);
   for (const f of ['lib/three.min.js', 'js/finishes-data.js', 'js/vcl-project.js', 'js/lighting.js', 'js/build.js', 'js/shapes.js', 'js/meshes.js', 'js/gizmo.js', 'js/edit.js', 'js/view3d.js']) if (fs.existsSync(path.join(JS, f))) vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), box, { filename: f });
   const T = box.THREE, dom = node();
-  T.WebGLRenderer = function () { return { domElement: dom, shadowMap: {}, setPixelRatio() {}, setSize() {}, render(scene, camera) { scene.updateMatrixWorld(); shot.n = (shot.n || 0) + 1; shot.scene = scene; shot.camera = camera; } }; };
+  T.WebGLRenderer = function () { return { domElement: dom, shadowMap: {}, setPixelRatio() {}, setSize() {}, render(scene, camera) { const m = this.shadowMap; if (m.autoUpdate !== false || m.needsUpdate) shot.shades = (shot.shades || 0) + 1; m.needsUpdate = false; scene.updateMatrixWorld(); shot.n = (shot.n || 0) + 1; shot.scene = scene; shot.camera = camera; } }; };
   const P = box.VCLProject || box.VCL || Object.values(box).find((v) => v && v.expand && v.blank);
   const d = P.expand(doc(P)), hidden = new Set(), clicks = [];
   const api = Object.assign({ getDoc: () => d, defOf: (m) => DEFS[m] || null, currentFloor: () => d.floors[0], isSelected: () => false, isWallSelected: () => false, isHidden: (id) => hidden.has(id), look: () => ({ walls: '#ffffff', floor: '#202020', ceiling: '#eeeeee', light: '#ffeecc' }), wallColour: () => '#ffffff', clicked: (at) => clicks.push(at) }, more || {});
@@ -54,6 +54,29 @@ test('at rest: a home nobody touches is drawn about once a second, and at once w
   o.view.look('top'); assert.ok(during(10) === 10, 'every picture of a glide'); o.run(200);
   o.view.film((now) => ({ eye: [now / 1000, -9, 2], look: [0, 0, 1], fov: 50 })); assert.ok(during(20) === 20, 'every picture of the presentation');
   o.view.film(() => null); o.run(10); assert.ok(during(100) <= 6, 'and at rest after it');
+});
+
+test('the shadow of the sun: drawn again when something moved or a wall came or went, not at every picture of a turn', () => {
+  const o = open(room); o.view.show('air'); o.view.options({ walls: 'all' }); o.run(30);
+  const during = (n) => { const was = o.shot.shades || 0; o.run(n); return (o.shot.shades || 0) - was; };
+  const turn = (n) => { let c = 0, m = o.shot.n; o.dom.fire('pointerdown', { clientX: 500 }); for (let i = 1; i <= n; i++) { o.dom.fire('pointermove', { clientX: 500 + i * 8 }); c += during(1); } o.dom.fire('pointerup', { clientX: 500 + n * 8 }); assert.equal(o.shot.n - m, n, 'every picture is drawn'); return c; };
+  assert.ok(turn(40) <= 3, 'two seconds of turning, 40 pictures');
+  o.view.follow(); assert.equal(during(1), 1, 'a piece was moved');
+  o.view.refresh(); assert.equal(during(1), 1, 'the home was changed');
+  o.view.selection(); assert.equal(during(1), 1, 'another choice');
+  o.view.options({ walls: 'auto' }); o.run(30); const seen = () => sides(o).map(o.shown).join(); let was = seen(), late = 0, changes = 0;
+  o.dom.fire('pointerdown', { clientX: 500 }); for (let i = 1; i <= 120; i++) { o.dom.fire('pointermove', { clientX: 500 + i * 8 }); const c = during(1); if (seen() !== was) { was = seen(); changes++; if (!c) late++; } } o.dom.fire('pointerup', { clientX: 1460 });
+  assert.ok(changes >= 2, 'walls came and went'); assert.equal(late, 0, 'their shadow with them, in the same picture');
+});
+
+test('a private lift: its doorway stands against its wall, on the side of the room', () => {
+  for (const [lift, x, y] of [['b1.00', 1, 5.94], ['f-2.50', -2.5, 0.06], ['l3.00', -3.94, 3], ['r2.00', 3.94, 2]]) {
+    const o = open((P) => Object.assign(P.blank('free', 'T', 8, 6, 2.8), { lift })); o.view.show('air'); o.run(2);
+    const list = o.all((n) => n.userData.lift === true); assert.equal(list.length, 1, lift);
+    const at = new o.T.Vector3().setFromMatrixPosition(list[0].matrixWorld); near(at.x, x, 0.01, lift); near(-at.z, y, 0.01, lift);
+    const wide = new o.T.Box3().setFromObject(list[0]).getSize(new o.T.Vector3()); assert.ok(lift[0] === 'l' || lift[0] === 'r' ? wide.z > 2 && wide.x < 0.3 : wide.x > 2 && wide.z < 0.3, 'along its wall ' + lift);
+  }
+  const o = open(room); o.view.show('air'); o.run(2); assert.equal(o.all((n) => n.userData.lift === true).length, 0);
 });
 
 test('walls: those between the eye and the room are taken away as one turns, all of them, or none', () => {

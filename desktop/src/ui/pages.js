@@ -10,25 +10,26 @@
   // ---- installing, step by step ---------------------------------------------------------------------------------------------
   const steps = (n) => el('div.steps', { 'aria-label': 'Step ' + n + ' of 4' }, [1, 2, 3, 4].map((i) => el('i' + (i <= n ? '.on' : ''))));
   async function guide() {
-    const found = [];
+    const found = [], bare = [];
     const s = App.state.game ? App.state : await App.refresh();
     if (s.game) return ready();
     const list = el('div'), next = button('Continue', null, 'main');
     let chosen = null;
     next.disabled = true;
-    const choose = (path) => { chosen = path; next.disabled = false; list.replaceChildren(...found.map((p) => el('button.pick' + (p === chosen ? '.is' : ''), { onclick: () => choose(p) }, icon('folder'), el('span', {}, p)))); };
-    next.addEventListener('click', () => act(next, async () => { App.state = await call('game.use', { path: chosen }); ready(); }));
-    dialog([steps(1), el('h2', {}, 'Where is your game?'), el('p', {}, 'The folder that holds VISE, the script extender VCL runs on. VCL only looks for it, and writes nothing yet.'), list],
-      [el('button.plain.left', { onclick: later }, 'Use the Studio only'), button('Choose a folder', (e) => act(e.currentTarget, async () => { const st = await call('game.pick'); if (st) { App.state = st; ready(); } })), next], { label: 'Where is your game?', wide: true });
+    const choose = (path) => { chosen = path; next.disabled = false; list.replaceChildren(...found.map((p) => el('button.pick' + (p === chosen ? '.is' : ''), { onclick: () => choose(p) }, icon('folder'), el('span', {}, p, bare.includes(p) ? el('span.soft.small', {}, ' (VISE is not there yet)') : null)))); };
+    next.addEventListener('click', () => act(next, async () => { try { if (await App.settle(await call('game.use', { path: chosen }))) ready(); else guide(); } catch (e) { App.folderRefused(e, guide); } }));
+    dialog([steps(1), el('h2', {}, 'Where is your game?'), el('p', {}, 'The folder of the program that you start to play. VCL runs on VISE, a script extender that is in that folder: if it is not there yet, the next page can install it. Nothing is written now.'), list],
+      [el('button.plain.left', { onclick: later }, 'Use the Studio only'), button('Choose a folder', (e) => act(e.currentTarget, () => App.pickGame(ready))), next], { label: 'Where is your game?', wide: true });
     list.append(el('p.soft', {}, 'Looking on your disks…'));
-    try { found.push(...(await call('game.find'))); } catch (e) { /* the choice by hand is there */ }
+    try { found.push(...(await call('game.find'))); if (!found.length) { bare.push(...(await call('game.launchers'))); found.push(...bare); } } catch (e) { /* the choice by hand is there */ }
     if (!list.isConnected) return;
-    if (found.length === 1) choose(found[0]); else if (found.length) choose(null), (next.disabled = true); else list.replaceChildren(note('VISE was not found in the usual places. Choose the folder of your game, or install VISE first from its own page.'), el('p', {}, el('button.link', { onclick: () => act(null, () => call('page.open', { which: 'vise-releases' })) }, 'Official releases of VISE')));
+    if (found.length === 1) choose(found[0]); else if (found.length) choose(null), (next.disabled = true); else list.replaceChildren(note('No game was found in the usual places. Choose the folder of the program that you start to play. VCL checks it, and can install VISE there.'), el('p', {}, el('button.link', { onclick: () => act(null, () => call('page.open', { which: 'vise-releases' })) }, 'Official releases of VISE')));
   }
   async function later() { close(); await App.set('welcome.done', true); App.show(); }
 
   async function ready() {
-    const s = App.state, g = s.game, m = s.mod, bad = g.viseState === 'tooold' || g.viseState === 'missing';
+    const s = App.state, g = s.game, m = s.mod, bad = g.viseBad;
+    if (bad || g.viseCut) return App.vise(ready);
     const again = m.state !== 'notinstalled', rows = [
       'The files of VCL ' + s.packaged + ' go in the "scripts" folder of the game. Nothing else is replaced: not the game, not VISE, not your other mods.',
       again ? 'The version that is there is copied first, with what VCL keeps. Backups can bring it back.' : 'Your saves are not touched.',
@@ -37,6 +38,8 @@
     start.disabled = bad || g.running === true;
     const box = [steps(2), el('h2', {}, again ? 'Ready to put VCL ' + s.packaged + ' in place' : 'Ready to install'), el('p', {}, g.path), el('ul', {}, rows.map((t) => el('li', {}, t)))];
     if (g.viseState !== 'fine') box.push(note(g.vise, 'warn'));
+    if (g.viseUpdate) box.push(note([g.noGarages ? g.vise + '. ' : g.vise + ' is enough for VCL ' + s.packaged + '. ', el('button.link', { onclick: () => App.vise(ready) }, 'Look at VISE ' + g.viseUpdate)]));
+    if (g.viseDown) box.push(note(['If the game stays on a black screen with this VISE, you can go back. ', el('button.link', { onclick: () => App.vise(ready) }, 'Look at VISE ' + g.viseDown)]));
     if (m.newer) box.push(note('The game has VCL ' + m.version + ', newer than this copy of VCL Desktop. Going back can lose what the newer version keeps in your saves.', 'warn'));
     if (g.running === true) box.push(note('The game is running. Close it, then continue.', 'warn'));
     dialog(box, [el('button.plain.left', { onclick: () => { close(); } }, 'Not now'), g.running === true ? button('Look again', async () => { await App.refresh(); ready(); }) : null, start], { label: 'Ready', wide: true });
@@ -92,8 +95,9 @@
   }
   function gameFact() {
     const g = App.state.game, lost = App.state.lost;
-    if (!g) return el('div.fact', {}, icon('game'), el('h3', {}, 'Your game'), el('p', {}, lost ? 'The folder ' + lost + ' is not there any more, or has no VISE.' : 'No folder chosen.'), el('div.act', {}, button('Choose the folder', () => act(null, async () => { if (await call('game.pick')) App.show(); }))));
-    return el('div.fact', {}, icon('game'), el('h3', {}, el('span.dot.' + (g.running === null ? 'note' : g.running ? 'note' : 'good')), g.running === null ? 'Game state unknown' : g.running ? 'Game running' : 'Game closed'), el('p', {}, g.vise + (g.linked ? '. Linked with the Studio.' : '. Start the game once to link the Studio.')), el('div.act', {}, button('Open game folder', () => act(null, () => call('folder.open', { which: 'game' })))));
+    if (!g) return el('div.fact', {}, icon('game'), el('h3', {}, 'Your game'), el('p', {}, lost ? 'The folder ' + lost + ' is not there any more, or has no VISE.' : 'No folder chosen.'), el('div.act', {}, button('Choose the folder', () => App.pickGame(() => App.show()))));
+    if (g.viseBad || g.viseCut) return el('div.fact', {}, icon('game'), el('h3', {}, el('span.dot.bad'), g.viseCut ? 'VISE is switched off' : 'VISE is needed'), el('p', {}, g.viseCut ? 'A change of VISE was stopped half way. Mods do not start for now.' : g.vise + ' VCL runs on it.'), el('div.act', {}, button(g.viseCut ? 'See what to do' : 'Look at VISE', () => App.vise(), 'main')));
+    return el('div.fact', {}, icon('game'), el('h3', {}, el('span.dot.' + (g.running === null ? 'note' : g.running ? 'note' : 'good')), g.running === null ? 'Game state unknown' : g.running ? 'Game running' : 'Game closed'), el('p', {}, g.vise + (g.linked ? '. Linked with the Studio.' : '. Start the game once to link the Studio.')), el('div.act', {}, button('Open game folder', () => act(null, () => call('folder.open', { which: 'game' }))), g.viseUpdate ? button('VISE ' + g.viseUpdate, () => App.vise()) : g.viseDown ? button('Black screen?', () => App.vise()) : null));
   }
   function backupFact() {
     const b = App.state.backup, g = App.state.game;
@@ -140,7 +144,7 @@
   };
 
   // ---- backups ---------------------------------------------------------------------------------------------------------------------------------
-  const REASONS = { manual: 'Made by you', 'before-update': 'Before an update', 'before-repair': 'Before a repair', 'before-restore': 'Before a restore' };
+  const REASONS = { manual: 'Made by you', 'before-vise': 'Before VISE was changed', 'before-update': 'Before an update', 'before-repair': 'Before a repair', 'before-restore': 'Before a restore' };
   function stampOf(name) { const m = /(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(name); return m ? when(new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])) : name; }
   pages.backups = async () => {
     const l = await call('backups.list'), s = App.state, line = (title, text, ...acts) => el('div.line', {}, el('div.grow', {}, el('h3', {}, title), el('p', {}, text)), el('div.acts', {}, acts));
@@ -223,7 +227,9 @@
     keep.value = String([5, 10, 20, 50].includes(s.settings['backups.keep']) ? s.settings['backups.keep'] : 10);
     const page = el('div.wrap', {}, el('div.top', {}, el('div', {}, el('h1', {}, 'Settings'))));
     page.append(el('section', {}, el('h2', {}, 'Game'), el('div.lines', { style: 'margin-top:12px' },
-      row('Game folder', s.game ? s.game.path : s.lost ? s.lost + ' (not found)' : 'Not chosen. The Studio works without it.', s.game || s.lost ? button('Forget', () => act(null, async () => { await call('game.forget'); App.show(); }), 'plain') : null, button(s.game ? 'Change' : 'Choose', pick('game.pick'))),
+      row('Game folder', s.game ? s.game.path : s.lost ? s.lost + ' (not found)' : 'Not chosen. The Studio works without it.', s.game || s.lost ? button('Forget', () => act(null, async () => { await call('game.forget'); App.show(); }), 'plain') : null, button(s.game ? 'Change' : 'Choose', () => App.pickGame(() => App.show()))),
+      s.game ? row('VISE in the game', s.game.vise + (s.game.viseUpdate ? '. VISE ' + s.game.viseUpdate + ' can be installed from here.' : s.game.viseDown ? ' You can go back to VISE ' + s.game.viseDown + ' from here.' : ''), button('Look at VISE', () => App.vise(), s.game.viseBad ? 'main' : '')) : null,
+      s.game && !s.game.viseBad ? row('Memory for mods', 'How much memory VISE lets each script use. More gives VCL room to spare.', button('Look at memory', () => App.memory())) : null,
       row('Folder of your story saves', s.saves || 'Not chosen. VCL never guesses it: with it, your saves are part of each copy.', s.saves ? button('Forget', () => act(null, async () => { await call('saves.forget'); App.show(); }), 'plain') : null, button(s.saves ? 'Change' : 'Choose', pick('saves.pick'))),
       s.game ? row('VCL in the game', s.mod.state === 'installed' ? 'Version ' + s.mod.version : s.mod.state === 'notinstalled' ? 'Not installed' : 'Needs a repair', s.mod.state !== 'notinstalled' ? button('Remove', removeMod, 'bad') : null, button(s.mod.state === 'notinstalled' ? 'Install' : s.mod.update ? 'Update' : 'Repair', guide)) : null)),
     el('section.section', {}, el('h2', {}, 'VCL Desktop'), el('div.lines', { style: 'margin-top:12px' },
@@ -234,7 +240,7 @@
       row('Vice Coast Living ' + s.version, 'Created by ' + App.AUTHOR + '. Free software, GNU GPL version 3 or later. ' + App.UNOFFICIAL, button('About and credits', () => App.go('about')), button('Requirements', () => App.go('requirements'))),
       row('Community', 'Questions, ideas, homes to show: on Fluxer. Something does not work? The issues of GitHub keep it from being lost. Both open in your browser.', button('Report a problem', () => act(null, () => call('page.open', { which: 'issues' }))), button('Join us on Fluxer', () => act(null, () => call('page.open', { which: 'community' })))),
       row("Player's guide", 'Everything you can do in the game, in plain words. It opens in your browser and needs no connection.', button('Open the guide', () => act(null, () => call('guide.open')))),
-      row('Privacy', 'No account, no statistics, nothing sent. The only connections are to GitHub: the check for updates when you ask for it or allow it, and the download when you press Update.'))));
+      row('Privacy', 'No account, no statistics, nothing sent. The only connections are to GitHub: the check for updates when you ask for it or allow it, the download when you press Update, and the page of VISE when you press Install VISE or ask for its newest version.'))));
     return page;
   };
   async function removeMod() {
@@ -253,7 +259,7 @@
     const all = await call('diagnostics.run'), bad = all.filter((f) => f.state === 'bad').length, notes = all.filter((f) => f.state === 'note').length, s = App.state;
     const page = el('div.wrap', {}, el('div.top', {}, el('div', {}, el('h1', {}, 'Diagnostics'), el('p', {}, 'What VCL needs, and how it is. Looking changes nothing.')), el('div.acts', {}, button('Open logs', () => act(null, () => call('folder.open', { which: 'logs' })), '', 'folder'), button('Export support report', report, '', 'file'), button('Run again', () => App.show(), 'main', 'again'))));
     page.append(el('div.state', {}, el('div.ring' + (bad ? '.bad' : notes ? '.note' : ''), {}, icon(bad || notes ? 'warn' : 'good')), el('div', {}, el('h2', {}, bad ? plural(bad, 'problem') + ' to look at' : notes ? 'It works, with ' + plural(notes, 'remark') : 'Everything is in order'), el('p', {}, 'Looked at ' + all.length + ' things.')), s.game && s.mod.state !== 'notinstalled' ? button('Repair installation', guide, all.some((f) => f.id === 'mod' && f.state === 'bad') ? 'main' : '') : el('span')));
-    page.append(el('div.lines', { style: 'margin-top:18px' }, all.map((f) => el('div.line', {}, el('span.dot.' + f.state, { role: 'img', 'aria-label': { good: 'Good', note: 'Remark', bad: 'Problem' }[f.state] }), el('div.grow.sel', {}, el('h3', {}, f.name), el('p', {}, f.text + (f.help ? ' ' + f.help : ''))), f.id === 'vise' && f.state === 'bad' ? el('div.acts', {}, button('Page of VISE', () => act(null, () => call('page.open', { which: 'vise' })))) : null))));
+    page.append(el('div.lines', { style: 'margin-top:18px' }, all.map((f) => el('div.line', {}, el('span.dot.' + f.state, { role: 'img', 'aria-label': { good: 'Good', note: 'Remark', bad: 'Problem' }[f.state] }), el('div.grow.sel', {}, el('h3', {}, f.name), el('p', {}, f.text + (f.help ? ' ' + f.help : ''))), f.id === 'memory' && f.state !== 'good' ? el('div.acts', {}, button('Look at memory', () => App.memory(), f.state === 'bad' ? 'main' : '')) : f.id === 'vise' && f.state === 'bad' ? el('div.acts', {}, button('Page of VISE', () => act(null, () => call('page.open', { which: 'vise' }))), button('Look at VISE', () => App.vise(), 'main')) : null))));
     return page;
   };
   async function report() {
@@ -292,7 +298,7 @@
     const needs = await call('requirements').catch(() => []), short = needs.filter((r) => /^(missing|old)$/.test(r.state));
     if (App.page !== 'home' || !document.getElementById('layer').hidden) return;
     dialog([el('h2', {}, 'Welcome to Vice Coast Living'), el('p', {}, 'Draw homes in the Studio, then live in them in Vice City. How do you want to begin?'),
-      el('button.pick', { onclick: () => guide() }, icon('game'), el('div', {}, el('b', {}, 'With my game'), el('p.soft.small', { style: 'margin:0' }, 'Finds the game, checks VISE and installs VCL ' + App.state.packaged + '. Everything can be undone.'))),
+      el('button.pick', { onclick: () => guide() }, icon('game'), el('div', {}, el('b', {}, 'With my game'), el('p.soft.small', { style: 'margin:0' }, 'Finds the game, checks VISE, installs it if you want, and installs VCL ' + App.state.packaged + '. Everything can be undone.'))),
       el('button.pick', { onclick: later }, icon('studio'), el('div', {}, el('b', {}, 'With the Studio only'), el('p.soft.small', { style: 'margin:0' }, 'No game needed. It can be linked later, from the home page.'))),
       short.length ? el('div.short', {}, el('h3', {}, 'To play with VCL in the game, you still need'), short.map(App.requirement), el('p.soft.small', {}, 'The Studio works without them.')) : null, el('div', { style: 'height:20px' })], [], { label: 'Welcome', wide: short.length > 0 });
   }

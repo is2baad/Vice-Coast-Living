@@ -17,6 +17,7 @@ studio/storage-path.txt
 *.log
 vcl.json
 vcl.json.before-*
+vcl_garage_shelf_*.json
 # The package made by tools/build_package.py
 dist/
 # never a file of a game

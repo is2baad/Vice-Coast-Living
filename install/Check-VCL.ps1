@@ -6,6 +6,7 @@ param([string]$Target = '')
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath "$PSScriptRoot\VCL-Common.ps1")) { Write-Host 'Some files are missing next to this script. Extract the whole archive, then start again.'; exit 1 }
 . "$PSScriptRoot\VCL-Common.ps1"
+trap { Write-Surprise $_; exit 1 }
 $script:todo = 0
 function Good([string]$s) { Write-Host "  ok      $s" }
 function Note([string]$s) { Write-Host "  note    $s" }
@@ -23,21 +24,23 @@ $v = Test-Vise (Get-Vise $game)
 if (-not $v.ok) { Bad ($v.text + ' Update VISE.') } elseif ($v.fine) { Good $v.text } else { Note $v.text }
 
 Write-Host ''; Write-Host 'Files of VCL'
-$record = Read-Json "$game\$Record"; $files = if ($record) { Read-Files $record.files } else { @{} }
+foreach ($f in $Record, $Journal) { if (Test-Path -LiteralPath "$game\$f" -PathType Leaf) { [IO.File]::Open("$game\$f", 'Open', 'Read', 'ReadWrite, Delete').Dispose() } }     # held, it would read as if VCL were not there
+$recordPath = "$game\$Record"; $record = Read-Json $recordPath; $files = if ($record) { Read-Files $record.files } else { @{} }
 if (Test-Path -LiteralPath "$game\$Journal") { Bad 'An installation was stopped half way: VCL does not start. Do not save the game in that state. Run Install-VCL.cmd again, or Restore-VCL.cmd to go back.' }
 if ($files.Count) {
-    $missing = @(); $changed = @()
-    foreach ($n in $files.Keys) { $p = "$scripts\$n"; if (-not (Test-Path -LiteralPath $p)) { $missing += $n } elseif ((Get-Hash $p) -ne $files[$n]) { $changed += $n } }
+    $missing = @(); $changed = @(); $held = @()
+    foreach ($n in $files.Keys) { $p = "$scripts\$n"; if (-not (Test-Path -LiteralPath $p)) { $missing += $n } else { try { if ((Get-Hash $p) -ne $files[$n]) { $changed += $n } } catch { $held += $n } } }
+    if ($held.Count) { Bad ("$($held.Count) file(s) could not be read, another program uses them: " + ((Few $held) -join ' ') + '. Close that program, then check again.') }
     if ($missing.Count) { Bad ("$($missing.Count) file(s) missing: " + ((Few $missing) -join ' ') + '. Run Install-VCL.cmd again.') }
     if ($changed.Count) { Bad ("$($changed.Count) file(s) changed since the installation: " + ((Few $changed) -join ' ') + '. If it was not you, run Install-VCL.cmd again.') }
-    if (-not $missing.Count -and -not $changed.Count) { Good "VCL $($record.version), $($files.Count) files, all as installed." }
+    if (-not $missing.Count -and -not $changed.Count -and -not $held.Count) { Good "VCL $($record.version), $($files.Count) files, all as installed." }
     $extra = @(Get-ChildItem -LiteralPath "$scripts\lib" -File -Filter 'vcl_*.luau' | Where-Object { -not $files.ContainsKey("lib\$($_.Name)") } | ForEach-Object { $_.Name })
     if ($extra.Count) { Note ('Not part of this version, in scripts\lib: ' + ((Few $extra) -join ' ')) }
     $here = Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION'
     if (Test-Path -LiteralPath $here) { $mine = ([IO.File]::ReadAllText($here)).Trim(); if ($mine -ne [string]$record.version) { Note "This folder holds VCL $mine, the game has $($record.version)." } }
 } elseif (Test-Path -LiteralPath "$scripts\vcl.luau") { Note 'VCL is there, but not from the installer: its files cannot be compared.' }
 else { Bad 'VCL is not installed here. Run Install-VCL.cmd.' }
-$wrong = @(Get-ChildItem -LiteralPath $scripts -File -Filter 'vcl_*.luau' | Where-Object { $_.Name -ne 'vcl.luau' } | ForEach-Object { $_.Name })
+$wrong = @(Get-ChildItem -LiteralPath $scripts -File -Filter 'vcl_*.luau' | Where-Object { $_.Name -notmatch '^(vcl|vcl_garage_shelf_[1-9])\.luau$' } | ForEach-Object { $_.Name })
 if ($wrong.Count) { Bad ('In the wrong folder: ' + ((Few $wrong) -join ' ') + '. These files belong in scripts\lib, not directly in scripts.') }
 
 Write-Host ''; Write-Host 'What VCL keeps (scripts\.data\vcl.json: settings, homes made at doors, exchange with the Studio)'
@@ -62,6 +65,14 @@ else {
     }
 }
 
+$looks = 0; $size = 0
+foreach ($f in @(Find-Kept $game | Where-Object { $_ -ne $data })) {
+    $name = Split-Path $f -Leaf; $of = Read-Json $f
+    if ($null -eq $of) { Bad "$name (looks of the cars in your garages) is damaged. Its other copy is used. Close the game, then run Restore-Garage.cmd." }
+    else { $size += (Get-Item -LiteralPath $f -Force).Length; $looks += @($of.PSObject.Properties | Where-Object { $_.Name -cmatch '^c1\.' }).Count }
+}
+if ($size) { Good ('The looks of the cars in your garages: {0} copies, {1} KB of {2}.' -f $looks, [Math]::Ceiling($size / 1024), (64 * @($files.Keys | Where-Object { $_ -like 'vcl_garage_shelf_*' }).Count)) }
+
 Write-Host ''; Write-Host 'The last start of the game (vise.log)'
 $log = "$game\vise.log"
 if (-not (Test-Path -LiteralPath $log -PathType Leaf)) { Note 'There is no log: the game was not started with VISE yet, or VISE writes it elsewhere.' }
@@ -80,7 +91,9 @@ else {
     } finally { $r.Dispose() }
     Good ('Written on {0:yyyy-MM-dd HH:mm}.' -f (Get-Item -LiteralPath $log).LastWriteTime)
     if (-not $image) { Bad 'VISE did not recognise this version of the game ("matched target image" is not in its log). See the instructions of VISE.' }
-    if ($ready) { Good 'VCL started.' } elseif ($image) { Bad 'VCL did not start (no line VCL|CORE|READY). Run Install-VCL.cmd again, then start the game and load a save.' }
+    $since = (Test-Path -LiteralPath $recordPath) -and (Get-Item -LiteralPath $log).LastWriteTimeUtc -lt (Get-Item -LiteralPath $recordPath).LastWriteTimeUtc
+    if ($since) { Note 'The game was not started since VCL was installed: these lines are about the time before. Start it, load a save, then check again.' }
+    if ($ready) { Good 'VCL started.' } elseif ($image -and -not $since) { Bad 'VCL did not start (no line VCL|CORE|READY). Run Install-VCL.cmd again, then start the game and load a save.' }
     if ($unread) { Bad 'VCL could not write what it keeps (VCL|KEPT|UNREADABLE). See TROUBLESHOOTING.md, "vcl.json is damaged".' }
     if ($bad.Count) { Note "$($bad.Count) different error line(s). Please add them to a report:"; $bad.Keys | Sort-Object | Select-Object -First 5 | ForEach-Object { Write-Host "            $_" } }
     if ($heap) { Note "The memory VISE gives to a script was almost full $heap time(s) (the log does not say which script)." }

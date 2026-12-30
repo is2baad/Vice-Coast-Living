@@ -13,7 +13,7 @@
 -- Common subset of Luau and Lua 5.1.
 
 local G = require("vcl_geometry")
-local Project = require("vcl_project")
+local Project = require("vcl_memory").spare("vcl_project")
 local Pack = require("vcl_pack")
 
 local Link = {}
@@ -57,29 +57,51 @@ end
 -- o.owned(id) (optional): is this home still his?  o.pieces (optional): instead of Link.PIECES.
 -- Returns the number of items written, or nil and a code.
 function Link.export(o)
-    local zones = {}
-    for i, z in ipairs(o.zones or {}) do
-        zones[i] = { kind = z.kind or "interior",
-            x = z.x, y = z.y, hx = z.hx, hy = z.hy, heading = z.heading, zmin = z.zmin, zmax = z.zmax }
+    local step, done, n, code = Link.steps(o), nil, nil, nil
+    repeat done, n, code = step() until done
+    if n then return n end
+    return nil, code
+end
+-- The same in three steps, for who has other things to do in a tick: the project, the file, the reading back. Each call does one ; it
+-- answers false, or true and what Link.export answers.
+function Link.steps(o)
+    local p, wrote = nil, false
+    local function build()
+        local zones = {}
+        for i, z in ipairs(o.zones or {}) do
+            zones[i] = { kind = z.kind or "interior",
+                x = z.x, y = z.y, hx = z.hx, hy = z.hy, heading = z.heading, zmin = z.zmin, zmax = z.zmax }
+        end
+        p = Project.build({ id = o.id, name = o.name, frame = o.frame, zones = zones, items = o.interiors:list(o.id),
+            levels = o.levels, natives = o.natives, meta = { app = "VCL Interiors", place = o.place, extra = o.extra },
+            walls = o.architect and o.architect:walls(o.id) or nil, finish = o.finish, lift = o.lift })
     end
-    local p = Project.build({ id = o.id, name = o.name, frame = o.frame, zones = zones, items = o.interiors:list(o.id),
-        levels = o.levels, natives = o.natives, meta = { app = "VCL Interiors", place = o.place },
-        walls = o.architect and o.architect:walls(o.id) or nil, finish = o.finish })
-    local box = o.exchange.read()
-    if type(box) ~= "table" then box = {} end
-    if type(box.outbox) ~= "table" then box.outbox = {} end
-    box.outbox[o.id] = p
-    local most = o.pieces or Link.PIECES
-    trim(box, o.id, o.owned, most)
-    while not o.exchange.write(box) do
-        most = most / 2
-        if most < Link.PIECES_LEAST or trim(box, o.id, o.owned, most) == 0 and most <= #p.items then return nil, "write_failed" end
+    local function write()
+        local box = o.exchange.read()
+        if type(box) ~= "table" then box = {} end
+        if type(box.outbox) ~= "table" then box.outbox = {} end
+        box.outbox[o.id] = p
+        local most = o.pieces or Link.PIECES
+        trim(box, o.id, o.owned, most)
+        while not o.exchange.write(box) do
+            most = most / 2
+            if most < Link.PIECES_LEAST or trim(box, o.id, o.owned, most) == 0 and most <= #p.items then return false end
+        end
+        return true
     end
-    -- Read back: a refused write (the file is capped) must not be told as a success.
-    local back = o.exchange.read()
-    local got = type(back) == "table" and type(back.outbox) == "table" and back.outbox[o.id]
-    if Pack.count(got or nil) ~= #p.items then return nil, "write_failed" end
-    return #p.items
+    return function()
+        if not p then build() return false end
+        if not wrote then
+            wrote = write()
+            if not wrote then return true, nil, "write_failed" end
+            return false
+        end
+        -- Read back: a refused write (the file is capped) must not be told as a success.
+        local back = o.exchange.read()
+        local got = type(back) == "table" and type(back.outbox) == "table" and back.outbox[o.id]
+        if Pack.count(got or nil) ~= #p.items then return true, nil, "write_failed" end
+        return true, #p.items
+    end
 end
 
 -- The project waiting for this property, checked; or nil and a code ("nothing", or why it is refused).
@@ -99,6 +121,8 @@ end
 -- is refused. A project that says nothing about walls leaves the walls of the home as they are.
 -- o.refinish(finish) (optional): the home is a room of ours, and the project says what it is made of. Called last,
 -- once everything is in, never in mode "add".
+-- o.lift(text or nil) (optional): where the plan puts the private lift, told once everything else is in, never in mode "add" ; its
+-- two answers are the .lift and .lift_why of the result. Nothing is paid here.
 -- The result also has .walls (kept) and .walls_outside (left out: an end outside the home) when walls came.
 function Link.import(o)
     local p, code = Link.waiting(o.exchange, o.id)
@@ -132,6 +156,10 @@ function Link.import(o)
         finish.windows = finish.windows or ""
         local okF, done = pcall(o.refinish, finish)
         res.finish = okF and done == true
+    end
+    if o.lift and o.mode ~= "add" then
+        local okL, how, why = pcall(o.lift, Project.lift(p))
+        if okL then res.lift, res.lift_why = how, why end
     end
     local box = o.exchange.read()
     if type(box) == "table" and type(box.inbox) == "table" then
@@ -222,6 +250,7 @@ function Link.put(c, x, y, z, o)
     local list = {}
     for _, it in ipairs(o.interiors:list(o.id)) do list[#list + 1] = it end
     local before = #list
+    if o.interiors:full(o.id, #c.items) then return nil, "limit" end
     for _, it in ipairs(c.items) do
         local wx, wy, _, wh = G.to_world(o.frame, cx + it[2], cy + it[3], 0, G.rad(it[5]))
         local wz = z + it[4]
@@ -233,4 +262,4 @@ function Link.put(c, x, y, z, o)
     return { placed = kept - before, same_spot = left_out, total = #c.items }
 end
 
-return Link
+return require("vcl_memory").page("vcl_studio_link", Link)

@@ -136,3 +136,16 @@ T.test("the side menu takes the VCL palette: panel, accents, and a pink highligh
     T.equal(#Skin.theme(nil, nil, nil), 0)
     T.equal(#Skin.theme({}, { highlight = 1 }, {}), 0)
 end)
+
+T.test("the same words are not said again while they are on the screen", function()
+    local said = {}
+    local S = Skin.wrap({ notify = function(text) said[#said + 1] = text return true end })
+    for _ = 1, 10 do T.truthy(S.notify("No room for one more car yet.")) end
+    T.equal(#said, 1, "ten times asked, once said")
+    S.notify("Another thing.") T.equal(#said, 2, "other words are said at once")
+    for _ = 1, 40 do S.panel_tick(0.1) end
+    S.notify("No room for one more car yet.") T.equal(#said, 2, "still on the screen")
+    for _ = 1, 45 do S.panel_tick(0.1) end
+    S.notify("No room for one more car yet.") T.equal(#said, 3, "gone: said again")
+end)
+

@@ -39,7 +39,7 @@ static class Relay
         catch (Exception e) when (e is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             data.Log("error: the update was not started: " + e.Message);
-            data.Set("updates.failed", "Windows did not start the new version: " + e.Message);
+            data.Set("updates.failed", "Windows did not start the new version" + (e is Win32Exception ? "." : ": " + Files.Why(e)) + " Your version is still there.");
             Open(Start.Program);
         }
     }
@@ -61,9 +61,9 @@ static class Relay
             code = 0;
             if (After("--game") is { } game)
                 try { Headless.PutMod(game, Path.Combine(to, "payload", "mod"), data); }
-                catch (Exception e) when (e is InstallException or IOException or UnauthorizedAccessException) { data.Log("error: the mod in the game was not updated: " + e.Message); data.Set("updates.failed", "VCL Desktop is up to date, but not VCL in the game: " + e.Message); }
+                catch (Exception e) when (e is InstallException or IOException or UnauthorizedAccessException) { data.Log("error: the mod in the game was not updated: " + e.Message); data.Set("updates.failed", "VCL Desktop is up to date, but not VCL in the game: " + Files.Why(e)); }
         }
-        catch (Exception e) when (e is InstallException or IOException or UnauthorizedAccessException) { data.Log("error: the update stopped: " + e.Message); data.Set("updates.failed", e.Message); }
+        catch (Exception e) when (e is InstallException or IOException or UnauthorizedAccessException) { data.Log("error: the update stopped: " + e.Message); data.Set("updates.failed", Files.Why(e)); }
         Open(to);
         return code;
     }

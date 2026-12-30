@@ -29,7 +29,7 @@ static class Start
         try { data = AppData.Usual(Program); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show("VCL Desktop cannot write in its own folder:\n" + e.Message, "VCL Desktop", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("VCL Desktop cannot write in its own folder.\n" + Files.Why(e) + "\nClose the programs that use this folder, or move VCL Desktop to a folder you may write in, then start it again.", "VCL Desktop", MessageBoxButton.OK, MessageBoxImage.Error);
             return 1;
         }
         int code = Window(data, args);

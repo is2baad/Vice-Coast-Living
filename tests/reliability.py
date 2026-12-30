@@ -71,6 +71,9 @@ def no_write_on_a_guess(tmp):
             assert read(storage) == before, "written while the game is " + state
             why = raises(lambda: bridge.main(["layout", "some_building", "default", "--file", storage]))
             assert why and read(storage) == before, "layout written while the game is " + state
+        # the place of a private lift: a short text, or the project is refused (the game judges the place itself)
+        assert bridge.check(dict(PROJECT, lift="b-2.00")) is None and bridge.check(dict(PROJECT, lift=None)) is None
+        assert all(bridge.check(dict(PROJECT, lift=bad)) == "damaged (lift)" for bad in ({}, 3, "b" * 11, "b\n1.00"))
         bridge.game_state = lambda run=None: "closed"
         assert bridge.main(["push", project, "--file", storage]) == 0
         assert json.loads(read(storage))["other"] == 1 and read(storage) != before
@@ -145,6 +148,17 @@ def damaged_file_left_alone(tmp):
         before = read(storage)
         why = raises(lambda: bridge.main(["push", project, "--file", storage]))
         assert why and "limit" in why and read(storage) == before, why
+        done += 1
+        # full of the copies the game made: those of the homes he was not in lately make room, the last one and one that waits stay
+        copy = {"t": "x" * 12000}
+        with open(storage, "w", encoding="utf-8") as f:
+            json.dump({"mine": ["y" * 8640] * 2, bridge.KEY: {"inbox": {"home.d": {"t": "z"}}, "recent": ["home.a", "home.d", "home.b"],
+                "outbox": {"home.a": copy, "home.b": copy, "home.c": copy, "home.d": copy}}}, f)
+        assert bridge.main(["push", project, "--file", storage]) == 0
+        data = json.loads(read(storage))
+        box = data[bridge.KEY]
+        assert os.path.getsize(storage) <= bridge.CAP and len(data["mine"]) == 2 and "test.flat" in box["inbox"]
+        assert sorted(box["outbox"]) == ["home.a", "home.b", "home.d"] and box["recent"] == ["home.a", "home.d", "home.b"], sorted(box["outbox"])
         done += 1
     finally:
         bridge.game_state = kept

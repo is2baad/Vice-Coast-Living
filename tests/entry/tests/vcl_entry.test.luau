@@ -31,9 +31,14 @@ T.test("room choices reported by the building script are answered, not lost sile
     T.logged("VCL|ROOM|SAVE|borough.apt1|w2c1l3k0|")
 end)
 
-T.test("VCL Interiors starts beside the real-estate side, with Capri Villa (the only home of this edition with a fixed interior) and the catalog", function()
-    T.logged("VCL|INT|READY|properties=1|catalog_rows=")
+T.test("VCL Interiors starts beside the real-estate side, with Capri Villa and the villa on its plot (the homes of this edition with a fixed interior) and the catalog", function()
+    T.logged("VCL|INT|READY|properties=2|catalog_rows=")
     T.equal(T.log_count("VCL|INT|START_ERROR"), 0)
+    T.equal(T.log_count("VCL|GARAGE|ERROR"), 0)
+    T.equal(T.log_count("VCL|PARKING|ERROR"), 0)
+    T.equal(T.log_count("VCL|LIFT|START_ERROR"), 0)
+    T.equal(T.log_count("VCL|FULL|ERROR"), 0)
+    T.equal(T.log_count("VCL|LIFT|ERROR"), 0)
     T.equal(T.log_count("VCL|INT|ERROR"), 0)
 end)
 

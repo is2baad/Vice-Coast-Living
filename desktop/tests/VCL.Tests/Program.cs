@@ -20,6 +20,7 @@ static class Program
 
     static int Main(string[] args)
     {
+        if (args is ["--desk", var folder]) return DeskLine.Run(folder);                       // for tests/vise.mjs
         int ok = 0, no = 0;
         foreach (var m in Assembly.GetExecutingAssembly().GetTypes().SelectMany(t => t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
                      .Where(m => m.GetCustomAttribute<TestAttribute>() is not null).OrderBy(m => m.DeclaringType!.Name).ThenBy(m => m.MetadataToken))

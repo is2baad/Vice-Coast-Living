@@ -35,7 +35,7 @@ function fakeEl(tag) {
   });
 }
 const stage = fakeEl('section');
-const SCRIPTS = ['lib/three.min.js', 'js/vcl-project.js', 'js/lighting.js', 'js/build.js', 'js/doors.js', 'js/entry.js', 'js/vcl-share.js', 'js/catalog-data.js', 'js/properties-data.js', 'js/buildings-data.js', 'js/shapes.js', 'js/meshes.js', 'js/preview.js', 'js/thumbs.js', 'js/gizmo.js', 'js/edit.js', 'js/seats-data.js', 'js/seats.js', 'js/symbols.js', 'js/sheet.js', 'js/finishes.js', 'js/catalogue.js', 'js/library.js', 'js/view3d.js', 'js/cinema.js', 'js/siteview.js', 'js/autodesign.js', 'js/levels.js', 'js/comfort.js', 'js/welcome.js', 'js/app.js'];
+const SCRIPTS = ['lib/three.min.js', 'js/vcl-project.js', 'js/lighting.js', 'js/build.js', 'js/doors.js', 'js/garage-data.js', 'js/garage-rules.js', 'js/garage-plan.js', 'js/villa-data.js', 'js/villa-rules.js', 'js/villa-plan.js', 'js/villa-help.js', 'js/entry.js', 'js/vcl-share.js', 'js/catalog-data.js', 'js/properties-data.js', 'js/buildings-data.js', 'js/shapes.js', 'js/meshes.js', 'js/preview.js', 'js/thumbs.js', 'js/gizmo.js', 'js/edit.js', 'js/seats-data.js', 'js/seats.js', 'js/symbols.js', 'js/sheet.js', 'js/finishes.js', 'js/catalogue.js', 'js/library.js', 'js/garage-doc.js', 'js/garage-view.js', 'js/garage.js', 'js/villa-doc.js', 'js/villa-view.js', 'js/villa.js', 'js/view3d.js', 'js/cinema.js', 'js/siteview.js', 'js/autodesign.js', 'js/levels.js', 'js/comfort.js', 'js/welcome.js', 'js/app.js'];
 // A stand-in page of its own: its elements, its storage, its scripts.
 function newPage() {
   const byId = {}, docListeners = {}, storage = new Map(), downloads = [];

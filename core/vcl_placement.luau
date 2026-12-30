@@ -14,7 +14,8 @@
 -- Common subset of Luau and Lua 5.1. Tested outside the game.
 
 local G = require("vcl_geometry")
-local Snap = require("vcl_placement_snap")
+local Snap = require("vcl_memory").spare("vcl_placement_snap")
+local Full = require("vcl_home_full")
 
 local P = {}
 P.__index = P
@@ -39,8 +40,8 @@ P.WITH_MAX = 24                                  -- pieces that move with anothe
 P.WALL_REACH = 6        -- metres searched for a wall
 P.WALL_GAP = 0.02       -- left between the item and the wall
 
-function P.new(opts)
-    local self = setmetatable({}, P)
+function P.new(opts, into)
+    local self = setmetatable(into or {}, P)
     self.interiors, self.runtime, self.world = opts.interiors, opts.runtime, opts.world
     self.zones, self.frames, self.catalog = opts.zones, opts.frames, opts.catalog
     self.prefs, self.keep_clear = opts.prefs, opts.keep_clear
@@ -61,22 +62,7 @@ function P.new(opts)
     return self
 end
 
--- The owned property whose zone holds this point (the nearest zone centre when several do), or nil.
--- Height counts: of two stacked apartments, only the one the player stands in answers.
-function P.locate(ids, zones, owned, x, y, z)
-    local best, bd = nil, math.huge
-    for _, id in ipairs(ids) do
-        if owned(id) then
-            for _, zone in ipairs(zones(id) or {}) do
-                if G.inside(zone, x, y, z) then
-                    local d = G.distance(zone.x, zone.y, (zone.zmin + zone.zmax) / 2, x, y, z)
-                    if d < bd then best, bd = id, d end
-                end
-            end
-        end
-    end
-    return best
-end
+P.locate = G.locate
 
 function P:active() return self.t ~= nil end
 
@@ -129,6 +115,7 @@ function P:begin_new(id, model, like)
     self:cancel("replaced")
     local why = self.interiors:blocked(id)
     if why then return false, why end
+    if self.interiors.full and self.interiors:full(id) then return false, "limit" end
     local cx, cy, cz, _, yaw = cam(self)
     if not cx then return false, "no_camera" end
     local fx, fy = G.flat(yaw)
@@ -154,7 +141,7 @@ function P:begin_edit(id, uid, opts)
     if why then return false, why end
     local it = self.interiors:get(id, uid)
     if not it then return false, "unknown_item" end
-    if not self.runtime:preview_borrow(id, uid) then return false, "not_loaded" end
+    if not self.runtime:preview_borrow(id, uid) then return false, self.runtime.kept and self.runtime:kept(id, uid) and "kept" or "not_loaded" end
     start(self, { id = id, uid = uid, model = it.model, mode = "precise", x = it.x, y = it.y, z = it.z, h = it.h, flags = it.flags,
         from = { x = it.x, y = it.y, z = it.z, h = it.h } })
     self.t.manual = true        -- keep its height until the player asks for the floor
@@ -374,6 +361,8 @@ local function pull(self, t)
     out.base, out.z = base, mine.zmin
 end
 
+P.SKY = { 5, 3, 2, 1.2 }        -- metres before the camera when nothing is aimed at: the most, then what is tried
+P.DEEP = 12                     -- metres under the point of a wall, to find its floor
 local function follow_aim(self, t)
     local cx, cy, cz, pitch, yaw = cam(self)
     if not cx then return end
@@ -401,6 +390,7 @@ local function follow_aim(self, t)
             end
             local top = ((nz or 0) < -0.5) and hz - 0.05 or hz + 0.3
             local fx, fy, fz = self.world.ray(t.x, t.y, top, t.x, t.y, hz - 4)
+            if not fx then fx, fy, fz = self.world.ray(t.x, t.y, hz - 4, t.x, t.y, hz - P.DEEP) end     -- the top of a high front
             if fx then
                 t.z, t.surface = seat(t, fz), "wall"
             else
@@ -408,11 +398,25 @@ local function follow_aim(self, t)
             end
         else
             t.x, t.y, t.z, t.surface = hx, hy, seat(t, hz), "floor"
+            t.far = math.min(P.SKY[1], math.sqrt((hx - cx) ^ 2 + (hy - cy) ^ 2))
         end
     else
-        -- Nothing under the crosshair: hold the item in front of the camera, at the height it had.
+        -- Nothing under the crosshair (the sky, far away): hold the item in front of the camera, on what is under it there (seen in game on
+        -- 29 Dec 2026: a sofa half sunk in a terrace, he was looking at the sky). As far as it was when he raised his eyes, else nearer: past
+        -- the rail of a balcony there is nothing under it. At the height it had when there is nothing anywhere.
         local fx, fy = G.flat(yaw)
-        t.x, t.y = cx + fx * 3, cy + fy * 3
+        local free = not t.lifting and t.lift == 0
+        t.x, t.y = cx + fx * P.SKY[2], cy + fy * P.SKY[2]
+        for i = 0, #P.SKY - 1 do
+            local d = i == 0 and (t.far or P.SKY[2]) or P.SKY[i + 1]
+            local x, y = cx + fx * d, cy + fy * d
+            local ux, _, uz = self.world.ray(x, y, cz, x, y, cz - 4)
+            if ux then
+                t.x, t.y = x, y
+                if free then t.z, t.surface = seat(t, uz), "floor" end
+                break
+            end
+        end
     end
     if t.carry and t.from then
         -- A carried item does not jump under the crosshair: it keeps the offset it had when picked up.
@@ -763,11 +767,11 @@ local WHY = {
     outside = "Outside your home: bring it closer.",
     storage_full = "No room left in the save: remove a piece first.",
     same_spot = "The same piece is already here: shift it a little.",
-    limit = "This home is full: remove a piece first.",
+    limit = "This home is full. Remove something first.",
     invalid = "This version of the game does not have this piece.",
     failed = "The game did not show it. Try another piece.",
-    not_owned = "This home is no longer yours.",
-    out_of_range = "Too far from the home.",
+    not_owned = "This home is no longer yours: nothing can be placed here.",
+    out_of_range = "Too far from the home. Aim inside it.",
     with_outside = "What comes with it would be outside.",
 }
 
@@ -789,7 +793,8 @@ function P:status()
         magnet = self.magnet, door = t.warn.door == true, with = t.with and #t.with or 0,
         snapped = self.magnet and t.mode == "aim" and (self.snap.u ~= nil or self.snap.v ~= nil),
     }
-    if t.refused then s.message = WHY[t.refused] or "It cannot be placed here."
+    if t.refused == "limit" then s.message = Full.text(self.interiors:count(t.id))
+    elseif t.refused then s.message = WHY[t.refused] or "It cannot be placed here."
     elseif state == "invalid" then s.message = WHY.invalid
     elseif state == "failed" then s.message = WHY.failed
     elseif s.outside and t.warn.height == "low" then s.message = "Too low, under the floor: raise it."
@@ -801,4 +806,4 @@ function P:status()
     return s
 end
 
-return P
+return require("vcl_memory").page("vcl_placement", P)

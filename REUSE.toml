@@ -12,7 +12,7 @@ SPDX-License-Identifier = "CC-BY-4.0"
 
 [[annotations]]
 path = "THIRD-PARTY-NOTICES.md"
-SPDX-FileCopyrightText = ["2026 is2baad", "2010-2023 three.js authors", "2026 letilav0", "2026 rage.tools contributors"]
+SPDX-FileCopyrightText = ["2026 is2baad", "2010-2023 three.js authors", "2026 letilav0", "2026 rage.tools contributors", "2026 OpenRage contributors"]
 SPDX-License-Identifier = "CC-BY-4.0 AND MIT"
 
 [[annotations]]

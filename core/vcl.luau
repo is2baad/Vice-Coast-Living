@@ -23,14 +23,14 @@ local Core = require("vcl_core")
 local Ports = require("vcl_ports")
 -- Every block of a save goes through the keeper: what a later VCL wrote is never written over.
 Ports.guard = function(store) return Compat.guard(store, vise.log) end
-local Menu = require("vcl_menu")
+local Menu = require("vcl_memory").spare("vcl_menu")
 -- Every text goes through vcl_ui: VISE can only draw some accented letters (see that file).
 local UI = require("vcl_ui").wrap(require("ui_kit"))
 local BankTool = require("vcl_bank_tool")
 local Doors = require("vcl_doors")
 local Phone = require("vcl_phone")
 local Rentals = require("vcl_rentals")
-local PhoneScreen = require("vcl_phone_screen")
+local PhoneScreen = require("vcl_memory").spare("vcl_phone_screen")
 local Incidents = require("vcl_incidents")
 local Buildings = require("vcl_buildings")
 -- Trial mode (simulated bank, a save of its own): decided once, before anything reads the bank or the save.
@@ -137,6 +137,14 @@ if okRemote then
     end
 end
 
+-- The villas on real plots (vcl_villa_homes): homes of the catalog like the others. From here on, all objects of VCL are counted once.
+do
+    local ok, list = pcall(function()
+        return require("vcl_villa_homes").load(catalog, require("vcl_memory").spare("vcl_villa_plan"), { claims = claims, ports = Ports, trial = trial, log = vise.log })
+    end)
+    if ok and Core.check_catalog(list) then catalog = list else vise.log("VCL|VILLA|ERROR|catalog|" .. tostring(list)) end
+end
+
 local core
 core = Core.new({
     catalog = catalog,
@@ -217,13 +225,19 @@ local doors = Doors.new({ world = world, log = vise.log, on_refuse = explain,
 
 -- One icon per property on the map.
 local map = require("vcl_map").new({ map = Ports.map(), log = vise.log })
+local mapHad = {}
 local function mapRows()
-    local rows = {}
-    for _, row in ipairs(Menu.model(core)) do
-        local e = core.index[row.id]
+    local rows, had = {}, mapHad
+    mapHad = {}
+    for _, c in ipairs(core.catalog) do             -- (the homes of the menu that have a place, without its prices and its words)
+        local e = core.index[c.id]
         local p = e and e.entry
-        if type(p) == "table" then
-            rows[#rows + 1] = { id = row.id, name = row.name, owned = row.owned, x = p.x, y = p.y, z = p.z }
+        if type(p) == "table" and not mapHad[c.id] then
+            local row, owned = had[c.id], core.state.owned[c.id] ~= nil
+            if not (row and row.name == c.name and row.owned == owned and row.x == p.x and row.y == p.y and row.z == p.z) then
+                row = { id = c.id, name = c.name, owned = owned, x = p.x, y = p.y, z = p.z }
+            end
+            mapHad[c.id], rows[#rows + 1] = row, row
         end
     end
     return rows
@@ -252,12 +266,12 @@ local okEntry, Entry = pcall(require, "vcl_entry")
 local entryPort, entry, passagePrefs = nil, nil, Ports.prefs("vcl_passage")
 if okEntry then
     entryPort = Ports.entry()
-    entry = Entry.new({ port = entryPort, doors = require("vcl_memory").lazy("vcl_doors_data"), log = vise.log, on = function() return passagePrefs.get("fade") ~= true end })
+    entry = Entry.new({ port = entryPort, doors = require("vcl_memory").spare("vcl_doors_data"), log = vise.log, on = function() return passagePrefs.get("fade") ~= true end })
 else
     vise.log("VCL|ENTRY|ERROR|load|" .. tostring(Entry))
 end
 local doorHint, livingHint, living, rooms = nil, nil, nil, nil
-local telly = {}            -- the televisions (vcl_tv): .tv, .hint, .gen
+local telly = { none = {} } -- the televisions (vcl_tv): .tv, .hint, .gen
 -- What he does at a wall: the light switches (vcl_switch) and the blinds (vcl_blinds). hints[name] = { text, more, x, y, z }
 -- The fridge (vcl_fridge: telly.fridge) takes the key by the same rule: the nearest has it.
 local wall = { hints = {}, names = { "switch", "blinds" }, keys = { "switch", "blinds", "fridge" } }
@@ -342,11 +356,10 @@ function unkept.undo(h)
     vise.log("VCL|REMOTE|CREATE|not kept|" .. id)
 end
 local function accessNow() return core:access() end
--- (asked at every tick: the row of a home is made again only when something in it changed)
-local homeRows = {}
+-- (asked at every tick: the row of a home is made again only when something in it changed, and the list when a row did)
+local homeRows = { list = {}, by = {} }
 local function remoteHomes()
-    local rows, before = {}, homeRows
-    homeRows = {}
+    local rows, n = homeRows.list, 0
     for _, h in ipairs(remoteList) do
         local id = Remote.id(h)
         if core.index[id] then
@@ -354,15 +367,15 @@ local function remoteHomes()
             local held = p ~= nil and core:hold(id) ~= nil
             local out = held and not core:pass(id)
             local state = (p and 1 or 0) + (held and 2 or 0) + (out and 4 or 0) + (p and p.locked and 8 or 0) + (h.unseen and 16 or 0)
-            local had, row = before[id], nil
+            local had, row = homeRows.by[id], nil
             if had and had.state == state and had.row.home == h and had.row.name == h.name then
                 row = had.row
             else
                 had = { state = state, row = { id = id, home = h, name = h.name, may = true, verb = p and "Enter" or "Visit", badge = p ~= nil,
                     reach = h.unseen and Remote.ADOPT or nil } }
                 row = had.row
+                homeRows.by[id] = had
             end
-            homeRows[id] = had
             if out then
                 row.may, row.evict, row.why, row.note = false, true, "rented", h.name .. " is rented"
             elseif held then
@@ -370,8 +383,18 @@ local function remoteHomes()
             elseif p and p.locked then
                 row.may, row.why, row.note = false, "locked", h.name .. " is locked"
             end
-            rows[#rows + 1] = row
+            n = n + 1
+            if rows[n] ~= row then
+                if rows == homeRows.list then rows = table.move(rows, 1, n - 1, 1, {}) end      -- (whoever has the other one keeps it as it was)
+                rows[n] = row
+            end
         end
+    end
+    if #rows > n then rows = table.move(rows, 1, n, 1, {}) end
+    if rows ~= homeRows.list then
+        local by = {}
+        for _, row in ipairs(rows) do by[row.id] = homeRows.by[row.id] end
+        homeRows.list, homeRows.by = rows, by
     end
     return rows
 end
@@ -453,8 +476,12 @@ if okRemote and okRemoteRt then
             if vise.events and vise.events.emit then vise.events.emit(name, payload) end
         end,
     })
-    homeStands = function(id) return remote:standing(id) end
+    homeStands = function(id)
+        if telly.villas and telly.villas:is(id) then return telly.villas:standing(id) end
+        return remote:standing(id)
+    end
     -- The fade and the line at the door, drawn every frame (calls seen working in game: rect, text).
+    local TRIAL, TRIAL_TEXT, frame = { 255, 150, 60, 0.92 }, { size = 16, face = "bold", color = { 24, 12, 44, 1 } }, {}
     pcall(UI.hud, function(dt)
         local D = UI.draw
         if not D or not D.rect then return end
@@ -470,12 +497,12 @@ if okRemote and okRemoteRt then
         local hush = telly.cinema and telly.cinema:hud(D) or nil
         if trial and not busyUI() and not hush then
             -- Always on screen in trial mode: it must never be taken for the real game.
-            D.rect(W / 2 - 250, 58, 500, 34, { 255, 150, 60, 0.92 })
-            UI.text("VCL TRIAL MODE   simulated bank, separate save", W / 2 - 232, 66,
-                { size = 16, face = "bold", color = { 24, 12, 44, 1 } })
+            D.rect(W / 2 - 250, 58, 500, 34, TRIAL)
+            local text = D.text or UI.text          -- (the library's own, without its copy of the options)
+            text("VCL TRIAL MODE   simulated bank, separate save", W / 2 - 232, 66, TRIAL_TEXT)
         end
         if remoteCurtain > 0.01 then D.rect(0, 0, W, H, { 0, 0, 0, remoteCurtain }) end
-        local line = remoteHint or doorHint or lifeHints.hand or lifeHints.people or livingHint or telly.cold or telly.hint
+        local line = remoteHint or doorHint or lifeHints.hand or lifeHints.people or lifeHints.garage or livingHint or telly.cold or telly.hint
         local there = wall.hint()
         if there and not line then line = there[1] else there = nil end
         -- The place of what the line speaks of, in the same order; the vcl_prompt draws it all.
@@ -485,13 +512,24 @@ if okRemote and okRemoteRt then
         elseif doorHint then if doorAt then x, y, z = doorAt[1], doorAt[2], doorAt[3] end
         elseif lifeHints.hand then x, y, z = life.hand:spot()
         elseif lifeHints.people then x, y, z = life.people:spot()
+        elseif lifeHints.garage then x, y, z = telly.garage_at[1], telly.garage_at[2], telly.garage_at[3]
         elseif livingHint then x, y, z = living:spot()
         elseif there then x, y, z = there[3], there[4], there[5]
         elseif telly.cold then if telly.cold_at then x, y, z = telly.cold_at[1], telly.cold_at[2], telly.cold_at[3] end
         elseif telly.at then x, y, z = telly.at[1], telly.at[2], telly.at[3] end
         local bar = clear and life and life.hand and life.hand:bar() or nil
-        local drawn = prompt ~= nil and prompt:frame(D, dt, { line = clear and line or nil, more = clear and (there and there[2] or line == doorHint and doorAt and doorAt.more or line == telly.cold and telly.cold_more or line == telly.hint and telly.more) or nil, x = x, y = y, z = z,
-            share = bar and bar.share, near = clear and living and living:around() or nil })
+        -- (one table for all the frames, written where something changed)
+        local said, more = clear and line or nil, clear and (there and there[2] or line == doorHint and doorAt and doorAt.more or line == telly.cold and telly.cold_more or line == telly.hint and telly.more) or nil
+        local near = clear and living and living:around() or nil
+        if frame.line ~= said then frame.line = said end
+        if frame.more ~= more then frame.more = more end
+        if frame.x ~= x then frame.x = x end
+        if frame.y ~= y then frame.y = y end
+        if frame.z ~= z then frame.z = z end
+        if frame.near ~= near then frame.near = near end
+        if frame.share ~= (bar and bar.share) then frame.share = bar and bar.share end
+        if telly.signs and clear and not bar then pcall(telly.signs.draw, telly.signs, D, dt) end        -- (under the prompt)
+        local drawn = prompt ~= nil and prompt:frame(D, dt, frame)
         if clear and bar and (not drawn or not line) then life.hand:draw(D) end
         if clear and line and not drawn then UI.text(line, W / 2 - #line * 5, H - 205, { size = 18, face = "bold" }) end
     end)
@@ -531,13 +569,15 @@ end
 function misplaced.move(ui, h, to)
     if misplaced.holds(h) then return ui.notify("Leave the home first.") end
     local id = Remote.id(h)
+    local stays = core:owns(id) and (telly.garage and telly.garage:stays(id) or telly.private_lift and telly.private_lift:stays(id))
+    if stays then return ui.notify(stays) end
     local moved, undo = Remote.move(remoteList, h.n, to.spot, to.site)
-    if not moved then return ui.notify("This home cannot be moved there (" .. tostring(undo) .. ").") end
+    if not moved then return ui.notify(undo == "too_close" and "There is already a home at that door. Nothing was moved." or "This home cannot be moved there. Nothing was changed.") end
     local ok, why = core:replace(Remote.definition(h))
     if not ok then
         undo()
         vise.log("VCL|REMOTE|MOVE|refused|" .. id .. "|" .. tostring(why))
-        return ui.notify("This home cannot be moved right now.")
+        return ui.notify("This home cannot be moved right now. Try again in a moment.")
     end
     -- The save that owns it keeps its own word on where it is (Remote.reconcile): told at once.
     if core:owns(id) then
@@ -551,6 +591,7 @@ function misplaced.move(ui, h, to)
     end
     if furnish and furnish.refresh then pcall(furnish.refresh, id) end
     remoteSave()
+    if telly.parking then telly.parking:changed() end       -- (another door, another parking)
     misplaced.look()
     pcall(world.waypoint, h.x, h.y, h.z)
     vise.log(string.format("VCL|REMOTE|MOVE|%s|%s|door=%d|%.2f|%.2f|%.2f|%.3f", id, to.site, to.door, h.x, h.y, h.z, h.heading))
@@ -565,7 +606,7 @@ function misplaced.rows(ui)
         if core.index[Remote.id(h)] then
             rows[#rows + 1] = ui.action(h.name .. ": move it to a real door", function()
                 local to = misplaced.target(h)
-                if not to then return ui.notify("No free door is known near this home.") end
+                if not to then return ui.notify("No free door is known near this home. Sell it, or keep it where it is.") end
                 ui.confirm("Move " .. h.name .. "?", string.format("It stands %s. New door: %s, %s, %d m away. Its room, finish, furniture and lease stay the same.",
                     m.why == "roof" and "on a roof, where there is no door" or "against a wall, where there is no door", to.name,
                     to.kind == "lobby" and "in the lobby" or to.kind == "street" and "on the street" or "upstairs", math.max(1, math.floor(to.metres + 0.5))),
@@ -578,7 +619,7 @@ end
 -- A new home at the true door the player stands at.
 local function remoteCreate(ui, preset)
     local okW, x, y, z, hd = pcall(travel.where)
-    if not okW or type(x) ~= "number" then return ui.notify("Position unavailable right now.") end
+    if not okW or type(x) ~= "number" then return ui.notify("Your position is unknown right now. Try again in a moment.") end
     -- Only at a true door (vcl_methods.true_door): one the map files or the game know, never a roof nor a bare wall.
     local okD, found = pcall(world.doors, x, y, z, 3)
     local okT, at, whyT = pcall(Methods.true_door, { x = x, y = y, z = z, heading = hd, found = okD and found or nil,
@@ -587,7 +628,7 @@ local function remoteCreate(ui, preset)
         vise.log(string.format("VCL|REMOTE|CREATE|refused|%s|%.2f|%.2f|%.2f", okT and "no door: " .. tostring(whyT) or tostring(at), x, y, z))
         -- The menu is closed first: a message under an open list cannot be read (seen in game).
         if ui.close_all then ui.close_all() end
-        return ui.notify(okT and Methods.NO_DOOR[whyT] or "Homes cannot be created right now.")
+        return ui.notify(okT and Methods.NO_DOOR[whyT] or "Homes cannot be created right now. Try again in a moment.")
     end
     local heading = at.heading
     local h, why = Remote.create(remoteList, { x = x, y = y, z = z, heading = heading },
@@ -595,17 +636,17 @@ local function remoteCreate(ui, preset)
             finish = Remote.NEW })
     if not h then
         vise.log("VCL|REMOTE|CREATE|refused|" .. tostring(why))
-        return ui.notify(why == "too_close" and "There is already a home at this door."
-            or why == "full" and "No more homes can be created (" .. Remote.MAX .. " at most)."
-            or "A home cannot be created here.")
+        return ui.notify(why == "too_close" and "There is already a home at this door. Choose another door."
+            or why == "full" and "No more homes can be created (" .. Remote.MAX .. " at most). Remove one first."
+            or "A home cannot be created here. Try another place.")
     end
     Remote.rename(remoteList, h.n, preset.label .. " " .. h.n)
     local okA, whyA = core:add(Remote.definition(h))
     if not okA then
         Remote.remove(remoteList, h.n)
         vise.log("VCL|REMOTE|CREATE|refused|" .. tostring(whyA))
-        return ui.notify(string.find(tostring(whyA), "door closer", 1, true) and "This door already belongs to another home."
-            or "A home cannot be created here.")
+        return ui.notify(string.find(tostring(whyA), "door closer", 1, true) and "This door already belongs to another home. Choose another door."
+            or "A home cannot be created here. Try another place.")
     end
     if furnish and furnish.add then furnish.add(Remote.id(h)) end
     if not remoteSave() then unkept.undo(h) return ui.notify(unkept.text) end
@@ -616,7 +657,7 @@ local function remoteCreate(ui, preset)
 end
 -- A home on open ground: the room itself stands before the player, he walks in by its own door.
 local function remoteCreateHere(ui, preset)
-    if not (remote and core.ready) then return ui.notify("Homes cannot be created right now.") end
+    if not (remote and core.ready) then return ui.notify("Homes cannot be created right now. Try again in a moment.") end
     local x, y, z, heading = travel.where()
     if ui.close_all then ui.close_all() end
     if not x or remote.inside then return ui.notify("Stand outside, on foot, facing the free ground.") end
@@ -626,7 +667,7 @@ local function remoteCreateHere(ui, preset)
         return ui.notify("This is a roof or a deck. A home needs the ground of the street.")
     end
     local okP, Plot = pcall(require, "vcl_plot")
-    if not okP then return ui.notify("Homes cannot be created right now.") end
+    if not okP then return ui.notify("Homes cannot be created right now. Try again in a moment.") end
     local taken = {}
     for _, h in ipairs(remoteList) do
         if h.place == "site" then
@@ -637,7 +678,7 @@ local function remoteCreateHere(ui, preset)
     local okC, spot, why, place = pcall(Plot.check, Ports.props().ray, { x = x, y = y, z = z, heading = heading }, preset.w, preset.d, Remote.SITE_AHEAD, taken)
     if not okC then
         vise.log("VCL|PLOT|ERROR|" .. tostring(spot))
-        return ui.notify("The ground cannot be read here.")
+        return ui.notify("The ground cannot be read here. Move a few steps, then try again.")
     end
     if not spot then
         vise.log("VCL|PLOT|REFUSED|" .. tostring(why) .. "|" .. tostring(place))
@@ -645,15 +686,15 @@ local function remoteCreateHere(ui, preset)
     end
     local h, code = Remote.create(remoteList, spot, { w = preset.w, d = preset.d, place = "site", finish = preset.finish, sale = preset.sale })
     if not h then
-        return ui.notify(code == "too_close" and "There is already a home at this place."
-            or code == "full" and "No more homes can be created (" .. Remote.MAX .. " at most)." or "A home cannot be created here.")
+        return ui.notify(code == "too_close" and "There is already a home here. Move further away."
+            or code == "full" and "No more homes can be created (" .. Remote.MAX .. " at most). Remove one first." or "A home cannot be created here. Try another place.")
     end
     Remote.rename(remoteList, h.n, preset.name or ((preset.label or "Home") .. " " .. h.n))
     local okA, whyA = core:add(Remote.definition(h))
     if not okA then
         Remote.remove(remoteList, h.n)
         vise.log("VCL|PLOT|REFUSED|catalog|" .. tostring(whyA))
-        return ui.notify("Another home is too close to this place.")
+        return ui.notify("Another home is too close. Move further away.")
     end
     if furnish and furnish.add then furnish.add(Remote.id(h)) end
     if not remoteSave() then unkept.undo(h) return ui.notify(unkept.text) end
@@ -694,14 +735,14 @@ local function remoteCreateAt(ui, site, n, preset)
     local h, spot, b = remoteMakeAt(site, n, preset)
     if not h then
         local why = spot
-        return ui.notify(why == "not_ready" and "Homes cannot be created right now."
-            or why == "bad_door" and "This door is not known well enough."
-            or why == "no_way" and "No way to this door from the street is known."
-            or why == "too_close" and "There is already a home at this door."
-            or why == "full" and "No more homes can be created (" .. Remote.MAX .. " at most)."
-            or why == "door_taken" and "This door already belongs to another home."
+        return ui.notify(why == "not_ready" and "Homes cannot be created right now. Try again in a moment."
+            or why == "bad_door" and "This door is not known well enough. Choose another one, or go there and create the home in front of it."
+            or why == "no_way" and "No way to this door from the street is known. Choose another door."
+            or why == "too_close" and "There is already a home at this door. Choose another door."
+            or why == "full" and "No more homes can be created (" .. Remote.MAX .. " at most). Remove one first."
+            or why == "door_taken" and "This door already belongs to another home. Choose another door."
             or why == "not_kept" and unkept.text
-            or "A home cannot be created at this door.")
+            or "A home cannot be created at this door. Choose another door.")
     end
     local okW = pcall(Ports.world().waypoint, spot.x, spot.y, spot.z)
     if ui.close_all then ui.close_all() end
@@ -893,6 +934,7 @@ if okRemote and okMethods and furnish then
         list = function() local d = open() return d and d:list() or {} end,
         discover = function() local d = open() return d and d:discover() or {} end,
         door = function(id) local d = open() return d and d:door(id) or nil end,
+        parking = function(id) return telly.parking and require("vcl_parking").promise(require("vcl_parking_sites"), require("vcl_memory").spare("vcl_parking_plan"), id) or nil end,
         buy = function(id)
             local d = open()
             if not d then return false, "not_ready" end
@@ -992,7 +1034,7 @@ local function remoteRows(ui)
     if remote.inside then
         rows[#rows + 1] = ui.action("Leave this home", function()
             if ui.close_all then ui.close_all() end
-            if not remote:leave() then ui.notify("You are not inside a home.") end
+            if not remote:leave() then ui.notify("You are not inside a home: there is nothing to leave.") end
         end)
     end
     for _, r in ipairs(misplaced.rows(ui)) do rows[#rows + 1] = r end
@@ -1040,7 +1082,7 @@ local function remoteRows(ui)
                         return ui.notify(why == "inside" and "Leave the home first."
                             or why == "site" and "There may be no room around it: remove it and build a larger one."
                             or why == "not_kept" and "VCL cannot write its file on the disk: the size stays the same."
-                            or "This room cannot be changed.")
+                            or "This room cannot be changed. Its size stays the same.")
                     end
                     ui.notify(h.name .. " is now " .. string.format("%g x %g m.", h.w, h.d))
                     if ui.close_all then ui.close_all() end
@@ -1059,7 +1101,7 @@ local function remoteRows(ui)
                         local ok, why = core:drop(id)
                         if not ok then
                             vise.log("VCL|REMOTE|REMOVE|refused|" .. id .. "|" .. tostring(why))
-                            return ui.notify("This home cannot be removed right now. Try again in a moment.")
+                            return ui.notify(why == "paying" and "You are paying for this home. Cancel the purchase on its page first." or "This home cannot be removed right now. Try again in a moment.")
                         end
                         if furnish and furnish.forget then furnish.forget(id) end
                         Remote.remove(remoteList, h.n)
@@ -1070,7 +1112,7 @@ local function remoteRows(ui)
                     end)
                 end)
             else
-                sub[#sub + 1] = ui.info("Changes", "Sell it to resize or remove it")
+                sub[#sub + 1] = ui.info("Changes", "Larger: Development, Order works. To remove it, sell it first")
             end
             rows[#rows + 1] = ui.submenu(h.name, ui.menu(h.name, sub))
         end
@@ -1096,7 +1138,13 @@ function newStory.run()
 end
 
 local sideMenu = setmetatable({}, { __mode = "v" })     -- .now: the side menu, while it is open: its key closes it again. Weak: closed, its pages go
+local openIn, furnishIn = nil, nil
 local function openMenu(from)
+    -- (a module a tick, see vcl_memory.ready: it opens a few pictures later instead of stopping one)
+    if not require("vcl_memory").ready("vcl_menu", "vcl_development_pages", "vcl_letting_pages") then
+        openIn, telly.opens = 0, { telly.open_menu, from }
+        return
+    end
     local extra = {}
     extra[#extra + 1] = developmentRow(UI)
     for _, r in ipairs(remoteRows(UI)) do extra[#extra + 1] = r end
@@ -1120,14 +1168,14 @@ local function openMenu(from)
     seen()
     local menu = Menu.build(core, UI, extra, {
         rentals = rentals, development = development, incidents = incidents, buildings = buildingsPage,
-        looks = okRemote and looks or nil, letting = life and life.pages, guide = telly.guide, listings = telly.listings,
+        looks = okRemote and looks or nil, letting = life and life.pages, guide = telly.guide, listings = telly.listings, garages = telly.garage, villas = telly.villas, private_lift = telly.private_lift, garage_where = telly.garage_where, garage_names = telly.garage_names, clear = world.sharp, workshop = telly.workshop,
         new_story = newStory.ask,
         route = function(e) return (world.waypoint(e.x, e.y, e.z)) end, log = vise.log,
         indoors = furnish ~= nil and furnish.where() ~= nil,
         waypoint = function(entry, name)
             local ok = world.waypoint(entry.x, entry.y, entry.z)
             vise.log(string.format("VCL|GPS|%s|%.1f|%.1f|%.1f|%s", tostring(name), entry.x, entry.y, entry.z, tostring(ok)))
-            UI.notify(ok and ("GPS set to " .. name .. ".") or "GPS unavailable right now.")
+            UI.notify(ok and ("GPS set to " .. name .. ".") or "The GPS does not answer right now. Try again in a moment.")
         end,
     })
     menu:open()
@@ -1136,10 +1184,10 @@ local function openMenu(from)
 end
 -- A single menu for the player: the "Real estate" (real estate) row of another script's menu may emit "vcl.menu".
 -- We open a moment later, to let the M menu close and the key be released.
-local openIn, furnishIn = nil, nil
+telly.open_menu = openMenu
 if vise.events and vise.events.on then
     pcall(vise.events.on, "vcl.menu", function(p)
-        if type(p) == "table" and p.page == "interiors" then furnishIn = 0.2 else openIn = 0.2 end
+        if type(p) == "table" and p.page == "interiors" then furnishIn = 0.2 else openIn, telly.opens = 0.2, nil end
     end)
 end
 -- Real estate on the player's phone: a "Vice Coast" tile on its home screen opens our pages on the glass of the
@@ -1201,13 +1249,13 @@ local function appPages(which, mouse)
         local root = Menu.build(core, ui, extra, {
             rentals = rentals, development = development, incidents = incidents, buildings = buildingsPage,
             finish = furnish and furnish.finish and { get = furnish.finish, set = furnish.set_finish } or nil,
-            looks = okRemote and looks or nil, letting = life and life.pages, guide = telly.guide, listings = telly.listings,
+            looks = okRemote and looks or nil, letting = life and life.pages, guide = telly.guide, listings = telly.listings, garages = telly.garage, villas = telly.villas, private_lift = telly.private_lift, garage_where = telly.garage_where, garage_names = telly.garage_names, clear = world.sharp, workshop = telly.workshop,
             new_story = newStory.ask,
             route = function(e) return (world.waypoint(e.x, e.y, e.z)) end, log = vise.log,
             waypoint = function(entry, name)
                 local ok = world.waypoint(entry.x, entry.y, entry.z)
                 vise.log(string.format("VCL|GPS|%s|%.1f|%.1f|%.1f|%s", tostring(name), entry.x, entry.y, entry.z, tostring(ok)))
-                ui.notify(ok and ("GPS set to " .. name .. ".") or "GPS unavailable right now.")
+                ui.notify(ok and ("GPS set to " .. name .. ".") or "The GPS does not answer right now. Try again in a moment.")
             end,
         })
         -- With the other settings, on that page of the app.
@@ -1222,11 +1270,15 @@ end
 -- On the phone in hand: keys only. Measured in game on 24 Dec 2026: with the game's phone up, the game's camera
 -- hardly follows the mouse and does not obey the call that puts it back, the pad's right stick reads 0 while the
 -- mouse aims, and a left click zooms the game's view. Tab there says where the mouse can be used.
-screen = PhoneScreen.new({
+-- What the app does while it is closed (vcl_memory.rest: its code comes when it opens).
+telly.app = { is_open = function(self) return rawget(self, "surface") ~= nil end,
+    tick = function(self, ...) if rawget(self, "surface") or (rawget(self, "cool") or 0) > 0 then return PhoneScreen.tick(self, ...) end end }
+telly.app_none = { "surface", "cool", "failed", "tablet_failed" }
+screen = require("vcl_memory").rest("vcl_phone_screen", {
     port = phonePort, draw = phonePort.draw, log = vise.log, fit = require("vcl_ui").fit,
     no_pointer = Buildings.BUILDER and "Mouse: put this phone away, press M, Real estate." or "Mouse: put this phone away, press M.",
     build = appPages(function() return screen end, false),
-})
+}, telly.app, telly.app_none)
 -- VCL's own screen for the app, opened from the M menu ("Real estate"): the same app, with the mouse, on a tablet that
 -- stands still in front of the player (vcl_tablet_view), in the character's hands, or flat on the screen, as the
 -- player chose in Settings. When no tablet can be shown (in a vehicle, no room) it is flat on the screen.
@@ -1236,7 +1288,7 @@ local bigPort = Ports.tablet(bigView, {
     log = vise.log, prefs = Ports.prefs("vcl_tablet"), hud = trial and true or false,
     mode = tabletMode,
 })
-big = PhoneScreen.new({
+big = require("vcl_memory").rest("vcl_phone_screen", {
     port = bigPort, draw = bigPort.draw, fit = require("vcl_ui").fit,
     log = function(s) vise.log((string.gsub(s, "VCL|PHONE|SCREEN", "VCL|PHONE|BIG", 1))) end,
     mouse_first = true,
@@ -1246,11 +1298,17 @@ big = PhoneScreen.new({
     pointer = { look = bigView.look, lock = bigPort.lock, hold = bigView.view_hold,
         unlock = bigPort.unlock, recenter = bigView.recenter },
     build = appPages(function() return big end, true),
-})
+}, telly.app, telly.app_none)
 -- "Real estate" in the M menu: VCL's own phone; the side menu only when it cannot be drawn.
 local function openBig(from)
     if screen:is_open() then return end                -- the app is already up, on the phone in hand
     if big:is_open() then return end
+    -- (the orders of vcl_cinema_port want it open at once)
+    if from ~= "cinema" and not require("vcl_memory").ready("vcl_phone_screen", "vcl_menu", "vcl_development_pages", "vcl_letting_pages",
+        tabletMode() ~= "overlay" and "vcl_tablet" or "vcl_menu", tabletMode() ~= "overlay" and "vcl_tablet_view" or "vcl_menu") then
+        openIn, telly.opens = 0, { telly.open_big, from }
+        return
+    end
     local clear, why = PhoneScreen.clear_way({
         passage = function() return remote ~= nil and remote.job ~= nil end,
         editing = function() return furnish ~= nil and (furnish.busy() or furnish.capture ~= nil) end,
@@ -1272,6 +1330,7 @@ local function openBig(from)
     end
     openMenu(from)
 end
+telly.open_big = openBig
 phone = Phone.new({
     port = Ports.phone(), log = vise.log,
     open = function(from)
@@ -1517,18 +1576,31 @@ end
 
 -- Sitting down, lying down, the lamps and the light of each room (vcl_living). Under pcall: without it, or when the game
 -- refuses, everything else runs on.
+telly.use = furnish                                     -- (the furniture that comes with a villa of his, after his own: vcl_villa_use)
+if furnish and remote then
+    local ok, use = pcall(function()
+        return require("vcl_villa_use").app(furnish, function() return telly.villas and telly.villas.villa end)
+    end)
+    if ok then telly.use = use else vise.log("VCL|VILLA|ERROR|use|" .. tostring(use)) end
+end
 do
     local ok, err = pcall(function()
         if not (furnish and remote) then return end
         local Living = require("vcl_living")
-        local src = Living.source(furnish)
+        local src = Living.source(telly.use)
         rooms = Living.rooms({
             home = function(id)
                 local s, h = remote.shells[id], lookHome(id)
                 if not (s and s.done and h and h.finish and h.finish.light) then return nil end
                 local a = furnish.architect
-                return { frame = s.frame, w = h.w, d = h.d,
-                    version = h.w .. "|" .. h.d .. "|" .. h.finish.light .. "|" .. (a and a:version(id) .. "|" .. a:wall_count(id) or 0) }
+                -- (asked several times a tick: the same table as long as nothing changed)
+                local v, n, had = a and a:version(id), a and a:wall_count(id), telly.room_had
+                if not (had and had.id == id and had.frame == s.frame and had.w == h.w and had.d == h.d and had.light == h.finish.light and had.v == v and had.n == n) then
+                    had = { id = id, frame = s.frame, w = h.w, d = h.d, light = h.finish.light, v = v, n = n,
+                        version = h.w .. "|" .. h.d .. "|" .. h.finish.light .. "|" .. (a and v .. "|" .. n or 0) }
+                    telly.room_had = had
+                end
+                return had
             end,
             walls = function(id) return furnish.architect and furnish.architect:walls(id) or {} end,
             lamps = function(w, d, walls) return Lighting.place(w, d, walls, require("vcl_finishes").LIGHTS[1]) end,
@@ -1545,10 +1617,12 @@ do
             hint = function(text) livingHint = text end,
             switches = function()
                 local id = furnish.where()
-                local list = id and core:owns(id) and rooms:switches(id) or {}
-                if not wall.switch then return list end
-                local out = {}              -- a plate on the wall does it better
-                for _, s in ipairs(list) do if not wall.switch:serves(id, s.room) then out[#out + 1] = s end end
+                local list = id and core:owns(id) and rooms:switches(id) or telly.none
+                if not wall.switch or #list == 0 then return list end
+                local out, n = telly.switch_list or {}, 0       -- a plate on the wall does it better (one list, read at once)
+                telly.switch_list = out
+                for _, s in ipairs(list) do if not wall.switch:serves(id, s.room) then n = n + 1 out[n] = s end end
+                for i = #out, n + 1, -1 do out[i] = nil end
                 return out
             end,
             toggle = function(s) rooms:press(s.id, s.room) end,
@@ -1565,7 +1639,7 @@ do
     local ok, err = pcall(function()
         if not (furnish and remote) then return end
         local Tv = require("vcl_tv")
-        local src = Tv.source(furnish)
+        local src = Tv.source(telly.use)
         telly.tv = Tv.new({
             port = heard(require("vcl_tv_port").new(Ports.props(), { claims = claims, log = vise.log })), log = vise.log,
             home = src.home, pieces = src.pieces,
@@ -1667,7 +1741,7 @@ do
     local ok, err = pcall(function()
         if not (furnish and remote) then return end
         local Fridge = require("vcl_fridge")
-        local src = Fridge.source(furnish)
+        local src = Fridge.source(telly.use)
         telly.fridge = Fridge.new({
             port = heard(require("vcl_fridge_port").new(Ports.props(), { claims = claims, log = vise.log })), log = vise.log,
             home = src.home, pieces = src.pieces,
@@ -1697,6 +1771,7 @@ end
 if life and furnish then
     local ok, err = pcall(life.join, life, {
         development = development, home = lookHome, looks = looks, furnish = furnish, remote = function() return remote end,
+        standing = function(id) return homeStands == nil or homeStands(id) end,
         here = function() return travel.where() end,
         props = Ports.props(), claims = claims,
         hand_port = heard(require("vcl_handwork_port").new(Ports.props(), { claims = claims, log = vise.log })),
@@ -1732,6 +1807,216 @@ if life and furnish then
     end
 end
 
+-- The parking of a building, its gate and its lift (vcl_parking). It speaks through the line and the curtain of the homes: one
+-- passage at a time.
+if remote then
+    local ok, made = pcall(function()
+        local okS, sites = pcall(require, "vcl_parking_sites")
+        if not okS then return nil end
+        local late, R = trial and "vcl_parking_late_trial" or "vcl_parking_late", remote
+        local menu, unmenu = require("vcl_parking_port").panel(UI)
+        return require("vcl_parking").new({ sites = sites, plans = require("vcl_memory").spare("vcl_parking_plan"), remote = R, travel = travel, props = Ports.props(),
+            port = require("vcl_parking_port").new({ log = vise.log, camera = entryPort and entryPort.view_now }), claims = claims, log = vise.log,
+            late = { get = function() return vise.storage.get(late) end, set = function(list) vise.storage.set(late, list) end },
+            homes = function()
+                local rows = {}
+                for _, h in ipairs(remoteList) do
+                    local id = Remote.id(h)
+                    if core.index[id] then rows[#rows + 1] = { id = id, home = h, name = h.name, owned = core:owns(id) } end
+                end
+                return rows
+            end,
+            garage = function() return telly.garage end, load = function(id) return furnish and furnish.architect and furnish.architect:count(id) or 0 end,
+            pressed = function() return travel.pressed() and not busyUI() end, taken = function() return remoteHint ~= nil end,
+            menu = menu, unmenu = unmenu, notify = function(text) UI.notify(text) end,
+            hint = function(text, x, y, z) if text then remoteHint, R.at = text, { x, y, z } end end,
+            curtain = function(a) remoteCurtain = a end })
+    end)
+    if ok and made then
+        telly.parking = made
+        remote.o.only = function() return made:only() end
+        remote.o.ways = function(row, lift) return made:ways(row, lift) end
+        -- The private lifts bought and placed in VCL Studio (vcl_private_lift).
+        local okL, own = pcall(function()
+            return require("vcl_private_lift").new({ core = core, log = vise.log, home = lookHome, pay = function() return life and life.pay end,
+                walls = function(id) return furnish and furnish.architect and furnish.architect:walls(id) or {} end,
+                boxes = function(id) return furnish and furnish.boxes(id) or {} end, lift = function(id) return made:has_lift(id) end,
+                changed = function(id) if furnish and furnish.refresh then furnish.refresh(id) end end })
+        end)
+        if okL then
+            telly.private_lift, remote.o.lift, made.o.lift = own, own, own
+            core.guard = function(id) return own:keeps(id) end
+            if furnish then furnish.private_lift = own end
+        else vise.log("VCL|LIFT|START_ERROR|" .. tostring(own)) end
+        -- Beside a lobby the furniture of a home takes the room that is left (vcl_lobby).
+        require("vcl_lobby").share(made, furnish and furnish.runtime, furnish and furnish.wall_runtime, function(id) return furnish.architect and furnish.architect:count(id) or 0 end)
+        local told = core.on_result
+        core.on_result = function(r)
+            if told then told(r) end
+            made:changed()
+        end
+    elseif not ok then
+        vise.log("VCL|PARKING|ERROR|start|" .. tostring(made))
+    end
+end
+
+-- The villas (vcl_villa_homes): built while he is near, never beside a home at a door or a parking.
+if remote then
+    local ok, made = pcall(function()
+        local late = trial and "vcl_villa_late_trial" or "vcl_villa_late"
+        return require("vcl_villa_homes").wire({ remote = remote, parking = telly.parking, homes = remoteHomes, furnish = furnish, claims = claims, travel = travel, props = Ports.props(),
+            log = vise.log, garage = function() return telly.garage end, say = function(text) UI.notify(text) end,
+            born = function() return vise.time.now() - vise.stats().uptime_ms / 1000 end,       -- (VISE starts with the game, once)
+            late = { get = function() return vise.storage.get(late) end, set = function(list) vise.storage.set(late, list) end } })
+    end)
+    if ok then telly.villas = made else vise.log("VCL|VILLA|ERROR|start|" .. tostring(made)) end
+    local stage = require("vcl_villa_homes").stage
+    if stage then stage.garage = function() return telly.garage end end
+end
+
+-- How much furniture a home holds, all that VCL puts in it counted (vcl_home_full).
+if furnish and remote then
+    local ok, made = pcall(function()
+        return require("vcl_home_full").wire({ furnish = furnish, remote = remote, switch = wall.switch, blinds = wall.blinds, home = lookHome,
+            villas = function() return telly.villas end, prefs = Ports.prefs("vcl_home_full"), say = function(text) UI.notify(text) end })
+    end)
+    if ok then
+        telly.full = made
+        -- Works are refused before they are paid, when the room would need the place of furniture that stands.
+        local function works(id, finish, windows)
+            local h, all = lookHome(id), {}
+            for k, v in pairs(h and h.finish or {}) do all[k] = v end
+            for k, v in pairs(finish or {}) do all[k] = v end
+            all.windows = windows or finish and finish.windows or all.windows
+            return h and made:works(id, all) or nil
+        end
+        local quote = looks.quote
+        if quote then
+            looks.quote = function(id, finish)
+                local full = works(id, finish)
+                if full then return nil, full end
+                return quote(id, finish)
+            end
+        end
+        if development then development.full = function(id, change) return (change.finish or change.windows) and works(id, change.finish, change.windows) or nil end end
+        if telly.private_lift then telly.private_lift.o.full = function(id) return furnish.interiors:full(id) and require("vcl_home_full").text(furnish.interiors:count(id)) or nil end end
+    else vise.log("VCL|FULL|ERROR|start|" .. tostring(made)) end
+end
+
+-- The garages (vcl_garage): the cars of the player at his homes. They pay through the rental life, and lend it their repairs.
+if life and life.pay then
+    local ok, made = pcall(function()
+        local function garage_stores()
+            local out = {}
+            for i, name in ipairs(require("vcl_garage").SAVE_NAMES) do out[i] = Ports.store(name) end
+            return out
+        end
+        -- The looks of the cars outside the save (the scripts vcl_garage_shelf_N, beside this one). Without them: what the save alone can hold.
+        local function garage_vault()
+            local Vault = require("vcl_garage_vault")
+            if not (vise.exports and vise.exports.has and vise.exports.call) then return nil end
+            return Vault.new({ shelves = Vault.lent(vise.exports), space = trial and "t" or "c", log = function(line) vise.log("VCL|VAULT|" .. line) end })
+        end
+        return require("vcl_garage").new({ core = core, room = function() local s = require("vcl_villa_homes").stage return not s or s:car() end, pay = function() return life.pay end, log = vise.log, busy = busyUI,
+            stores = garage_stores(), vault = garage_vault(), seed = function() return vise.perf and vise.perf.now_ms and vise.perf.now_ms() * 1000 or 0 end, port = require("vcl_garage_port").new({ log = vise.log, ray = travel.ray }),
+            notes = { get = function() return vise.storage.get(shared("vcl_garage_cars")) end,
+                set = function(t) vise.storage.set(shared("vcl_garage_cars"), t) end },
+            say = function(text) UI.notify(text) end,
+            hint = function(text, x, y, z) lifeHints.garage = text if text then telly.garage_at = { x, y, z } end end })
+    end)
+    if ok then
+        telly.garage, life.garage = made, made
+        -- The plans drawn in VCL Studio that are his: as his names, before the copies the Studio only reads.
+        local layouts = { vcl_parking_layouts = true, vcl_villa_layouts = true }      -- (KEPT of vcl_parking_link and of vcl_villa_link)
+        local function keep(key, value)
+            if layouts[key] then return Ports.keep(shared(key), value) end
+            return vise.storage.set(shared(key), value)
+        end
+        -- The names he gives to his garages: outside the save games, a name is worth no save block.
+        local okN, kept = pcall(function() return vise.storage.get(shared("vcl_garage_names")) end)
+        local names = okN and type(kept) == "table" and kept or {}
+        telly.garage_names = { get = function(id) return type(names[id]) == "string" and names[id] or nil end,
+            set = function(id, name)
+                local was = names[id]
+                names[id] = name
+                if Ports.keep(shared("vcl_garage_names"), names) then return true end      -- (the file full: a copy for the Studio makes room)
+                names[id] = was
+                return false
+            end }
+        made.names = telly.garage_names          -- (and to his cars: vcl_garage_manage)
+        telly.garage_where = function(id) return telly.parking and telly.parking:where(id) or telly.villas and telly.villas:garage_at(id) or made:street(id) end
+        if telly.parking then
+            local parking = telly.parking
+            made.o.parkings = function() return parking:parkings() end
+            parking:watch(made)
+            telly.signs = require("vcl_parking_signs").new({ parking = parking, garage = function() return telly.garage end, where = travel.where,
+                seated = function() return parking.o.port.seated() end, project = function(x, y, z) return promptPort and promptPort.project(x, y, z) end })
+            -- The plans drawn in VCL Studio. Without them, each parking has its ready-made one.
+            local okL, texts = pcall(function()
+                return require("vcl_parking_texts").new({ link = require("vcl_parking_link"), plan = require("vcl_memory").spare("vcl_parking_plan"), mode = trial and "trial" or "real",
+                    get = function(key) return vise.storage.get(shared(key)) end, set = keep,
+                    list = made.o.parkings, bays = function(id) return made:bays(id) end, own = function(id) local ok, why = made:may_enter(id) return ok == true, why end,
+                    home = function(id) local at = parking:where(id) return at and at.home end,
+                    ready = function() return require("vcl_memory").ready("vcl_parking_plan") end,
+                    loaded = function() return core.readonly and "never" or made:ready() end,
+                    busy = function(id) return parking:busy(id) end, log = vise.log })
+            end)
+            if okL then parking:follow(texts) else vise.log("VCL|PARKING|ERROR|plans|" .. tostring(texts)) end
+        end
+        if telly.villas then                            -- their garages, after the parkings (the Studio is told of the parkings alone)
+            local before = made.o.parkings
+            made.o.parkings = function() return telly.villas:parkings(before and before() or nil) end
+        end
+        if telly.villas then                            -- the villas drawn in VCL Studio (vcl_villa_link)
+            local okV, why = pcall(telly.villas.follow, telly.villas, { core = core, garage = function() return telly.garage end,
+                changed = function(id) if furnish and furnish.refresh then pcall(furnish.refresh, id) end end,
+                pay = function() return life.pay end,
+                over = function(id, room) return telly.full and telly.full:over(id, room) or 0 end,
+                things_at = function(id)                    -- his furniture, and the middle of his partitions ; nil: those of this save are not read yet
+                    local int, arch = furnish and furnish.interiors, furnish and furnish.architect
+                    if int and (int.state == "loading" or int.gen ~= core.gen) or arch and arch.gen ~= core.gen then return nil end
+                    local p, out = furnish and furnish.interiors and furnish.interiors.doc.props[id], {}
+                    for i, it in ipairs(p and p.items or {}) do out[i] = it end
+                    for _, w in ipairs(furnish and furnish.architect and furnish.architect:walls(id) or {}) do out[#out + 1] = { x = (w.x1 + w.x2) / 2, y = (w.y1 + w.y2) / 2, z = w.z or 0 } end
+                    return out
+                end,
+                texts = function(q)
+                    return require("vcl_parking_texts").new({ link = require("vcl_villa_link"), plan = require("vcl_memory").spare("vcl_villa_plan"), mode = trial and "trial" or "real",
+                        get = function(key) return vise.storage.get(shared(key)) end, set = keep,
+                        ready = function() return require("vcl_memory").ready("vcl_villa_plan") end,
+                        loaded = function() return core.readonly and "never" or core.ready == true and telly.garage ~= nil and telly.garage.gen == core.gen end,
+                        list = q.list, own = q.own, busy = q.busy, loses = q.loses, encode = q.encode, log = vise.log })
+                end })
+            if not okV then vise.log("VCL|VILLA|ERROR|plans|" .. tostring(why)) end
+        end
+        core.guard = function(id) return made:keeps(id) or telly.private_lift and telly.private_lift:keeps(id) or telly.villas and telly.villas:keeps(id) or nil end
+        if life.letting then life.letting.elsewhere = function() return made:works() end end
+        -- The works by hand on these cars (vcl_workshop). Without it the garage has its own, simpler repair.
+        local okW, shop = pcall(function()
+            return require("vcl_workshop").new({ garage = made, core = core, pay = function() return life.pay end, log = vise.log,
+                port = require("vcl_workshop_port").new({ log = vise.log, ray = travel.ray, garage = made.port }),
+                kit = require("vcl_workshop_kit").new({ garage = made, props = Ports.props(), ray = travel.ray, claims = claims, log = vise.log,
+                    parking = function() return telly.parking end,
+                    at = function(...) return require("vcl_memory").spare("vcl_parking_plan").at(...) end, corners = function(...) return require("vcl_memory").spare("vcl_parking_plan").corners(...) end,
+                    answers = function(...) return require("vcl_memory").spare("vcl_parking_plan").answers(...) end }),
+                say = function(text) UI.notify(text) end })
+        end)
+        if okW then
+            telly.workshop, made.workshop = shop, shop
+            if life.letting then life.letting.elsewhere = function() return shop:works() end end
+        else
+            vise.log("VCL|WORKSHOP|ERROR|start|" .. tostring(shop))
+        end
+        local told = core.on_result
+        core.on_result = function(r)
+            if told then told(r) end
+            if r.ok and r.kind == "sell" then pcall(made.sold, made, r.id) end
+        end
+    else
+        vise.log("VCL|GARAGE|ERROR|start|" .. tostring(made))
+    end
+end
+
 local furnishErrors, livingGen, remoteGen = 0, nil, nil
 -- Trial mode writes nothing in the save; the real homes are only read once, so that the game carries them on into a save
 -- made meanwhile (vcl_compat).
@@ -1740,8 +2025,15 @@ if trial then                                       -- what the script holds, in
     telly.heap = require("vcl_memory").log(vise.log)
     telly.heap:moment("load")
 end
+-- What only serves in a home, or at its door: loaded when he comes near one, a little ahead (vcl_memory.soon).
+telly.home_code = { "vcl_blinds_near", "vcl_fridge_near", "vcl_home_full_near", "vcl_inner_doors_near", "vcl_living_near", "vcl_panel_near",
+    "vcl_performance_near", "vcl_prompt_near", "vcl_room_lamps_near", "vcl_switch_near", "vcl_tv_near" }
 telly.main = function(dt)
     if telly.heap then telly.heap:tick(dt) end
+    if remote and (remote.pick or remote.inside or remote.job) or telly.villas and telly.villas.villa.up then
+        require("vcl_memory").soon(telly.home_code)
+    end
+    require("vcl_memory").tick(dt)                      -- the pages nobody looks at any more are let go
     if carry then carry = nil Compat.carry(vise) end
     if prompt then                                  -- first: what follows reads the key
         pcall(promptPort.watch, dt)
@@ -1751,6 +2043,10 @@ telly.main = function(dt)
     local ok, err = pcall(core.sync, core, dt)
     if not ok then vise.log("VCL|CORE|ERROR|" .. tostring(err)) end
     if newStory.asked then newStory.run() end
+    if telly.private_lift then
+        local okP, errP = pcall(telly.private_lift.tick, telly.private_lift)
+        if not okP then telly.private_lift.gen = core.gen vise.log("VCL|LIFT|ERROR|" .. tostring(errP)) end
+    end
     local okK, errK = pcall(remoteKeep, dt)
     if telly.listings then
         local okL, errL = pcall(telly.listings.tick, dt)
@@ -1774,13 +2070,15 @@ telly.main = function(dt)
         openIn = openIn - (dt or 0)
         if openIn <= 0 then
             openIn = nil
-            local okM, errM = pcall(openBig, "menu M")
+            local what = telly.opens or { openBig, "menu M" }
+            telly.opens = nil
+            local okM, errM = pcall(what[1], what[2])
             if not okM then vise.log("VCL|MENU|ERROR|" .. tostring(errM)) end
         end
     end
     if furnishIn then
         furnishIn = furnishIn - (dt or 0)
-        if furnishIn <= 0 then
+        if furnishIn <= 0 and (not furnish or furnish.pages_ready == nil or furnish.pages_ready()) then
             furnishIn = nil
             local up = shown()                         -- the app reads the same keys: put away first
             if up then pcall(up.close, up, "furnishing") end
@@ -1798,10 +2096,12 @@ telly.main = function(dt)
         remoteCurtain = 0
         if not core.ready and entryPort then pcall(entryPort.view_tick, dt) end
     end
+    if telly.parking and telly.parking.trip and not core.ready then telly.parking:abandon() end
     if remote and core.ready then
         if remoteGen ~= core.gen then                   -- perhaps saved inside a home ; the save has its own weather
             remoteGen = core.gen
             remote:look_again()
+            if telly.parking then telly.parking:abandon() end
             if telly.weather then telly.weather:forget() end
         end
         -- A passage moves the player: the app (and its tablet, view and hold) is put away first, and he gets up.
@@ -1809,6 +2109,12 @@ telly.main = function(dt)
         if remote.job and living and living:active() then pcall(living.release, living, "travel") end
         -- Under guard: never left frozen, in the dark or in the void by a fault of ours, however often it comes.
         if not remote:step(dt) then remoteCurtain = 0 end
+        if telly.parking then
+            telly.parking:step(dt)
+            if telly.parking:dark() and big:is_open() then pcall(big.close, big, "passage") end
+        end
+        if telly.villas then telly.villas:step(dt) end
+        if telly.full then pcall(telly.full.tick, telly.full, dt, (furnish.where())) end
         if telly.weather == nil then                    -- no rain through the ceiling of a home (vcl_weather)
             local okR, made = pcall(function()
                 return require("vcl_weather").new({ port = Ports.weather(), log = vise.log, on = function() return passagePrefs.get("rain") ~= true end })
@@ -1816,7 +2122,7 @@ telly.main = function(dt)
             telly.weather = okR and made or false
             if not okR then vise.log("VCL|WEATHER|ERROR|" .. tostring(made)) end
         end
-        if telly.weather then telly.weather:tick(dt, remote.inside ~= nil) end
+        if telly.weather then telly.weather:tick(dt, remote.inside ~= nil or telly.parking ~= nil and telly.parking.inside ~= nil or telly.villas ~= nil and telly.villas:covered()) end
         if entryPort then pcall(entryPort.view_tick, dt) end
     end
     if furnish then
@@ -1867,6 +2173,20 @@ telly.main = function(dt)
     end
     if trialTools then pcall(trialTools.tick, trialTools, dt) end
     if life then life:before(dt) end
+    if telly.garage then
+        local okG, errG = pcall(telly.garage.tick, telly.garage, dt, travel.pressed() and not (telly.parking and telly.parking:has_key()))
+        if not okG and telly.garage_said ~= tostring(errG) then
+            telly.garage_said, lifeHints.garage = tostring(errG), nil
+            vise.log("VCL|GARAGE|ERROR|tick|" .. telly.garage_said)
+        end
+        if telly.workshop then
+            local okW, errW = pcall(telly.workshop.tick, telly.workshop, dt)
+            if not okW and telly.workshop_said ~= tostring(errW) then
+                telly.workshop_said = tostring(errW)
+                vise.log("VCL|WORKSHOP|ERROR|tick|" .. telly.workshop_said)
+            end
+        end
+    end
     local lease_dt = trialTools and dt * trialTools:pace() or dt        -- the time of the leases, faster on demand in trial mode
     local okR, errR = pcall(rentals.tick, rentals, lease_dt)
     if not okR and not rentals.failed then
@@ -1941,12 +2261,16 @@ telly.main = function(dt)
         vise.log("VCL|PHONE|BIG|ERROR|" .. tostring(errB))
     end
 end
-require("vcl_memory").kept({ run = telly.main, on_tick = vise.on_tick, log = vise.log })    -- one tick too long is not the end of all of the above
--- A handler of its own, which goes on when the one above is stopped for good: nobody stays frozen or unseen.
-vise.on_tick(function() bigPort.guard() end)
+do
+    local first
+    first, telly.on_tick = require("vcl_memory").staying(vise.on_tick, vise.wait)
+    -- A handler of its own, which goes on when the one below is stopped for good: nobody stays frozen or unseen.
+    first(function() bigPort.guard() end)
+end
+require("vcl_memory").kept({ run = telly.main, on_tick = telly.on_tick, log = vise.log })    -- one tick too long is not the end of all of the above
 -- The model of the tablet is loaded ahead, so that the first opening is as quick as the others. A fault stops only this.
 local warmed = bigPort.warm ~= nil
-vise.on_tick(function(dt)
+telly.on_tick(function(dt)
     if not warmed then return end
     local okW, errW = pcall(bigPort.warm, dt)
     if not okW then
@@ -1956,31 +2280,51 @@ vise.on_tick(function(dt)
 end)
 -- The tenants in person: a handler of their own, so that whoever was asked of the game is taken away whatever happens above.
 if life and life.people then
-    vise.on_tick(function(dt) if life.people then life.people:tick(dt) end end)
+    telly.on_tick(function(dt) if life.people then life.people:tick(dt) end end)
 end
 -- The promotional shots (vcl_cinema): nothing is done before the event "vcl.cinema" asks for one. A handler of its own.
 do
-    local ok, err = pcall(function()
+    local cinema, asked = nil, vise.storage.get("vcl_cinema_open") ~= nil and {} or nil
+    local function make()
         local port = require("vcl_cinema_port")
         local say = UI.notify
-        local cinema = require("vcl_cinema").new({ log = vise.log, say = function(text) say(text) end,
+        cinema = require("vcl_cinema").new({ log = vise.log, say = function(text) say(text) end,
             port = port.new(Ports.props(), Ports.travel(), { log = vise.log, get = vise.storage.get, set = vise.storage.set,
                 emit = function(name, payload) vise.events.emit(name, payload) end }),
             hooks = port.hooks({ trial = trial and true or false, core = core, looks = looks, rows = remoteHomes, travel = travel,
                 remote = function() return remote end, furnish = function() return furnish end, living = function() return living end,
                 tools = function() return trialTools end, big = big, big_port = bigPort, screen = screen, open_big = openBig }) })
-        vise.events.on("vcl.cinema", function(p)
-            -- In trial mode only: the camera, the hour and the weather of the real game are never touched.
-            if trial or type(p) == "table" and p.cmd == "stop" then return cinema:hear(p) end
-            vise.log("VCL|CINEMA|refused|trial mode only")
-        end)
-        vise.events.on("vise.mods.restore_all", function() cinema:hear({ cmd = "stop", why = "restore all" }) end)
         UI.notify = function(text, ...)
             if cinema:quiet() then return vise.log("VCL|CINEMA|UNSAID|" .. tostring(text)) end
             return say(text, ...)
         end
-        vise.on_tick(function(dt) cinema:step(dt) end)
         telly.cinema = cinema
+    end
+    local ok, err = pcall(function()
+        vise.events.on("vcl.cinema", function(p)
+            -- In trial mode only: the camera, the hour and the weather of the real game are never touched.
+            if trial or type(p) == "table" and p.cmd == "stop" then
+                if cinema then return cinema:hear(p) end
+                asked = asked or {}
+                asked[#asked + 1] = p
+                return
+            end
+            vise.log("VCL|CINEMA|refused|trial mode only")
+        end)
+        vise.events.on("vise.mods.restore_all", function() if cinema then cinema:hear({ cmd = "stop", why = "restore all" }) end end)
+        telly.on_tick(function(dt)
+            if asked then
+                local list = asked
+                asked = nil
+                local okM, errM = pcall(make)
+                if not okM then
+                    cinema = nil
+                    return vise.log("VCL|CINEMA|ERROR|start|" .. tostring(errM))
+                end
+                for _, p in ipairs(list) do cinema:hear(p) end
+            end
+            if cinema then cinema:step(dt) end
+        end)
     end)
     if not ok then vise.log("VCL|CINEMA|ERROR|start|" .. tostring(err)) end
 end
@@ -2000,6 +2344,10 @@ if vise.on_unload then
             pcall(rooms.flush, rooms)
         end
         if trialTools then pcall(trialTools.unload, trialTools) end
+        if telly.villas then pcall(telly.villas.release, telly.villas) end
+        if telly.parking then pcall(telly.parking.release, telly.parking) end
+        if telly.workshop then pcall(telly.workshop.unload, telly.workshop) end
+        if telly.garage then pcall(telly.garage.unload, telly.garage) end
         if life then pcall(life.unload, life) end
         doors:release()
         if remote then pcall(remote.release, remote) end

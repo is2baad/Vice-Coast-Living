@@ -5,7 +5,7 @@
 -- VCL selection: furniture chosen on its 3D shape, then seen standing in a finished room in game (26 Dec 2026):
 -- complete, clean, the right size. Offered first in the catalog; the whole catalog stays below it.
 -- Rows as in vcl_furniture_data: model||label|bb_min|bb_max (centimetres)|g.
-return { id = "selection", name = "VCL selection", subs = {
+return require("vcl_memory").page("vcl_selection_data", { id = "selection", name = "VCL selection", subs = {
     { id = "beds", name = "Beds", items = {
         "prop_am_bed_queen_03a||Bed queen 03|-96,-241,0|97,0,167|g",
         "prop_am_bed_king_02a||Bed king 02|-132,-244,0|123,0,116|g",
@@ -217,4 +217,4 @@ return { id = "selection", name = "VCL selection", subs = {
         "prop_am_bedpillow_01a||Bedpillow 01|-37,-28,0|36,28,19|g",
         "mint_coathooks_01a||Coathooks 01|-25,-11,0|25,0,16|g",
     } },
-} }
+} })

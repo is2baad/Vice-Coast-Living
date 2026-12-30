@@ -59,7 +59,7 @@
     LICENSE: 'Licence of VCL: GNU GPL version 3', 'LICENSE-EXCEPTION.txt': 'Additional permission for the game', 'THIRD-PARTY-NOTICES.md': 'Third-party notices', 'DEPENDENCIES.md': 'Dependencies of the mod and of the Studio', 'VCL-DESKTOP-DEPENDENCIES.md': 'Dependencies of VCL Desktop',
     'CREDITS.md': 'Credits', 'AUTHORS.md': 'Authors', 'DISCLAIMER.md': 'Disclaimer', 'TRADEMARKS.md': 'Name and logo', 'PRIVACY.md': 'Privacy',
     'LICENSES/MIT.txt': 'MIT License', 'LICENSES/CC-BY-4.0.txt': 'Creative Commons Attribution 4.0', 'LICENSES/CC0-1.0.txt': 'Creative Commons Zero 1.0', 'three.js': 'three.js: MIT License', dotnet: '.NET: MIT License', 'dotnet-notices': '.NET: third-party notices', 'dotnet-library': '.NET Library licence',
-    wpf: 'WPF: MIT License', webview: 'WebView2 SDK: licence', 'webview-notices': 'WebView2 SDK: notices', inno: 'Inno Setup License',
+    wpf: 'WPF: MIT License', webview: 'WebView2 SDK: licence', 'webview-notices': 'WebView2 SDK: notices', inno: 'Inno Setup License', vise: 'VISE: licences',
   };
   async function read(name) {
     const text = await act(null, () => call('text.read', { name }));
@@ -68,6 +68,7 @@
     if (body.classList.contains('paper')) { const h = body.querySelector('h2'); if (h) h.remove(); }
     dialog([el('h2', {}, TEXTS[name]), body], [button('Close', close, 'main')], { label: TEXTS[name], wide: true });
   }
+  App.readText = read;
   const textButton = (name, words) => button(words || TEXTS[name], () => read(name));
 
   // What the application adds to the credits of the mod: the parts it is made of.
@@ -89,16 +90,18 @@
         el('div.acts', {}, button('Project page', () => open('project'), 'main'), button('Community', () => open('community')), button("Player's guide", guide, '', 'file'), button('Requirements', () => App.go('requirements')), textButton('LICENSE', 'Licence')))),
       el('section.section', {}, el('h2', {}, 'Thank you'), credits),
       el('section.section', {}, el('h2', {}, 'Inside VCL Desktop'), el('p.soft', {}, 'What this application adds to the mod and to the Studio.'), el('div.lines', { id: 'parts', style: 'margin-top:12px' }, PARTS.map(([name, text, to, licence, more]) => el('div.line', {}, el('div.grow', {}, el('h3', {}, name), el('p', {}, text)), el('div.acts', {}, button('Page', () => open(to), 'plain'), more.map((m) => textButton(m, m.endsWith('notices') ? 'Notices' : 'Library licence')), textButton(licence, 'Licence')))))),
+      el('section.section', { id: 'vise' }, el('h2', {}, 'Not inside, installed when you ask'), el('div.lines', { style: 'margin-top:12px' }, el('div.line', {}, el('div.grow', {}, el('h3', {}, 'VISE'), el('p', {}, 'By letilav0. MIT License. The script extender that VCL runs on. VCL Desktop holds no file of it: it downloads the official release from the page of its author when you press Install VISE. It uses ViceHook, by Ethan Aldrich, and Luau, by Roblox and Lua.org, both under the MIT License.')),
+        el('div.acts', {}, button('Page', () => open('vise'), 'plain'), textButton('vise', 'Licences'))))),
       el('section.section', {}, el('h2', {}, 'Full texts'), el('p.soft', {}, 'They come with the program and need no connection.'), el('div.texts', { id: 'texts' }, ['LICENSE', 'LICENSE-EXCEPTION.txt', 'THIRD-PARTY-NOTICES.md', 'DEPENDENCIES.md', 'VCL-DESKTOP-DEPENDENCIES.md', 'three.js', 'LICENSES/MIT.txt', 'LICENSES/CC-BY-4.0.txt', 'LICENSES/CC0-1.0.txt', 'AUTHORS.md', 'DISCLAIMER.md', 'TRADEMARKS.md', 'PRIVACY.md'].map((n) => textButton(n)))));
   };
 
   // ---- what VCL needs -----------------------------------------------------------------------------------------------------------------------
   const STATES = { found: ['good', 'Found'], choose: ['note', 'Found, not chosen'], unsure: ['note', 'Found, to check'], old: ['bad', 'Too old'], missing: ['bad', 'Missing'], included: ['good', 'Included'], unneeded: ['good', 'Not needed'] };
   App.requirement = (r) => el('div.line.need', { 'data-id': r.id, 'data-state': r.state }, el('div.grow', {}, el('h3', {}, r.name), el('p', {}, r.what), el('p.how', {}, r.text)), el('span.tag.' + STATES[r.state][0], {}, STATES[r.state][1]),
-    r.link || r.id === 'game' && r.state !== 'found' ? el('div.acts', {}, r.link ? button(r.linkText, () => open(r.link)) : button('Choose the folder', () => App.guide())) : null);
+    r.link || r.id === 'game' && r.state !== 'found' ? el('div.acts', {}, r.id === 'vise' && App.state.game ? button('Look at VISE', () => App.vise(), r.state === 'found' ? '' : 'main') : null, r.link ? button(r.linkText, () => open(r.link)) : button('Choose the folder', () => App.guide())) : null);
   pages.requirements = async () => {
     const all = await call('requirements'), bad = all.filter((r) => /^(missing|old)$/.test(r.state)), notes = all.filter((r) => /^(choose|unsure)$/.test(r.state));
-    return el('div.wrap', {}, el('div.top', {}, el('div', {}, el('h1', {}, 'What VCL needs'), el('p', {}, 'The Studio only needs WebView2. The game and VISE are for playing with VCL. The buttons open official pages in your browser: VCL downloads and installs none of them.')), el('div.acts', {}, button('Look again', () => App.show(), 'main', 'again'))),
+    return el('div.wrap', {}, el('div.top', {}, el('div', {}, el('h1', {}, 'What VCL needs'), el('p', {}, 'The Studio only needs WebView2. The game and VISE are for playing with VCL. The buttons open official pages in your browser: Only VISE can also be installed from here, when you ask.')), el('div.acts', {}, button('Look again', () => App.show(), 'main', 'again'))),
       el('div.state', {}, el('div.ring' + (bad.length ? '.bad' : notes.length ? '.note' : ''), {}, icon(bad.length || notes.length ? 'warn' : 'good')), el('div', {}, el('h2', {}, bad.length ? (bad.length === 1 ? 'One thing is' : bad.length + ' things are') + ' missing to play in the game' : notes.length ? 'Almost ready' : 'You have everything'), el('p', {}, bad.length ? bad.map((r) => r.name).join(', ') + '.' : notes.length ? notes.map((r) => r.name).join(', ') + ': see below.' : 'VCL can run in your game.'))),
       el('div.lines', { id: 'needs', style: 'margin-top:18px' }, all.map(App.requirement)),
       el('section.section', {}, el('h2', {}, 'How to play, step by step'), el('div.lines', { style: 'margin-top:12px' }, el('div.line', {}, el('div.grow', {}, el('h3', {}, "Player's guide"), el('p', {}, 'Your first home, the keys, renting, repairs. Its page "Install it" speaks of the archive (ZIP) of VCL: with VCL Desktop, the Install button does that, and Python is not needed.')), el('div.acts', {}, button('Open the guide', guide))))));

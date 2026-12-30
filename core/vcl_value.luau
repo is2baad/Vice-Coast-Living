@@ -33,10 +33,12 @@ Value.RENT = 3              -- the credit counts this much in the rent: works ar
 local PART = {}
 for _, p in ipairs(Value.PARTS) do PART[p] = true end
 
--- opts: core ; store (vcl_home_store) ; state(id) -> 0..100, the general state of a home, or nil ; log(text)
+-- opts: core ; store (vcl_home_store) ; state(id) -> 0..100, the general state of a home, or nil ; log(text) ;
+--   more(id, rent) -> what the parking place let with this home adds to its rent (optional, vcl_let_places)
 function Value.new(opts)
     local self = setmetatable({}, Value)
     self.core, self.store, self.state, self.log = opts.core, opts.store, opts.state, opts.log or function() end
+    self.more = opts.more
     return self
 end
 
@@ -112,11 +114,13 @@ function Value:resale(id, usual, paid)
 end
 
 -- The rent the market would take for one period: a new lease asks for it, a negotiation is judged by it.
-function Value:rent(id)
+-- bare: without the parking place that is let with the home.
+function Value:rent(id, bare)
     local p = self.core.state.owned[id]
     if not p then return nil end
     local credit = Value.credit(p.paid, self:works(id).counted)
-    return math.max(1, math.floor((p.paid + credit * Value.RENT) * Rentals.RATE * (1 - worn(self, id, Value.NEGLECT_RENT))))
+    local rent = math.max(1, math.floor((p.paid + credit * Value.RENT) * Rentals.RATE * (1 - worn(self, id, Value.NEGLECT_RENT))))
+    return rent + (not bare and self.more and self.more(id, rent) or 0)
 end
 
 -- For the pages: periods of rent before a work is paid back by the rent it adds (nil: never).

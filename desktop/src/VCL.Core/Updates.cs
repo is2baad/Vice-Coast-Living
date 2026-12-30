@@ -96,6 +96,13 @@ public sealed partial class Updates(string? testFile = null, HttpMessageHandler?
         if (Test && testFiles is null) throw new InstallException("This list is test data: nothing can be downloaded from it.");
         var file = release.Files.FirstOrDefault(f => f.Name == name) ?? throw new InstallException($"VCL {release.Version} has no file {name}. Look at its page.");
         if (file.Sha256 is null || file.Size is <= 0 or > Most) throw new InstallException($"GitHub gives no fingerprint for {name}, so it cannot be checked. Download it from its page.");
+        return await Fetch(network, $"{Pages}releases/download/{Uri.EscapeDataString(release.Tag)}/{Uri.EscapeDataString(name)}", name, file.Size, file.Sha256, folder, "update", "the one GitHub published", progress, stop, Test ? Path.Combine(testFiles!, name) : null);
+    }
+
+    /// <summary>One file from an address of GitHub, of which the size and the SHA-256 are known. Anything else than that file is deleted.</summary>
+    /// <param name="local">For tests: a file of this computer, instead of the network.</param>
+    internal static async Task<string> Fetch(HttpMessageHandler? network, string address, string name, long size, string sha256, string folder, string what, string expected, IProgress<(long Done, long All)>? progress, CancellationToken stop, string? local = null)
+    {
         Directory.CreateDirectory(folder);
         string part = Path.Combine(folder, name + ".part"), done = Path.Combine(folder, name);
         Files.Remove(part); Files.Remove(done);
@@ -104,9 +111,9 @@ public sealed partial class Updates(string? testFile = null, HttpMessageHandler?
             using var http = network is null ? new HttpClient() : new HttpClient(network, false);
             http.Timeout = Silence;                                                                  // until the answer begins; then for each piece, below
             http.DefaultRequestHeaders.UserAgent.ParseAdd("VCL-Desktop");
-            using var answer = Test ? null : await http.GetAsync($"{Pages}releases/download/{Uri.EscapeDataString(release.Tag)}/{Uri.EscapeDataString(name)}", HttpCompletionOption.ResponseHeadersRead, stop);
+            using var answer = local is not null ? null : await http.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, stop);
             if (answer is { IsSuccessStatusCode: false }) throw new InstallException($"GitHub did not give the file ({(int)answer.StatusCode}). Try again later. Nothing was changed.");
-            await using var from = answer is null ? File.OpenRead(Path.Combine(testFiles!, name)) : await answer.Content.ReadAsStreamAsync(stop);
+            await using var from = answer is null ? File.OpenRead(local!) : await answer.Content.ReadAsStreamAsync(stop);
             long got = 0;
             await using (var to = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, true))
             {
@@ -117,20 +124,20 @@ public sealed partial class Updates(string? testFile = null, HttpMessageHandler?
                     quiet.CancelAfter(Silence);
                     int n = await from.ReadAsync(piece, quiet.Token);
                     if (n == 0) break;
-                    if ((got += n) > file.Size) break;                                               // never more than what was announced
+                    if ((got += n) > size) break;                                               // never more than what was announced
                     await to.WriteAsync(piece.AsMemory(0, n), stop);
-                    progress?.Report((got, file.Size));
+                    progress?.Report((got, size));
                 }
                 to.Flush(true);
             }
-            if (got != file.Size) throw new InstallException("The download is not complete. Check your connection and try again. Nothing was changed.");
-            if (Files.Hash(part) != file.Sha256) throw new InstallException("The file that arrived is not the one GitHub published. It was deleted, and nothing was changed.");
+            if (got != size) throw new InstallException("The download is not complete. Check your connection and try again. Nothing was changed.");
+            if (Files.Hash(part) != sha256) throw new InstallException($"The file that arrived is not {expected}. It was deleted, and nothing was changed.");
             File.Move(part, done);
             return done;
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw new InstallException("The update was cancelled. Nothing was changed."); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw new InstallException($"The {what} was cancelled. Nothing was changed."); }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { throw new InstallException("The download stopped: GitHub could not be reached. Nothing was changed."); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InstallException("The download could not be written: " + e.Message + " Nothing was changed."); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InstallException("The download could not be written: " + Files.Why(e) + " Nothing was changed."); }
         finally { try { Files.Remove(part); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     }
 

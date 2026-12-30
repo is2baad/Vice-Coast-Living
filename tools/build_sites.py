@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 is2baad
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Turns the offline survey of the map into core/vcl_sites.luau (the buildings VCL can plan apartments in).
+"""Turns the offline survey of the map into core/vcl_sites.luau and core/vcl_sites_data.luau (the buildings VCL can plan apartments in).
 
     python tools/build_sites.py <survey.json> [--places places.json] [--max N] [--dry]
 
@@ -23,6 +23,7 @@ import math
 import os
 import re
 import sys
+import textwrap
 
 MIN_WIDTH = 5.3      # the smallest ready-made room (5 m) plus its margins
 MIN_DEPTH = 3.55     # the shallowest ready-made room
@@ -166,8 +167,9 @@ CELL = 64            # metres: the doors of roofs are kept by cell
 
 # How the file is written. 400 buildings as tables of tables took 0.7 MiB of the 16 the whole mod shares. They are three
 # texts now, a line per building or per cell; a building is read when somebody asks for one of its fields, and what
-# was read goes at the next collection of the heap. READER is the end of the module.
-READER = r"""
+# was read goes at the next collection of the heap. The texts are a module of their own (vcl_sites_data), let go when nothing
+# reads them; the ids stay (vcl_sites). DATA_READER is the end of the first, READER the end of the second.
+DATA_READER = r"""
 local find, cut, byte = string.find, string.sub, string.byte
 -- (string.split tries no pattern: VISE counts every try. The other Luas the tools run have none.)
 local split = string.split or function(text, sep)
@@ -225,10 +227,23 @@ local function place(id)
         doors = doors }
 end
 
+-- roof("31:29") -> "68 237 461;78 237 461", or nil
+local function roof(key)
+    local _, from = find(ROOFS, "\n" .. key .. "=", 1, true)
+    if not from then return nil end
+    return cut(ROOFS, from + 1, find(ROOFS, "\n", from, true) - 1)
+end
+return require("vcl_memory").page("vcl_sites_data", { site = site, place = place, roof = roof })
+""".lstrip("\n")
+
+READER = r"""
+-- What a building is, read from its line. The lines are only in memory while something is read in them, and a minute after (vcl_memory).
+local Data = require("vcl_memory").spare("vcl_sites_data")
+
 -- A building: a table with its id, that reads the rest when a field is asked. What is written in it stays in it.
 -- (weak: what was read serves until the next collection, so that a loop over all of them reads each once.)
 local kept = setmetatable({}, { __mode = "v" })
-local function list(text, read, fixed)
+local function list(ids, read, fixed)
     local out = {}
     local mt = { __index = function(b, key)
         local v = fixed[key]
@@ -236,33 +251,22 @@ local function list(text, read, fixed)
         local id = b.id
         local all = kept[id]
         if not all then
-            all = read(id)
+            all = Data[read](id)
             kept[id] = all
         end
         return all[key]
     end }
-    local at = 1
-    while at < #text do
-        out[#out + 1] = setmetatable({ id = cut(text, at + 1, find(text, "|", at, true) - 1) }, mt)
-        at = find(text, "\n", at + 1, true)
-    end
+    for id in string.gmatch(ids, "%S+") do out[#out + 1] = setmetatable({ id = id }, mt) end
     return out
 end
 
 -- (verified: nobody has stood there; place: an address, see above. Both are answered without reading the building.)
-local sites = list(SITES, site, { verified = false })
-sites.places = list(PLACES, place, { verified = false, place = true })
+local sites = list(SITES, "site", { verified = false })
+sites.places = list(PLACES, "place", { verified = false, place = true })
 sites.of = {}
-for _, pair in ipairs(split(OF, " ")) do
-    local bar = find(pair, "=", 1, true)
-    sites.of[cut(pair, 1, bar - 1)] = cut(pair, bar + 1)
-end
+for id, main in string.gmatch(OF, "(%S+)=(%S+)") do sites.of[id] = main end
 -- roofs.cells["31:29"] -> "68 237 461;78 237 461", or nil
-sites.roofs = { cell = CELL, cells = setmetatable({}, { __index = function(_, key)
-    local _, from = find(ROOFS, "\n" .. key .. "=", 1, true)
-    if not from then return nil end
-    return cut(ROOFS, from + 1, find(ROOFS, "\n", from, true) - 1)
-end }) }
+sites.roofs = { cell = CELL, cells = setmetatable({}, { __index = function(_, key) return Data.roof(key) end }) }
 return sites
 """.lstrip("\n")
 
@@ -293,7 +297,7 @@ def rows_text(name, lines):
     return ["local %s = [[" % name, "", *lines, "]]"]
 
 
-def write_places(more, out):
+def write_places(more, out, ids):
     """The addresses, which building each surveyed site is in, and the doors of roofs and high decks."""
     models, lines = {}, []
     for p in more["places"]:
@@ -309,19 +313,20 @@ def write_places(more, out):
     for k in range(0, len(names), 4):
         out.append("    " + " ".join(lua(n) + "," for n in names[k:k + 4]))
     out.append("}")
+    ids.append(("PLACES", [p["id"] for p in more["places"]]))
     # (of and names speak of every site of the survey: those that were left out are not in the list, and stay out of it here too)
-    out += ["local OF = \"" + " ".join("%s=%s" % pair for pair in sorted(more["of"].items())) + "\""]
+    ids.append(("OF", ["%s=%s" % pair for pair in sorted(more["of"].items())]))
     cells = {}
     for x, y, z in more["roofs"]:
         a, b = math.floor(x / CELL), math.floor(y / CELL)
         cells.setdefault((a, b), set()).add((round((x - a * CELL) * 10), round((y - b * CELL) * 10), round(z * 10)))
-    out += ["local CELL = %d" % CELL] + rows_text("ROOFS", ["%d:%d=%s" % (a, b, ";".join("%d %d %d" % q for q in sorted(points)))
-                                                           for (a, b), points in sorted(cells.items())])
+    out += rows_text("ROOFS", ["%d:%d=%s" % (a, b, ";".join("%d %d %d" % q for q in sorted(points)))
+                                 for (a, b), points in sorted(cells.items())])
 
 
 def write(rows, path, source, more=None):
     more = more or {"places": [], "of": {}, "roofs": []}
-    out = [
+    head = [
         "-- SPDX-FileCopyrightText: 2026 is2baad",
         "-- Place names: GTADB (https://gtadb.org), changed; see THIRD-PARTY-NOTICES.md",
         "-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception",
@@ -336,6 +341,8 @@ def write(rows, path, source, more=None):
         "-- road: metres to the nearest lamp, hydrant, meter or road sign standing at that height; gps: the way in from the street.",
         "-- NONE was seen in game. of: the building each site above is in. roofs: %d doors that open on a roof or a high deck," % len(more["roofs"]),
         "-- \"x y z;\" from the corner of a cell of 64 m, in tenths of a metre.",
+    ]
+    out = head + [
         "-- The lists are texts, one line per building: the module gives tables that read their line when they are asked. Numbers",
         "-- are in thousandths (axis and size: ten thousandths), four digits of base 89 each (see tools/build_sites.py).",
         "",
@@ -348,8 +355,17 @@ def write(rows, path, source, more=None):
         digits([round(r["ux"], 5), round(r["uy"], 5), r["floor"], r["depth"], r["hall"], r["door"], r["height"]], 10000),
         digits([r["gps"][a] for a in "xyz"] if r["gps"] else []), "^".join(r["checks"]),
         digits([d[k] for d in r["doors"] for k in ("x", "y", "lo", "hi")])) for r in rows])
-    write_places(more, out)
-    out += ["", READER]
+    ids = [("SITES", [r["id"] for r in rows])]
+    write_places(more, out, ids)
+    out += ["", DATA_READER]
+    with open(path[:-len(".luau")] + "_data.luau", "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out))
+    out = head + ["-- This module has the ids; vcl_sites_data has the texts, one line per building, and reads them.", ""]
+    for name, names in ids:
+        assert not any(re.search(r"\s|=.*=", n) for n in names)
+        lines = textwrap.wrap(" ".join(names), 150, break_long_words=False, break_on_hyphens=False)
+        out += ["local %s = [[" % name, *lines, "]]"]
+    out += ["local CELL = %d" % CELL, "", READER]
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out))
 

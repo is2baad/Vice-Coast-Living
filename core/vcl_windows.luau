@@ -13,7 +13,7 @@
 
 local W = {}
 
-local floor, ceil, max, min, huge = math.floor, math.ceil, math.max, math.min, math.huge
+local floor, ceil, max, min, huge, abs = math.floor, math.ceil, math.max, math.min, math.huge, math.abs
 
 W.MAX = 8
 W.END = 0.30            -- metres kept from the end of a wall (glass walls may start at the corner)
@@ -123,6 +123,37 @@ end
 
 -- Ready-made windows for a room of w x d, for the menus: { { id, name, windows (text) }, ... }, only what fits.
 -- outdoor: a home on open ground, whose openings all go up to the roof (vcl_shell).
+-- The open curtains are wider than their window (half: metres to each side) and went through a partition that meets the wall beside it (seen in
+-- game on 30 Dec 2026). They move aside a little (most), or stay away. edges: from W.by_edge ; walls: { x1, y1, x2, y2 } in the home's frame.
+W.CURTAIN = { half = 1.645, gap = 0.08, most = 0.35, near = 0.2 }
+function W.curtains(edges, w, d, walls)
+    local C = W.CURTAIN
+    local need = C.half + C.gap
+    for _, p in ipairs(walls or {}) do
+        for _, e in ipairs({ { p.x1, p.y1, p.x2, p.y2 }, { p.x2, p.y2, p.x1, p.y1 } }) do
+            local x, y = e[1], e[2]
+            local along = abs(e[3] - x) > abs(e[4] - y)         -- it runs across the home: it meets the walls at the sides
+            for name, on in pairs({ front = not along and y < C.near and x + w / 2, back = not along and y > d - C.near and w / 2 - x,
+                left = along and x < C.near - w / 2 and d - y, right = along and x > w / 2 - C.near and y }) do
+                for _, o in ipairs(on and edges[name] or {}) do
+                    if o.dress == "c" then
+                        if on < o.s then o.from = max(o.from or -huge, on + need) else o.to = min(o.to or huge, on - need) end
+                    end
+                end
+            end
+        end
+    end
+    for _, name in ipairs({ "front", "right", "back", "left" }) do
+        for _, o in ipairs(edges[name]) do
+            if o.from or o.to then
+                local from, to = o.from or -huge, o.to or huge
+                local s = max(from, min(to, o.s))
+                if from > to or abs(s - o.s) > C.most then o.dress = "n" else o.hang = s end
+            end
+        end
+    end
+    return edges
+end
 function W.presets(w, d, outdoor)
     local out = { { id = "none", name = "No window", windows = "" } }
     local function add(id, name, list)
@@ -344,7 +375,7 @@ function W.wall(len, opens, model, near0, near1)
         else
             for i = 1, k.glass do put("glass_frag_bk04_apt_3m_2m95", o.a + 3 * i - 1.5, -0.05, 0, 0, 0, "window") end
         end
-        if o.dress == "c" then put("mint_dd_curtain_01b", o.s, 0.06, 0.02, 180, 0, "curtain")
+        if o.dress == "c" then put("mint_dd_curtain_01b", o.hang or o.s, 0.06, 0.02, 180, 0, "curtain")
         elseif o.dress == "v" then put("mint_blind_vertical_1m9_1m2_01a", o.s, 0.13, 2.16, 180, 1.283, "curtain")
         elseif o.dress == "r" then put("mint_ky35_hse1b_rollerblind_down_01a", o.s, 0.05, 1.70, 180, 0.77, "curtain") end
     end

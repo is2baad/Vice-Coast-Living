@@ -23,8 +23,6 @@
 -- Pure: no game call. Common subset of Luau and Lua 5.1. Tested outside the game.
 
 local G = require("vcl_geometry")
-local Fixtures = require("vcl_fixtures")
-local Reach = require("vcl_reach")
 
 local Fridge = {}
 Fridge.__index = Fridge
@@ -63,73 +61,12 @@ Fridge.TEXT = { open = "E   Open the fridge", pick = "G   Take: ", broken = "The
 local abs, sqrt, max, min = math.abs, math.sqrt, math.max, math.min
 local function flat(ax, ay, bx, by) return sqrt((ax - bx) ^ 2 + (ay - by) ^ 2) end
 
--- The fridges ------------------------------------------------------------------------------------------------------------
--- { pattern, how far its front is, half its width, set of clips, low, exact, grip, hinge }. Sizes: the catalogue's.
--- hinge: { metres to his right of the middle, metres before its origin, length of the leaf }: the bone of the door in the model (levels.rpf,
--- read on 27 Dec 2026 for 01a, 03a, 04a, half_01b and hot1b ; the same for their variants). nil: not known, that door is not turned.
--- grip: where its handle is, metres to his right of the middle; from the hinge of its door in the model. nil: not known, the middle.
--- exact: the clips of that set were made for this very model: their "_fridge" twins turn its door (they name its bones).
-local SHAPES = {
-    { "^prop_am_fridge_nb15b_hot1b_01a$", 0.97, 0.45, "hot1b", exact = true, grip = -0.32, hinge = { 0.41, 0.903, 0.86 } },
-    { "^prop_am_fridge_01c$", 0.89, 0.44, "tall", exact = true, grip = -0.32, hinge = { 0.41, 0.819, 0.85 } },
-    { "^prop_am_fridge_half_01b$", 0.70, 0.30, "half", low = true, exact = true, grip = -0.20, hinge = { 0.23, 0.629, 0.53 } },
-    { "^prop_am_fridge_03", 0.89, 0.47, "tall", hinge = { 0.46, 0.797, 0.46 } },
-    { "^prop_am_fridge_04", 0.71, 0.39, "tall", grip = 0.28, hinge = { -0.347, 0.619, 0.74 } },
-    { "^prop_am_fridge_02", 0.76, 0.33, "tall" }, { "^prop_am_fridge_05", 0.42, 0.51, "tall" },
-    { "^prop_am_fridge_chest", 0.99, 0.66, "half", low = true },
-    { "^prop_am_fridge_half", 0.70, 0.30, "half", low = true, grip = -0.20, hinge = { 0.23, 0.629, 0.53 } }, { "^prop_am_fridge_wyman", 0.70, 0.30, "half", low = true },
-    { "^prop_am_bar_fridge_01", 0.39, 0.62, "half", low = true }, { "^prop_am_bar_fridge_02", 0.62, 0.42, "tall" },
-    { "^prop_am_bar_fridge_03", 0.48, 0.22, "half", low = true }, { "^prop_am_bar_fridge_04", 0.65, 0.45, "half", low = true },
-    { "^prop_am_bar_fridge_05", 0.36, 0.55, "half", low = true },
-    { "^mint_fridge_com_01", 0.87, 0.60, "tall" }, { "^mint_fridge_com_02", 0.66, 0.50, "half", low = true },
-    { "^prop_am_fridge_01", 0.90, 0.44, "tall", grip = -0.32, hinge = { 0.41, 0.819, 0.85 } },
-    { "", 0.89, 0.44, "tall" },
-}
 local known = {}
-function Fridge.shape(model)
-    if type(model) ~= "string" then return nil end
-    if known[model] == nil then
-        known[model] = false
-        if Fixtures.kind(model) == "fridge" then
-            for _, s in ipairs(SHAPES) do
-                if string.find(model, s[1]) then
-                    known[model] = { front = s[2], half = s[3], set = s[4], low = s.low == true, exact = s.exact == true, grip = s.grip, hinge = s.hinge }
-                    break
-                end
-            end
-        end
-    end
-    return known[model] or nil
-end
 
 -- The point (x, y) of a fridge's own axes, in the world.
 local function world(p, x, y)
     local cs, sn = math.cos(p.h), math.sin(p.h)
     return p.x + x * cs - y * sn, p.y + x * sn + y * cs
-end
-
--- The same, seen from the fridge: metres to his right of its middle, metres before its front.
-local function before(p, s, x, y)
-    local cs, sn, dx, dy = math.cos(p.h), math.sin(p.h), x - p.x, y - p.y
-    return dx * cs + dy * sn, dx * sn - dy * cs - s.front
-end
-
--- Where he is out of the way of the leaf, however far it opens: outside the circle its end goes round. From (side, gap): there already, or
--- a step back, by itself or with one away from the hinge: the places, the best first ; none: too far from the front, or no known hinge.
-local function round(s) local q = s.hinge return sqrt(q[3] ^ 2 + (s.front - q[2]) ^ 2) + Fridge.BODY end
-function Fridge.clear(s, side, gap)
-    return s.hinge ~= nil and flat(side, gap + s.front, s.hinge[1], s.hinge[2]) >= round(s) - 0.01
-end
-function Fridge.aside(s, side, gap)
-    if not s.hinge then return {} end
-    if Fridge.clear(s, side, gap) then return { { side, gap } } end
-    local out, q, r = {}, s.hinge, round(s)
-    for _, by in ipairs({ 0.13, 0, -0.08 }) do
-        local x = max(0.1 - s.half, min(s.half - 0.1, side + (side >= q[1] and by or -by)))
-        local y = max(gap, sqrt(max(0, r * r - (x - q[1]) ^ 2)) + q[2] - s.front)
-        if y <= Fridge.BACK then out[#out + 1] = { x, y } end
-    end
-    return out
 end
 
 -- The poses --------------------------------------------------------------------------------------------------------------
@@ -149,17 +86,6 @@ local TALL = { name = "tall", dict = OURS .. "fridge_01c@open", at = { -0.49, 0.
 local HALF = { name = "half", dict = OURS .. "fridge_half_01b@open", at = { -0.42, 0.66 },
     enter = { "enter_rf", 3.0 }, take = { "base_drink", 2.867 }, exit = { "exit", 2.967 } }
 Fridge.SETS = { hot1b = { HOT1B, HAND }, tall = { TALL, HAND }, half = { HALF, HAND } }
--- The ways for a fridge: the clips made for it only on the very model they were made for.
-function Fridge.ways(s) return Fridge.MADE and s.exact and Fridge.SETS[s.set] or { HAND } end
--- Where he may stand for it, the best first: metres to the right of the middle, metres before the front.
-function Fridge.places(s)
-    local out, first = {}, Fridge.ways(s)[1].at
-    if first then out[1] = first end
-    if s.grip then out[#out + 1] = { max(0.1 - s.half, min(s.half - 0.1, s.grip - 0.12)), Fridge.BEFORE } end      -- his hand is 0.12 m to his right
-    -- Then its middle, and its two sides: a wardrobe or a chair may stand before the other half.
-    for _, x in ipairs({ 0, s.half, -s.half }) do out[#out + 1] = { x, Fridge.BEFORE } end
-    return out
-end
 Fridge.STILL = { enter = 0.9, take = 1.4, exit = 0.9 }        -- seconds of each step when no pose is taken
 Fridge.NOTHING = 0.15                                          -- seconds of the last one when no door is open: nothing to shut, he drinks
 
@@ -197,7 +123,6 @@ Fridge.ITEMS = {
 }
 -- How a thing sits in the hand: { x, y, z, turns } from the hand. Nothing known: they start at zero.
 Fridge.GRIPS = {}
-local NO_GRIP = { 0, 0, 0, 0, 0, 0 }
 
 -- The fridge -------------------------------------------------------------------------------------------------------------
 -- o.port       the game (vcl_fridge_port)
@@ -213,11 +138,6 @@ function Fridge.new(o)
         pick = 1, refused = {}, said = {}, scan_at = 0, check_at = 0, errors = 0, calm = 0, pause_until = 0, quiet_until = 0 }, Fridge)
 end
 
-function Fridge:_say(key, line)
-    if self.said[key] == line then return end
-    self.said[key] = line
-    pcall(self.log, "VCL|FRIDGE|" .. line)
-end
 function Fridge:_hint(text, more, at)
     if self.hinted == text and self.hinted_more == more then return end
     if self.o.hint then
@@ -230,10 +150,6 @@ end
 function Fridge:active() return self.job ~= nil or self.owing ~= nil end
 -- Does the E belong to a fridge now? A broken one leaves it: it may be what he came to repair.
 function Fridge:has_key() return self:active() or self.near ~= nil and not self.near.broken end
-
-local function same(a, b)
-    return a.e == b.e and a.model == b.model and abs(a.x - b.x) + abs(a.y - b.y) + abs(a.z - b.z) < 0.01 and abs(G.delta(a.h, b.h)) < 0.01
-end
 
 -- The fridge he stands before and looks at: { p, s, cost, at }, or nil.
 -- alone: whatever else wants the key there.
@@ -264,14 +180,6 @@ function Fridge:_look(x, y, z, h, alone)
     end
     best.broken = self.o.broken ~= nil and self.o.broken(best.p.id) == true
     return best
-end
-
--- How much it wants the key where he stands (as the switches: metres + half the angle), whatever else is there ; nil: not.
-function Fridge:cost(x, y, z, h)
-    if self:active() then return 0 end
-    if #self.list == 0 then return nil end
-    local ok, best = pcall(self._look, self, x, y, z, h, true)
-    return ok and best and not best.broken and best.cost or nil
 end
 
 -- One game tick. Never raises; true when all went well.
@@ -321,389 +229,6 @@ function Fridge:_tick()
     if g then self.pick = self.pick % #Fridge.ITEMS + 1 end
     if e and self.clock >= self.quiet_until and port.well() then return self:_begin(n, x, y, z, h or 0, who) end
     self:_hint(Fridge.TEXT.open, Fridge.TEXT.pick .. Fridge.ITEMS[self.pick].title, n.at)
-end
-
-function Fridge:_begin(n, x, y, z, h, who)
-    local p, s = n.p, n.s
-    local item = Fridge.ITEMS[self.pick]
-    self.near = nil
-    local health = self.port.health()
-    local j = { p = p, s = s, item = item, who = who, x = x, y = y, z = z, h = p.h, t0 = self.clock, health = health, n = 0, ways = Fridge.ways(s), light = false }
-    self.job = j
-    self:_hint(Fridge.TEXT.stop, nil, n.at)
-    -- Before its handle, or its middle, where there is room for him ; else he turns to it from where he is.
-    local tx, ty
-    for _, at in ipairs(Fridge.places(s)) do
-        local ax, ay = world(p, at[1], -s.front - at[2])
-        if Reach.room(self.port.ray, x, y, z, ax, ay, true) then tx, ty = ax, ay break end
-    end
-    if not tx then
-        tx, ty = x, y
-        local fx, fy = world(p, 0, -s.front)
-        j.h = math.atan2(-(fx - x), fy - y)
-    end
-    j.walk = Reach.path(x, y, h, tx, ty, j.h, { speed = Fridge.PACE })
-    local side, gap = before(p, s, tx, ty)
-    pcall(self.log, string.format("VCL|FRIDGE|BEGIN|%s|%s|walk=%.2f|side=%.2f|gap=%.2f", p.model, item.key, j.walk.far, side, gap))
-    self:_stage("walk")
-end
-
-function Fridge:_stage(name)
-    self.job.stage, self.job.at = name, self.clock
-end
-
--- A call of the game that is only an ornament: when it fails the scene goes on without it.
-function Fridge:_ask(what, fn, ...)
-    local ok, res = pcall(fn, ...)
-    if ok then return res end
-    self:_say("ask/" .. what, "FAILED|" .. what .. "|" .. tostring(res))
-    return false
-end
-
--- The poses of the scene -----------------------------------------------------------------------------------------------------
--- A clip is asked to end and the next one blends in; a scenario is cut. He stays "posed" for release, which makes sure.
-function Fridge:_unpose(j)
-    if j.posed then self:_ask("stop", self.port.stop, j.scenario == true) end
-end
--- The next way he may take of j.ways, or none. Then the stage "load", which waits for its clips.
-function Fridge:_next()
-    local j = self.job
-    self:_unpose(j)
-    if j.door and j.door.kind == "clip" and self:_ask("door_stop", self.port.door_shut, j.door) ~= false then j.door = nil end
-    j.way, j.seen = nil, nil
-    while j.ways[j.n + 1] do
-        j.n = j.n + 1
-        local way = j.ways[j.n]
-        if self.clock >= (self.refused[way.name] or 0) and (j.held or j.stage ~= "use" or way.scenario) and self:_ask("fits", self.port.fits, way) then
-            j.way = way
-            break
-        end
-    end
-    j.wait = self.clock
-    if j.using then return self:_stage("use") end
-    self:_stage("load")
-end
-function Fridge:_refuse(why)
-    local way = self.job.way
-    self.refused[way.name] = self.clock + Fridge.REFUSED
-    self:_say("no/" .. way.name, "REFUSED|" .. way.name .. "|" .. why)
-    self:_next()
-end
-function Fridge:_play(clip)
-    local j = self.job
-    j.posed, j.seen, j.clip_at, j.clip, j.scenario = true, nil, self.clock, clip, j.way.scenario ~= nil
-    return self:_ask("start", self.port.start, j.way, clip, j.h) ~= false
-end
--- The pose carries him into the fridge, or off: it is cut, he is put back, and the scene goes on without it.
-function Fridge:_carried(x, y, z)
-    local j = self.job
-    if not (j.way and j.posed) then return false end
-    local side, gap = before(j.p, j.s, x, y)
-    local off = flat(x, y, j.x, j.y)
-    local into = gap < j.nearest and abs(side) < j.s.half + 0.3
-    if not into and off <= Fridge.DRIFT and abs(z - j.z) <= Fridge.DRIFT then return false end
-    self.refused[j.way.name] = self.clock + Fridge.REFUSED
-    self:_say("no/" .. j.way.name, string.format("REFUSED|%s|carries him|side=%.2f|gap=%.2f|off=%.2f|up=%.2f", j.way.name, side, gap, off, z - j.z))
-    self:_ask("stop", self.port.stop, true)
-    self.port.stand(j.x, j.y, j.z, j.h)
-    if j.using then j.on = nil self:_next() else j.way, j.seen, j.till = nil, true, nil end
-    return true
-end
--- Did the game take the pose just asked? true, false, or nil: not known yet.
-function Fridge:_taken()
-    local j = self.job
-    if j.seen then return true end
-    if self:_ask("playing", self.port.playing) then
-        j.seen = true
-        self:_say("way/" .. j.way.name, "WAY|" .. j.way.name .. "|" .. tostring(j.clip or j.way.scenario))
-        return true
-    end
-    if self.clock - j.clip_at > Fridge.TRY then return false end
-    return nil
-end
-
--- The door -------------------------------------------------------------------------------------------------------------------
--- kind "clip": the game's own clip of that very model, played on the fridge together with his. kind "joint": the hinge of
--- the model is turned bit by bit. Neither: the door stays shut, and nothing pretends otherwise.
-function Fridge:_door_clip(clip)
-    local j = self.job
-    local no = "door/" .. j.p.model .. "/clip"
-    if not (j.way and j.way.at) or self.refused[no] or not clip then return false end
-    local d = { kind = "clip", e = j.p.e, dict = j.way.dict, clip = clip .. "_fridge", at = self.clock }
-    j.door = d                  -- before the call: half done, it is stopped all the same
-    if self:_ask("door_play", self.port.door_play, d.e, d.dict, d.clip) == false then
-        self.refused[no] = true
-        if self:_ask("door_stop", self.port.door_shut, d) ~= false then j.door = nil end
-        return false
-    end
-    return true
-end
-function Fridge:_door_watch()
-    local j = self.job
-    local d = j.door
-    if not d then return end
-    local no = "door/" .. j.p.model .. "/" .. d.kind
-    if d.kind == "clip" then
-        if d.seen or self.refused[no] then return end
-        if self:_ask("door_playing", self.port.door_playing, d.e, d.dict, d.clip) then
-            d.seen = true
-            self:_say(no, "DOOR|" .. j.p.model .. "|clip|playing")
-        elseif self.clock - d.at > Fridge.TRY then
-            self.refused[no] = true
-            self:_say(no, "DOOR|" .. j.p.model .. "|clip|refused")
-            if self:_ask("door_stop", self.port.door_shut, d) ~= false then j.door = nil end
-        end
-        return
-    end
-    -- He steps out of its way first ; where he does not get there it stays shut.
-    if d.step then
-        local h, there
-        j.x, j.y, h, there = Reach.at(d.step, self.clock - d.at)
-        self:_ask("shift", self.port.shift, j.x, j.y, j.z)
-        if there then d.step, d.at = nil, self.clock end
-        return
-    end
-    if d.ratio == 0 and d.to > 0 and not Fridge.clear(j.s, before(j.p, j.s, j.rx, j.ry)) then
-        if self.clock - d.at > 0.3 then
-            self:_say(no, "DOOR|" .. j.p.model .. "|joint|he is in its way")
-            j.door = nil
-        end
-        return
-    end
-    if d.ratio == d.to then return end
-    local by = self.dt / Fridge.SWING * Fridge.OPEN
-    d.ratio = d.to > d.ratio and min(d.to, d.ratio + by) or max(d.to, d.ratio - by)
-    if self:_ask("door_turn", self.port.door_turn, d.e, d.joint, d.ratio) == false then
-        self.refused[no] = true
-        if self:_ask("door_stop", self.port.door_shut, d) ~= false then j.door = nil end
-    elseif d.ratio == d.to and d.to > 0 then
-        self:_say(no, "DOOR|" .. j.p.model .. "|joint " .. tostring(d.joint) .. "|asked=" .. d.to .. "|read=" .. tostring(self:_ask("door_ratio", self.port.door_ratio, d.e, d.joint)))
-    end
-end
--- Room for him at (x, y), and nothing between: as Reach.room, and all round him (a corner of a worktop passes between its four rays).
-local function room(ray, j, x, y)
-    if not Reach.room(ray, j.rx, j.ry, j.z, x, y, true) then return false end
-    for i = 0, ray and 7 or -1 do
-        local a = i * math.pi / 4
-        for _, up in ipairs({ 0.4, 1.2 }) do
-            local at = j.z - Fridge.STAND + up
-            if ray(x, y, at, x + math.cos(a) * 0.3, y + math.sin(a) * 0.3, at) ~= nil then return false end
-        end
-    end
-    return true
-end
--- The moment the door gives: its light, its sound, and its hinge when no clip does it.
-function Fridge:_open()
-    local j = self.job
-    if j.light then return end
-    j.light = true
-    self:_ask("sound", self.port.sound, "open", j.p.x, j.p.y, j.p.z + 1)
-    local no = "door/" .. j.p.model .. "/joint"
-    if j.door or self.refused[no] then return end
-    local joint = self:_ask("door_joint", self.port.door_joint, j.p.e)
-    if type(joint) ~= "number" then
-        self.refused[no] = true
-        return self:_say(no, "DOOR|" .. j.p.model .. "|joint|none")
-    end
-    local tx, ty
-    for _, at in ipairs(self.port.shift and Fridge.aside(j.s, before(j.p, j.s, j.rx, j.ry)) or {}) do
-        local ax, ay = world(j.p, at[1], -j.s.front - at[2])
-        if flat(ax, ay, j.rx, j.ry) < 0.02 or room(self.port.ray, j, ax, ay) then tx, ty = ax, ay break end
-    end
-    if not tx then return self:_say(no, "DOOR|" .. j.p.model .. "|joint " .. joint .. "|no room for it to open") end
-    j.door = { kind = "joint", e = j.p.e, joint = joint, ratio = 0, to = Fridge.OPEN, at = self.clock,
-        step = Reach.path(j.rx, j.ry, j.h, tx, ty, j.h, { speed = Fridge.STEP }) }
-end
-function Fridge:_shut()
-    local j = self.job
-    if not j.light then return end
-    if j.door and j.door.kind == "joint" then
-        j.door.to = 0
-        if j.door.ratio > 0 then return end
-    end
-    j.light = false
-    self:_ask("sound", self.port.sound, "close", j.p.x, j.p.y, j.p.z + 1)
-    if j.door and self:_ask("door_stop", self.port.door_shut, j.door) ~= false then j.door = nil end
-end
-
--- What he takes --------------------------------------------------------------------------------------------------------------
-function Fridge:_fetch()
-    local j = self.job
-    if j.held ~= nil then return end
-    if not j.model then
-        for _, m in ipairs(j.item.models) do
-            if not self.refused[m] then
-                j.model, j.tooled = m, true             -- before the call, as the pose
-                if self:_ask("tool", self.port.tool, m) == true then return end
-                self.refused[m] = true
-                self:_say("prop/" .. m, "PROP|" .. m .. "|refused")
-                j.model = nil
-            end
-        end
-        j.held = false
-        return
-    end
-    local got = self:_ask("grip", self.port.grip, Fridge.GRIPS[j.model] or NO_GRIP, self.dt)
-    if got == nil then return end
-    j.held, j.got = got == true, got == true
-    self:_say("prop/" .. j.model, "PROP|" .. j.model .. "|" .. (j.held and "in his hand" or "did not come"))
-end
-
--- The scene, one tick -----------------------------------------------------------------------------------------------------------
-function Fridge:_run()
-    local o, port, j = self.o, self.port, self.job
-    local there = false
-    for _, p in ipairs(self.list) do if p.id == j.p.id and p.uid == j.p.uid and same(p, j.p) then there = true end end
-    if not there then return self:release("gone") end
-    if o.busy and o.busy() then return self:release("busy") end
-    local x, y, z, _, who = port.where()
-    if not x then return self:release("no_player") end
-    if who ~= j.who then return self:release("other") end
-    if not port.well() then return self:release("unwell") end
-    local health = port.health()
-    if Reach.hurt(j.health, health) then
-        local side, gap = before(j.p, j.s, x, y)
-        pcall(self.log, string.format("VCL|FRIDGE|HURT|%.1f to %.1f|side=%.2f|gap=%.2f", j.health, health, side, gap))
-        return self:release("hurt")
-    end
-    j.health = health or j.health
-    local moving = port.moving()
-    -- He was still walking when he pressed E: that key counts once it has been let go, or held on purpose.
-    if not moving or self.clock - j.t0 > Fridge.ARM then j.armed = true end
-    if port.cancel() or moving and j.armed then return self:release("cancelled") end
-    if o.broken and not j.using and o.broken(j.p.id) then return self:release("broken") end
-    if self.clock - j.t0 > Fridge.HINT then self:_hint(nil) end
-    local t = self.clock - j.at
-
-    if j.stage == "walk" then
-        local h, there
-        j.x, j.y, h, there = Reach.at(j.walk, t)
-        port.stand(j.x, j.y, j.z, h)
-        if there then self:_next() end
-        return
-    end
-    if not j.nearest then
-        -- Where he really is after the walk.
-        local off = flat(x, y, j.x, j.y)
-        if off > Fridge.SHORT then
-            self:_say("short", string.format("SHORT|%.2f", off))
-            j.x, j.y = x, y
-        end
-        j.nearest = min(Fridge.NEAREST, select(2, before(j.p, j.s, j.x, j.y)) - 0.1)
-    end
-    if flat(x, y, j.x, j.y) > Fridge.AWAY or abs(z - j.z) > Fridge.LEVEL then return self:release("away") end
-    j.rx, j.ry = x, y
-    if self:_carried(x, y, z) then return end
-    self:_door_watch()
-    if j.held and port.hold then self:_ask("hold", port.hold) end
-    if j.light then
-        local lx, ly = world(j.p, 0, -j.s.front - 0.1)
-        local L = Fridge.LIGHT
-        self:_ask("light", port.light, lx, ly, j.p.z + (j.s.low and 0.5 or 1.2), L.r, L.g, L.b, L.range, L.power)
-    end
-
-    if j.stage == "load" then
-        if j.way then
-            local ready = self:_ask("ready", port.ready, j.way)
-            if not ready then
-                if t > Fridge.LOAD then self:_refuse("not loaded") end
-                return
-            end
-        else
-            self:_say("still", "STILL|" .. j.p.model)
-        end
-        return self:_enter("enter")
-    elseif j.stage == "enter" or j.stage == "take" or j.stage == "exit" then
-        return self:_at_fridge(t)
-    elseif j.stage == "use" then
-        return self:_use(t)
-    end
-end
-
-function Fridge:_enter(stage)
-    local j = self.job
-    local step = j.way and (j.way[stage] or stage == "exit" and j.door and j.door.kind == "joint" and j.way.close or nil)
-    j.time, j.till = step and (step.hold or step[2]) or stage == "exit" and not j.door and Fridge.NOTHING or Fridge.STILL[stage], step and step.till
-    self:_stage(stage)
-    if not step then
-        j.seen = true
-        return self:_unpose(j)
-    end
-    if not self:_play(step[1]) then
-        if stage == "enter" then return self:_refuse("start failed") end
-    end
-    self:_door_clip(step[1])
-end
-function Fridge:_at_fridge(t)
-    local j = self.job
-    if j.way and not j.seen and self:_taken() == false then
-        if j.stage == "enter" then return self:_refuse("not played") end
-        j.seen = true                       -- the first clip was taken: this one is only skipped
-        self:_say("skip/" .. j.way.name .. j.stage, "SKIPPED|" .. j.way.name .. "|" .. j.stage)
-    end
-    -- His hand is back: nothing of the clip after that.
-    if j.till and j.seen and t >= j.till then
-        j.till = nil
-        self:_unpose(j)
-    end
-    local share = t / j.time
-    if j.stage == "enter" then
-        if share >= 0.5 then self:_open() end
-        if t >= j.time - Fridge.CUT then
-            if not j.seen then return self:_refuse("not played") end        -- a clip shorter than the wait for it
-            self:_open()
-            -- A hinge takes its time: nothing is taken through a shut door.
-            local d = j.door
-            if d and d.kind == "joint" and d.ratio < d.to and t < j.time + 2 then return end
-            self:_enter("take")
-        end
-    elseif j.stage == "take" then
-        if t >= Fridge.HANDED then self:_fetch() end
-        if t >= j.time - Fridge.CUT then self:_enter("exit") end
-    else
-        self:_fetch()
-        -- A door that a clip closes is shut when the clip is over.
-        if share >= 0.5 and not (j.door and j.door.kind == "clip") then self:_shut() end
-        -- A hinge takes its time ; one that does not shut is left to release, which goes on asking.
-        if t >= j.time and (not (j.door and j.door.kind == "joint") or t > j.time + 2) then
-            self:_shut()
-            if j.held == nil then return end                -- on its way: the port gives up by itself after a few seconds
-            j.using, j.ways, j.n, j.stage = true, Fridge.USES[j.item.use], 0, "use"
-            self:_next()
-        end
-    end
-end
-
-function Fridge:_use(t)
-    local j, port = self.job, self.port
-    local way = j.way
-    if not way then return self:release(j.got and "done" or "nothing") end
-    if not j.on then
-        if not self:_ask("ready", port.ready, way) then
-            if self.clock - j.wait > Fridge.LOAD then self:_refuse("not loaded") end
-            return
-        end
-        if way.scenario then
-            -- It brings its own thing.
-            if j.tooled and self:_ask("drop", port.drop) ~= false then j.tooled = nil end
-            j.held = false
-        end
-        j.on = 1
-        self:_stage("use")
-        if not self:_play(way.clips and way.clips[1][1] or nil) then j.on = nil self:_refuse("start failed") end
-        return
-    end
-    if self:_taken() == false then
-        if j.on == 1 then j.on = nil return self:_refuse("not played") end
-        j.seen = true
-    end
-    local last = way.scenario ~= nil or j.on >= #way.clips
-    local time = way.scenario and way.seconds or way.clips[j.on][2] - (last and 0 or Fridge.CUT)
-    if t < time then return end
-    if last then return self:release("done") end
-    j.on = j.on + 1
-    self:_stage("use")
-    self:_play(way.clips[j.on][1])
 end
 
 -- The end ---------------------------------------------------------------------------------------------------------------------
@@ -811,5 +336,16 @@ function Fridge.source(app)
     end
     return S
 end
+
+-- Seldom asked for: in vcl_fridge_more, loaded when they are asked for.
+-- (what the functions below share with this module)
+Fridge._own = { flat = flat, world = world, HAND = HAND }
+require("vcl_memory").parts(Fridge, "vcl_fridge_more", { "clear", "aside", "ways", "places", "_say", "_begin", "_stage", "_ask", "_unpose", "_next",
+    "_refuse", "_play", "_carried", "_taken", "_door_clip", "_door_watch", "_open", "_shut", "_fetch", "_run", "_enter", "_at_fridge", "_use" })
+
+-- For where he is: in vcl_fridge_near, loaded when they are asked for.
+-- (what the functions below share with this module)
+Fridge._near = { known = known }
+require("vcl_memory").parts(Fridge, "vcl_fridge_near", { "shape", "cost" })
 
 return Fridge

@@ -11,7 +11,7 @@ local Pages = {}
 
 -- "How do I...?": { name, line, line..., title = a shorter name for the head of the page }
 Pages.HOW = {
-    { "Buy a home", "Press {APP} and choose a home for sale, or Guide, Get a home.", "Choose Buy and say Yes. BuckMe pays.",
+    { "Buy a home", "Press {APP} and choose a home for sale, or Guide, Buy a home.", "Choose Buy and say Yes. BuckMe pays.",
         "Set GPS on its page shows the way." },
     { "Go in and out", "Walk up to the door of your home and press E.", "Inside, press E at the same door to leave.",
         "Stuck inside? Homes at doors, Leave this home." },
@@ -24,6 +24,10 @@ Pages.HOW = {
         "To take it back: End the lease." },
     { "Repair", "A tenant writes to you: open the Inbox.", "Send a contractor, or Do it myself.",
         "Yourself: buy the parts, go in, press E at the spot." },
+    { title = "Keep a car", "Keep a car in my garage", "Most homes have a parking place: see their page.", "My Garages & Parking, your garage: Locate Garage.",
+        "Drive in, stop on your place, press E. Save.", "Repair, paint, more places: Purchase Upgrade." },
+    { title = "My own villa", "Build my own villa", "Buy a villa, or a building plot when one is for sale.", "Draw the house in VCL Studio (Villas).", "Close the game. In the Studio: Send to the game.",
+        "On its page: Building works, then order your plan." },
     { "Sell a home", "No tenant? On its page, choose Sell.", "The price is on the button: about 80 % of what you paid.", "Its furniture goes with it." },
     { title = "Plan from the Studio", "Import a plan from VCL Studio", "Close the game. In the Studio: Send to the game.", "Start the game and go into that home.",
         "Press O, Furnishing, VCL Studio, Import.", "Not as you like? Undo takes it back." },
@@ -101,7 +105,7 @@ function Pages.root(self, UI, c)
     page("keys", "Keys", "Keys", function()
         local out = { UI.info(self.key, "Open VCL") }
         if self.key ~= "O" then out[2] = UI.info("O", "The same pages, as a side menu") end
-        out[#out + 1] = UI.info("E", "At a door: go in or out")
+        out[#out + 1] = UI.info("E", "At a door or a garage: go in or out")
         out[#out + 1] = UI.info("In a menu", "Arrows, Enter to open, Backspace to go back")
         out[#out + 1] = UI.info("Close a menu", "Backspace on its first page")
         out[#out + 1] = UI.info("In Furnishing", "The keys are at the foot of the screen")
@@ -111,4 +115,4 @@ function Pages.root(self, UI, c)
     return rows
 end
 
-return Pages
+return require("vcl_memory").page("vcl_guide_pages", Pages)

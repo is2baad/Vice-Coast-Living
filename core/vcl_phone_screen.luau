@@ -25,6 +25,7 @@ Screen.__index = Screen
 
 Screen.TARGET_W, Screen.TARGET_H = 690, 1206    -- pixels of the render target (portrait)
 Screen.WIDE = 690           -- the layout is written for this width and scaled to the target
+Screen.ASK = 12             -- lines of a question, at most: what goes with a home is said there, and the last lines count the most
 Screen.BUDGET = 330         -- pieces a frame (the game holds 360 for all scripts drawn with this library)
 Screen.GRACE = 0.35         -- seconds after opening during which the key that opened the app is ignored
 Screen.REFRESH = 1          -- seconds between two rebuilds of the pages
@@ -78,8 +79,8 @@ function Screen.clear_way(o)
     return true
 end
 
-function Screen.new(opts)
-    local self = setmetatable({}, Screen)
+function Screen.new(opts, into)
+    local self = setmetatable(into or {}, Screen)
     self.port, self.draw, self.build = opts.port, opts.draw, opts.build
     self.log = opts.log or function() end
     self.fit = opts.fit or function(t) return t end
@@ -122,14 +123,23 @@ function Screen.interface(self)
         return row
     end
     function ui.confirm(title, body, fn) self.ask = { title = title, body = body, fn = fn, sel = 2, t = 0 } end
-    function ui.notify(text) self.toast = { text = tostring(text), left = Screen.TOAST, age = 0 } end
+    function ui.notify(text) self.toast = { text = tostring(text), left = self.TOAST, age = 0 } end
     -- Back to the first page of the tab, the selection staying on the row the player came through.
     -- Called when an operation ends, often a moment after the key: the pages are built again at the next tick.
     function ui.close_all()
         if #self.paths[self.tab] > 0 then self.fx, self.cur = { t = 0, dir = -1 }, nil end
         self.paths[self.tab] = {}
         self.sels[self.tab] = { self.sels[self.tab][1] }
-        self.since = Screen.REFRESH
+        self.since = self.REFRESH
+    end
+    -- The same page, or so many pages up, with the figures of now: for what is bought or changed on a page he goes on with.
+    function ui.stay(up)
+        local path, sels = self.paths[self.tab], self.sels[self.tab]
+        for _ = 1, math.min(up or 0, #path) do
+            sels[#path + 1], path[#path] = nil, nil
+            self.fx, self.cur = { t = 0, dir = -1 }, nil
+        end
+        self.since = self.REFRESH
     end
     function ui.busy() return self.surface ~= nil end
     return ui
@@ -438,6 +448,13 @@ local function act(self)
     local page, sel = self:page()
     local row = page.rows[sel]
     if not row then return end
+    -- Enter on words (most pages open on them) did nothing: it goes to the button under them (seen in game on 30 Dec 2026).
+    if row.kind == "info" then
+        for i = sel + 1, #page.rows do
+            if page.rows[i].kind ~= "info" then self.sels[self.tab][#self.paths[self.tab] + 1] = i break end
+        end
+        return
+    end
     if row.kind == "submenu" then
         local path = self.paths[self.tab]
         path[#path + 1] = key_of(row)
@@ -655,9 +672,29 @@ local function glyphs(s)
     return n
 end
 
--- Words wrapped on at most `max` lines of `n` letters; the last one is cut when the text is longer.
-local function wrap(s, n, max)
+-- Words wrapped on at most `max` lines of `n` letters; the last one is cut when the text is longer. fits: how much of a line goes on the
+-- screen, 1 for all of it, by the true width of its letters. n is only their mean: a line of wide ones ran under the bar on the right (seen on 30 Dec 2026).
+local function wrap(s, n, max, fits)
     local lines, line = {}, ""
+    -- A line that is done. What does not fit is given back, for the next one. (Measured once a line, and only when it is nearly full:
+    -- a measure for each word cost more than the game gives a script for a frame, on a long page.)
+    local function keep(l)
+        local rest = nil
+        while fits and (rest or #l > n * 0.85) do
+            local most = math.floor(#l * fits(l))           -- (what of it goes on the line, were all its letters alike)
+            if most >= #l then break end
+            local cut = l
+            while #cut > most do
+                local a = string.match(cut, "^(.+) %S+$")
+                if not a then break end
+                cut = a
+            end
+            if cut == l then break end
+            l, rest = cut, string.sub(l, #cut + 2) .. (rest and " " .. rest or "")
+        end
+        lines[#lines + 1] = l
+        return rest
+    end
     for part in string.gmatch(tostring(s) .. "\n", "(.-)\n") do
         for word in string.gmatch(part, "%S+") do
             if line == "" then
@@ -665,14 +702,12 @@ local function wrap(s, n, max)
             elseif #line + 1 + #word <= n then
                 line = line .. " " .. word
             else
-                lines[#lines + 1] = line
-                line = word
+                local rest = keep(line)
+                line = rest and rest .. " " .. word or word
             end
         end
-        if line ~= "" then
-            lines[#lines + 1] = line
-            line = ""
-        end
+        while line and line ~= "" do line = keep(line) end
+        line = ""
     end
     if #lines > max then
         lines[max] = lines[max] .. " " .. lines[max + 1]
@@ -696,35 +731,67 @@ local function blocks_of(self, page, P)
     local tab = Screen.TABS[self.tab].id
     local first = page.first and self.app
 
+    -- Written smaller before it is cut.
+    local function size_of(text, room, face, big, small) return P.width(text, big, face) <= room and big or small end
     local function card(i, title, line, dot)
         add({ h = 138, row = i,
             bg = function(x, y, w) P.rect(x, y, w, 138, C.panel) end,
             fg = function(x, y, w, on)
-                P.text(P.fit(title, w - 96, 32, "bold"), x + 26, y + 22, 32, C.text, { face = "bold" })
+                local size = size_of(tostring(title), w - 96, "bold", 32, 26)
+                P.text(P.fit(title, w - 96, size, "bold"), x + 26, y + (size == 32 and 22 or 25), size, C.text, { face = "bold" })
                 local tx = x + 26
                 if dot then
                     P.shape("circle", x + 26, y + 90, 18, 18, on and C.text or dot)
                     tx = x + 56
                 end
-                P.text(P.fit(line, w - 124, 27), tx, y + 80, 27, on and C.text or C.soft)
+                local small = size_of(tostring(line), w - 124, nil, 27, 23)
+                P.text(P.fit(line, w - 124, small), tx, y + (small == 27 and 80 or 82), small, on and C.text or C.soft)
                 P.shape("chevron_right", x + w - 48, y + 50, 24, 38, on and C.text or C.teal)
+            end })
+    end
+    -- A row that leads to a page and says a word of it (its `detail`, as at the foot of the side menu): a card. What is too long for a
+    -- card is written on two lines.
+    local function detail_row(i, row)
+        local function lines_of(text, room, size, face)
+            return P.width(text, size, face) > room and P.lines(text, room, size, face, 2) or { text }
+        end
+        local a, b = lines_of(row.label, P.wide - 96, 26, "bold"), lines_of(row.detail, P.wide - 124, 23)
+        if #a + #b == 2 then return card(i, row.label, row.detail) end
+        local h = 74 + 36 * #a + 32 * (#b - 1)
+        add({ h = h, row = i,
+            bg = function(x, y, w) P.rect(x, y, w, h, C.panel) end,
+            fg = function(x, y, w, on)
+                for n, l in ipairs(a) do P.text(l, x + 26, y + 22 + (n - 1) * 36, 26, C.text, { face = "bold" }) end
+                for n, l in ipairs(b) do P.text(l, x + 26, y + 30 + 36 * #a + (n - 1) * 32, 23, on and C.text or C.soft) end
+                P.shape("chevron_right", x + w - 48, y + h / 2 - 19, 24, 38, on and C.text or C.teal)
             end })
     end
     local function line_row(i, row)
         local label = row.tag == "portfolio" and "All figures" or tostring(row.label)
         local tone = TONES[row.tag or ""]
-        add({ h = 94, row = i, tone = tone,
-            bg = function(x, y, w) P.rect(x, y, w, 94, C.panel) end,
+        -- Too long even smaller: on two lines (a price at its end was cut off).
+        local act = row.kind == "action"
+        local small, face, room = act and 25 or 27, act and "bold" or nil, P.wide - (act and 36 or 100)
+        local two = P.width(label, small, face) > room and P.lines(label, room, small, face, 2) or nil
+        if two and #two < 2 then two = nil end
+        add({ h = two and 112 or 94, row = i, tone = tone,
+            bg = function(x, y, w) P.rect(x, y, w, two and 112 or 94, C.panel) end,
             fg = function(x, y, w, on)
                 local c = C.text
                 if tone and not on then c = C[tone] end
                 if tone == "teal" and on then c = C.dark end
-                if row.kind == "action" then
+                if two then
+                    for n, l in ipairs(two) do
+                        P.text(l, act and x + w / 2 or x + 26, y + 22 + (n - 1) * 36, small, c, { face = face, align = act and "center" or nil })
+                    end
+                    if not act then P.shape("chevron_right", x + w - 48, y + 37, 24, 38, on and C.text or C.teal) end
+                elseif act then
                     -- A long action is written smaller before it is cut.
                     local size = P.width(label, 29, "bold") <= w - 36 and 29 or 25
                     P.text(P.fit(label, w - 30, size, "bold"), x + w / 2, y + (size == 29 and 28 or 31), size, c, { face = "bold", align = "center" })
                 else
-                    P.text(P.fit(label, w - 100, 30), x + 26, y + 28, 30, c)
+                    local size = size_of(label, w - 100, nil, 30, 27)
+                    P.text(P.fit(label, w - 100, size), x + 26, y + (size == 30 and 28 or 30), size, c)
                     P.shape("chevron_right", x + w - 48, y + 28, 24, 38, on and C.text or C.teal)
                 end
             end })
@@ -752,7 +819,7 @@ local function blocks_of(self, page, P)
     end
     local function info_row(i, row)
         local value = tostring(row.value)
-        local lines = wrap(P.clean(value), P.chars(value, P.wide - 30, 29), 4)
+        local lines = P.lines(value, P.wide - 30, 29, nil, 4)
         if #lines == 0 then lines = { "-" } end
         add({ h = 46 + 38 * #lines, row = i, quiet = true,
             fg = function(x, y, w)
@@ -802,6 +869,7 @@ local function blocks_of(self, page, P)
             return card(i, d.name, line, (d.verified or d.method == "remote") and C.teal
                 or (d.method == "unsupported" and C.danger or C.orange))
         end
+        if row.kind == "submenu" and type(row.detail) == "string" and row.detail ~= "" then return detail_row(i, row) end
         return line_row(i, row)
     end
     local function section(label)
@@ -900,7 +968,10 @@ local function blocks_of(self, page, P)
             end
             if f.next_due then
                 local line = "Next rent: " .. tostring(f.next_name) .. " in " .. math.max(1, math.ceil(f.next_due / 60)) .. " min"
-                add({ h = 44, fg = function(x, y, w) P.text(P.fit(line, w - 20, 26), x + 4, y + 6, 26, C.soft) end })
+                add({ h = 44, fg = function(x, y, w)
+                    local size = size_of(line, w - 20, nil, 26, 22)
+                    P.text(P.fit(line, w - 20, size), x + 4, y + 6, size, C.soft)
+                end })
             end
         end
         for i, r in ipairs(page.rows) do line_row(i, r) end
@@ -917,7 +988,7 @@ local function blocks_of(self, page, P)
         if page.hero then
             local d = page.hero
             local chip = d.rented and C.orange or (d.seeking and C.pink or (d.owned and C.teal or C.soft))
-            local state = P.fit(d.state, 330, 25, "bold")
+            local state = P.fit(d.seeking and "Looking for a tenant" or d.state, 380, 25, "bold")
             add({ h = 196,
                 bg = function(x, y, w)
                     P.round(x, y, w, 196, 26, C.raised)
@@ -1032,6 +1103,16 @@ function Screen:layout(W, H)
         if #s == 0 or w <= 0 then return 40 end
         return math.max(8, math.floor(#s * width / w))
     end
+    -- The text on at most `max` lines of `width`.
+    function P.lines(s, width, size, face, max)
+        local key = table.concat({ tostring(s), width, size, tostring(face), max }, "|")
+        local was = self.cut and self.cut[key]
+        if was then return was end
+        if not self.cut or self.cuts >= 160 then self.cut, self.cuts = {}, 0 end
+        local lines = wrap(P.clean(s), P.chars(s, width, size, face), max, function(l) return width / math.max(1, P.width(l, size, face)) end)
+        self.cut[key], self.cuts = lines, self.cuts + 1
+        return lines
+    end
     local function alpha(a) out[#out + 1] = { "alpha", a } end
     local function clip(x, y, w, h) out[#out + 1] = { "clip", x and { x * k, y * k, w * k, h * k } or nil } end
     -- Draws into a side list and gives it back with its cost.
@@ -1065,7 +1146,8 @@ function Screen:layout(W, H)
     if deep then zones[#zones + 1] = { kind = "back", x = 0, y = 0, w = 150, h = head } end
     alpha(0.5 + 0.5 * slide)
     if deep then P.shape("chevron_left", 24, 46, 22, 36, C.text) end
-    P.text(P.fit(page.title, wide - (deep and 40 or 0), 38, "bold"), deep and 62 or pad, 44, 38, C.text, { face = "bold" })
+    local tsize = P.width(tostring(page.title), 38, "bold") <= wide - (deep and 40 or 0) and 38 or 29        -- (smaller before it is cut)
+    P.text(P.fit(page.title, wide - (deep and 40 or 0), tsize, "bold"), deep and 62 or pad, tsize == 38 and 44 or 49, tsize, C.text, { face = "bold" })
     alpha(1)
     if self.app then
         local y0 = HD - bar
@@ -1092,7 +1174,7 @@ function Screen:layout(W, H)
         over, over_cost = aside(function()
             local a = self.ask
             local up = ease(a.t or 1)
-            local lines = wrap(P.clean(a.body), P.chars(a.body, wide - 50, 28), 6)
+            local lines = P.lines(a.body, wide - 50, 28, nil, Screen.ASK)
             local sh = 108 + 38 * #lines + 142
             local sy = HD - (sh + 24) * up
             alpha(up)
@@ -1116,7 +1198,7 @@ function Screen:layout(W, H)
     elseif self.toast then
         over, over_cost = aside(function()
             local t = self.toast
-            local lines = wrap(P.clean(t.text), P.chars(t.text, wide - 56, 27), 3)
+            local lines = P.lines(t.text, wide - 56, 27, nil, 3)
             local h = 44 + 36 * #lines
             local a = ease(math.min(1, (t.age or 1) / 0.2, math.max(0, t.left) / 0.3))
             local y = HD - bar - h - 18 + (1 - a) * 40      -- it comes up from the bottom, above the tabs
@@ -1127,11 +1209,19 @@ function Screen:layout(W, H)
         end)
     end
 
+    -- A long question takes nearly all that a frame may hold: what is behind it, in the dark already, gives its letters.
+    local bare = self.ask ~= nil and cost + over_cost > Screen.BUDGET - 60
+    if bare then
+        local kept = {}
+        for _, op in ipairs(out) do if op[1] ~= "text" then kept[#kept + 1] = op else cost = cost - glyphs(op[2]) end end
+        out = kept
+    end
+
     -- The keys, at the first openings: a band under the title. The list begins below it.
     local band = 0
     if self.tip and not self.ask then
         local t = self.tip
-        local lines = wrap(P.clean(t.text), P.chars(t.text, wide - 30, 25), 3)
+        local lines = P.lines(t.text, wide - 30, 25, nil, 3)
         local a = ease(math.min(1, (t.age or 1) / 0.2, math.max(0, t.left) / 0.3))
         band = (28 + 34 * #lines) * a
         local list, n = aside(function()
@@ -1147,7 +1237,7 @@ function Screen:layout(W, H)
     -- The page: only what is in view, and never past the budget.
     local top, bottom = head + band + 16, HD - bar - 10
     local area = bottom - top
-    local list = blocks_of(self, page, P)
+    local list = bare and {} or blocks_of(self, page, P)
     local gap = 14
     local y, target, first_row = 0, nil, nil
     for _, b in ipairs(list) do
@@ -1474,4 +1564,4 @@ function Screen:tick(dt, down, tapped)
     end
 end
 
-return Screen
+return require("vcl_memory").page("vcl_phone_screen", Screen)

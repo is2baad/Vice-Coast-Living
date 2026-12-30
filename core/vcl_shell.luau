@@ -34,9 +34,17 @@ local function round(v, step) return math.floor(v / step + 0.5) * step end
 
 -- frame = { x, y, z, heading }: the middle of the front wall on the floor, and the way INTO the room
 -- (radians, 0 = the game's north, turning left). Returns the unit vectors the builder works with.
+-- Asked several times a tick for frames that do not move (a lift, a parking): the answer of a frame is kept with it, and another one is made
+-- when its numbers changed. It is not to be written in: another may hold it.
+local kept = setmetatable({}, { __mode = "k" })
 function Shell.axes(frame)
-    local ux, uy = -math.sin(frame.heading), math.cos(frame.heading)
-    return { ox = frame.x, oy = frame.y, oz = frame.z, ux = ux, uy = uy, angle = math.atan2(-ux, uy) }
+    local x, y, z, heading = frame.x, frame.y, frame.z, frame.heading
+    local ax = kept[frame]
+    if ax and ax.ox == x and ax.oy == y and ax.oz == z and ax.heading == heading then return ax end
+    local ux, uy = -math.sin(heading), math.cos(heading)
+    ax = { ox = x, oy = y, oz = z, ux = ux, uy = uy, angle = math.atan2(-ux, uy), heading = heading }
+    kept[frame] = ax
+    return ax
 end
 
 -- A point of the room (across: right is positive; deep: into the room; up) in the world.
@@ -48,6 +56,12 @@ end
 function Shell.room(ax, x, y, z)
     local dx, dy = x - ax.ox, y - ax.oy
     return dx * ax.uy - dy * ax.ux, dx * ax.ux + dy * ax.uy, z - ax.oz
+end
+
+-- The same with the frame itself, and nothing made (asked at every tick): the unit vectors, then across, deep, up.
+local function placed(frame, x, y, z)
+    local ux, uy, dx, dy = -math.sin(frame.heading), math.cos(frame.heading), x - frame.x, y - frame.y
+    return ux, uy, dx * uy - dy * ux, dx * ux + dy * uy, z - frame.z
 end
 
 -- Sizes a room may have: whole centimetres, between MIN and MAX. nil, reason otherwise.
@@ -522,7 +536,7 @@ function Shell.whole(frame, w, d, opts)
     local walls = Finish.get("walls", fin.walls or ((#openings > 0 or opts.outside) and "white" or nil))
     local parts = nil
     if walls and not opts.gap then
-        local E, order, open = edges(lo, hi, d), { "front", "right", "back", "left" }, Windows.by_edge(openings, w, d)
+        local E, order, open = edges(lo, hi, d), { "front", "right", "back", "left" }, Windows.curtains(Windows.by_edge(openings, w, d), w, d, opts.walls)
         local style = fin.trim and Finish.get("trim", fin.trim) or nil
         local faces, base = {}, walls.paint or "white"
         local to = opts.paint and Shell.plain(opts.paint.to)
@@ -634,14 +648,13 @@ Shell.OUT = { half = 0.45, stand = 0.6 }
 -- How a person at x, y, z looking along h (radians, may be nil) stands to that leaf: how far from it on the floor, by what
 -- angle he looks away from it, then his place in the room (across, deep, up) and the point of the leaf nearest to him.
 function Shell.to_door(frame, x, y, z, h)
-    local ax = Shell.axes(frame)
-    local a, t, up = Shell.room(ax, x, y, z)
+    local ux, uy, a, t, up = placed(frame, x, y, z)
     local p = math.max(-Shell.OUT.half, math.min(Shell.OUT.half, a))
     local off = 0
     if type(h) == "number" then
         -- Right against it, "towards the door" is out of the room.
         local da, dt = p - a, math.min(-t, -0.05)
-        local want = math.atan2(-(da * ax.uy + dt * ax.ux), -da * ax.ux + dt * ax.uy)
+        local want = math.atan2(-(da * uy + dt * ux), -da * ux + dt * uy)
         off = math.abs((want - h + math.pi) % (2 * math.pi) - math.pi)
     end
     return math.sqrt((p - a) ^ 2 + t * t), off, a, t, up, p
@@ -660,8 +673,7 @@ end
 
 -- Is a world point inside the room (with a margin)? Used to know that the player is at home.
 function Shell.inside(frame, w, d, x, y, z, margin)
-    local ax = Shell.axes(frame)
-    local a, t, up = Shell.room(ax, x, y, z)
+    local _, _, a, t, up = placed(frame, x, y, z)
     margin = margin or 0
     return a >= -w / 2 - margin and a <= w / 2 + margin and t >= -margin and t <= d + margin
         and up >= -1 - margin and up <= Shell.HEIGHT + 1 + margin

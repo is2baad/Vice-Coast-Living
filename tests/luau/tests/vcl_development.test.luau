@@ -460,6 +460,9 @@ T.test("works refused before any money moves", function()
     w.unseen = "remote.1"
     T.equal(select(2, o:order("remote.1", LUXURY, e.cost)), "unseen")
     w.unseen = nil
+    o.full = function(id, change) return id == "remote.1" and change.finish ~= nil and "This home is full: 143 pieces. Remove something first." or nil end
+    T.equal(select(2, o:order("remote.1", LUXURY, e.cost)), "home_full")
+    o.full = nil
     w.version["remote.1"] = 2                                     -- something moved in the home since the estimate
     T.equal(select(2, o:order("remote.1", LUXURY, e.cost)), "changed")
     w.settle()

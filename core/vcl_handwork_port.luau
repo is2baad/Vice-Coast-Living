@@ -30,6 +30,9 @@ Port.PINS = 20              -- times what he holds is fastened again when the ga
 -- head may be, and how thick the head is.
 Port.POLE = { right = "skel_r_hand", left = "skel_l_hand", near = 0.7, far = 1.36, thick = 0.04 }
 Port.JASON = "fbf1dae41545b75d"        -- the model of Jason (docs/re-deep/randomizer-model-swaps-1.0.2.1.md)
+-- The view of a work at a car: from which side (radians, from behind him; the first with room), how far, how much higher than his hands, what
+-- it looks at over them, its field (degrees), the least room, how far his hands go before it follows, and how fast.
+Port.EYE = { sides = { 0.95, -0.95, 1.5, -1.5, 0.4, -0.4 }, far = 2.1, up = 0.65, over = 0.12, fov = 47, near = 0.9, loose = 0.4, speed = 2.5 }
 Port.MOVE_KEYS = { 87, 65, 83, 68, 90, 81, 37, 38, 39, 40, 32 }        -- W A S D, Z Q (AZERTY), arrows, space
 Port.STICK = 0.35
 Port.SOUND = { near = 1.5, far = 12, volume = 0.35 }
@@ -352,8 +355,75 @@ function Port.new(view, opts)
     end
     -- Where the game's own camera looks: pitch and heading, radians, or nil. The mouse and the stick both turn it.
     function P.look() if view.look then return view.look() end end
-    function P.pressed() return key("just_pressed", { 69 }) or pad("pad_just_pressed", "Y") end
-    function P.cancel() return key("just_pressed", { 8 }) or pad("pad_just_pressed", "B") end
+    -- He works at a car: a camera of ours stands beside him and shows his hands, the tool and the wheel. The game's own one looks where the
+    -- head of a man on his feet would be, over the one who kneels, and turns with the mouse, which is what he works with (seen in game on
+    -- 30 Dec 2026). The mouse still turns the game's camera behind it: P.look is as before. False: no view, or no room for it.
+    local eye = nil
+    local function hands()
+        local p = ped()
+        if not p then return nil end
+        local x, y, z = 0, 0, 0
+        for _, name in ipairs({ Port.POLE.right, Port.POLE.left }) do
+            local i = call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,i32->i32", p, i32(name))
+            if type(i) ~= "number" or i < 0 then return nil end
+            local a, b, c = call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", p, i)
+            if type(a) ~= "number" then return nil end
+            x, y, z = x + a / 2, y + b / 2, z + c / 2
+        end
+        return x, y, z
+    end
+    local function aim()
+        local q, E = eye, Port.EYE
+        local x, y, z = q.x + math.sin(q.turn) * q.far, q.y - math.cos(q.turn) * q.far, q.z + E.up * q.far / E.far
+        return view.view_pose(x, y, z, math.atan2(q.z + E.over - z, q.far), 0, math.atan2(q.x - x, q.y - y) * -1)
+    end
+    function P.watch(h)
+        if eye then return true end
+        if not view or not view.view_lock or not P.ray then return false end
+        local E = Port.EYE
+        local x, y, z = hands()
+        if not x then return false end
+        local best, room = nil, E.near
+        for _, side in ipairs(E.sides) do
+            local a = h + side
+            local dx, dy = math.sin(a), -math.cos(a)
+            local hx, hy, hz = P.ray(x, y, z + E.over, x + dx * (E.far + 0.3), y + dy * (E.far + 0.3), z + E.up)
+            local far = type(hx) == "number" and math.sqrt((hx - x) ^ 2 + (hy - y) ^ 2 + (hz - z - E.over) ^ 2) - 0.3 or E.far
+            if far > room + 0.2 then best, room = a, math.min(far, E.far) end
+        end
+        if not best or view.view_lock({ fov = E.fov, focus = room }) ~= true then return false end
+        eye = { x = x, y = y, z = z, turn = best, far = room, h = h }
+        aim()
+        return true
+    end
+    -- Every tick. It follows his hands when they go elsewhere, not the strokes he makes.
+    function P.watching(dt)
+        if not eye then return false end
+        view.view_hold(dt)
+        local x, y, z = hands()
+        if not x then return true end
+        local d = math.sqrt((x - eye.x) ^ 2 + (y - eye.y) ^ 2 + (z - eye.z) ^ 2)
+        if d > Port.EYE.loose then eye.goes = true elseif d < 0.08 then eye.goes = nil end
+        if eye.goes then
+            local k = math.min(1, dt * Port.EYE.speed)
+            eye.x, eye.y, eye.z = eye.x + (x - eye.x) * k, eye.y + (y - eye.y) * k, eye.z + (z - eye.z) * k
+            aim()
+        end
+        return true
+    end
+    -- The screen is the game's again, its camera behind him: the mouse has turned it anywhere meanwhile. False, or an error: not yet, it is
+    -- asked for again (vcl_handwork, _blind). So the view is only forgotten once it is given back.
+    function P.unwatch()
+        if not eye then return true end
+        if not N.available() then return false end
+        view.view_unlock()
+        eye = nil
+        if view.cut then pcall(view.cut, 0, -0.15) end
+        return true
+    end
+    local E, BACK = { 69 }, { 8 }
+    function P.pressed() return key("just_pressed", E) or pad("pad_just_pressed", "Y") end
+    function P.cancel() return key("just_pressed", BACK) or pad("pad_just_pressed", "B") end
     function P.moving()
         if key("is_down", Port.MOVE_KEYS) or pad("pad_is_down", "A") then return true end
         local input = vise.input or {}

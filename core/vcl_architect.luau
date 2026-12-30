@@ -390,16 +390,6 @@ function A.expand(w, room)
     return out
 end
 
--- Floor area, in square metres, of a closed outline given as points { { x, y }, ... } (shoelace).
-function A.area(points)
-    local s = 0
-    for i = 1, #points do
-        local a, b = points[i], points[i % #points + 1]
-        s = s + a[1] * b[2] - b[1] * a[2]
-    end
-    return abs(s) / 2
-end
-
 -- Text -------------------------------------------------------------------------------------------------
 -- One line per property: id <tab> wall;wall;...   A wall: x1,y1,x2,y2,z,style[,at,width...] in centimetres.
 -- A door, sliding or not, is written behind the decimal point of its opening's width, as "120.0NNFFC": NN its number in A.DOOR_MODELS, FF
@@ -408,13 +398,6 @@ end
 -- writes. A door that cannot be read costs the door, never the wall.
 
 local function check_digit(number, flags, at, width) return (number * 7 + flags * 3 + at + width) % 10 end
-local function door_text(o)
-    local d = A.door(o.door)
-    if not d then return "" end
-    local number = door_number(d.model)
-    local flags = (index_of(A.HINGES, d.hinge) - 1) + 2 * (index_of(A.SWINGS, d.swing) - 1) + (d.open and 6 or 0)
-    return string.format(".0%02d%02d%d", number, flags, check_digit(number, flags, cm(o.at), cm(o.width)))
-end
 -- The text of a width -> the width (a number) and its door, or nil.
 local function read_width(text, at)
     local whole, number, flags, digit = text:match("^(%d+)%.0(%d%d)(%d%d)(%d)$")
@@ -426,40 +409,10 @@ local function read_width(text, at)
         swing = A.SWINGS[floor(flags / 2) % 3 + 1], open = flags >= 6 }
 end
 
--- bare: without the doors (what tells two walls apart).
-local function wall_text(w, bare)
-    local t = { cm(w.x1), cm(w.y1), cm(w.x2), cm(w.y2), cm(w.z or 0), w.style }
-    for _, o in ipairs(w.openings or {}) do
-        t[#t + 1] = cm(o.at)
-        t[#t + 1] = cm(o.width) .. (bare and "" or door_text(o))
-    end
-    return table.concat(t, ",")
-end
-
 local function sum_wall(w, s)
     s = (s * 31 + cm(w.x1) + 3 * cm(w.y1) + 5 * cm(w.x2) + 7 * cm(w.y2) + 11 * cm(w.z or 0) + string.byte(w.style)) % 2147483647
     for _, o in ipairs(w.openings or {}) do s = (s * 31 + cm(o.at) + 13 * cm(o.width)) % 2147483647 end
     return s
-end
-
--- doc = { props = { [id] = { walls = { ... } } } } -> text, checksum
-function A.encode(doc)
-    local ids = {}
-    for id, p in pairs(doc.props) do
-        if #p.walls > 0 then ids[#ids + 1] = id end
-    end
-    table.sort(ids)
-    local lines, sum = {}, 7
-    for _, id in ipairs(ids) do
-        if id:find("[%c|;]") then return nil, "bad_id" end
-        local parts = {}
-        for i, w in ipairs(doc.props[id].walls) do
-            parts[i] = wall_text(w)
-            sum = sum_wall(w, sum)
-        end
-        lines[#lines + 1] = id .. "\t" .. table.concat(parts, ";")
-    end
-    return table.concat(lines, "\n"), sum
 end
 
 local function split(text, sep)
@@ -619,14 +572,6 @@ local function bump(self, id)
     self.cache[id] = nil
 end
 
--- Why nothing can be changed right now (nil when a change is possible).
-function A:blocked(id)
-    if self.status ~= "ok" then return self.status end
-    if not self.frames(id) then return "no_frame" end
-    if not self.owned(id) then return "not_owned" end
-    return nil
-end
-
 -- The walls of a property (copies, in the property's frame).
 function A:walls(id)
     local p, out = self.doc.props[id], {}
@@ -640,91 +585,8 @@ function A:wall_count(id)
     return p and p.walls and #p.walls or 0
 end
 
-function A:usage()
-    local text = A.encode(self.doc)
-    return text and #text or 0, A.BYTES
-end
-
--- Replaces ALL the walls of a property, as one step that :revert(id) takes back. Walls are checked first:
--- one bad wall refuses the whole list and nothing changes. Identical walls are kept once.
--- Returns the number kept and the number of repeats left out, or nil and a code.
-function A:set_walls(id, list)
-    local why = self:blocked(id)
-    if why then return nil, why end
-    local walls, seen, repeats = {}, {}, 0
-    for _, w in ipairs(list) do
-        local ok, code = A.check(w)
-        if not ok then return nil, code end
-        local n = A.normalize(w)
-        local key = wall_text(n, true)
-        if seen[key] then
-            repeats = repeats + 1
-            for i, o in ipairs(n.openings) do seen[key].openings[i].door = o.door or seen[key].openings[i].door end
-        else
-            seen[key] = n
-            walls[#walls + 1] = n
-        end
-    end
-    if #walls > A.MAX_WALLS then return nil, "limit" end
-    local old = self.doc.props[id]
-    self.doc.props[id] = { walls = walls }
-    local text, code = A.encode(self.doc)
-    if not text or #text > A.BYTES then
-        self.doc.props[id] = old
-        return nil, text and "too_large" or code
-    end
-    self.before[id] = old and old.walls or {}
-    self.dirty = true
-    bump(self, id)
-    self.log("VCL|ARCH|SET|" .. id .. "|walls=" .. #walls .. "|repeats=" .. repeats .. "|bytes=" .. #text)
-    return #walls, repeats
-end
-
-function A:add(id, w)
-    local list = self:walls(id)
-    list[#list + 1] = w
-    return self:set_walls(id, list)
-end
-
-function A:remove(id, index)
-    local list = self:walls(id)
-    if not list[index] then return nil, "no_wall" end
-    table.remove(list, index)
-    return self:set_walls(id, list)
-end
-
-function A:clear(id) return self:set_walls(id, {}) end
-
--- The finish (letter of A.STYLES) most walls of a home have, or nil when it has no wall.
-function A:finish(id)
-    local count, best, n = {}, nil, 0
-    for _, w in ipairs(self:walls(id)) do
-        count[w.style] = (count[w.style] or 0) + 1
-        if count[w.style] > n then best, n = w.style, count[w.style] end
-    end
-    return best
-end
-
--- Gives every wall of a home the same finish, as one step that :revert(id) takes back.
--- The short panel has no "a" variant: where a wall needs it, the game model falls back to its first variant.
--- Returns the number of walls, or nil and a code ("bad_style", "none", or a code of :set_walls).
-function A:restyle(id, style)
-    if type(style) ~= "string" or #style ~= 1 or not A.STYLES:find(style, 1, true) then return nil, "bad_style" end
-    local list = self:walls(id)
-    if #list == 0 then return nil, "none" end
-    for _, w in ipairs(list) do w.style = style end
-    return self:set_walls(id, list)
-end
-
 -- Takes back the last :set_walls of this property (an import that went wrong, a change of mind).
 function A:can_revert(id) return self.before[id] ~= nil end
-function A:revert(id)
-    local old = self.before[id]
-    if not old then return nil, "nothing" end
-    local n, code = self:set_walls(id, old)
-    if n then self.before[id] = nil end
-    return n, code
-end
 
 -- The property was sold: its walls go with it. Returns the count.
 function A:on_sold(id)
@@ -770,21 +632,10 @@ function A:refresh(id) bump(self, id) end
 
 function A:count(id) return #self:list(id) end
 
-function A:get(id, uid)
-    for _, it in ipairs(self:list(id)) do
-        if it.uid == uid then return it end
-    end
-    return nil
-end
-
--- Properties that hold walls in this save.
-function A:built()
-    local out = {}
-    for id, p in pairs(self.doc.props) do
-        if #p.walls > 0 then out[#out + 1] = id end
-    end
-    table.sort(out)
-    return out
-end
+-- Seldom asked for: in vcl_architect_more, loaded when they are asked for.
+-- (what the functions below share with this module)
+A._own = { cm = cm, index_of = index_of, door_number = door_number, check_digit = check_digit, sum_wall = sum_wall, bump = bump }
+require("vcl_memory").parts(A, "vcl_architect_more", { "area", "encode", "blocked", "usage", "set_walls", "add", "remove", "clear", "finish",
+    "restyle", "revert", "get", "built" })
 
 return A

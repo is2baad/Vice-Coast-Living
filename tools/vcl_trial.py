@@ -5,7 +5,7 @@ player's money or save games.
 
 Usage (game CLOSED):
     python -B tools/vcl_trial.py status
-    python -B tools/vcl_trial.py on [--balance 5000000]     switch it on (keeps an earlier trial's homes and money)
+    python -B tools/vcl_trial.py on [--balance 5000000] [--cap 2000000]     switch it on (keeps an earlier trial's homes and money)
     python -B tools/vcl_trial.py off                        switch it off; the trial's data stays, unused
     python -B tools/vcl_trial.py reset                      switch it off and forget the trial's data
     python -B tools/vcl_trial.py home X Y Z HEADING [W D]   add a remote home to the trial (a door spot)
@@ -24,7 +24,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from studio_bridge import DEFAULT, game_state  # noqa: E402  (where the exchange file is; whether the game runs)
+from studio_bridge import DEFAULT, game_state, make_room  # noqa: E402  (where the exchange file is; whether the game runs)
 
 KEY = "vcl_trial"
 HOMES_KEY = "vcl_remote_trial"
@@ -44,8 +44,10 @@ def load(path):
 
 def save(path, data):
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    if len(text.encode("utf-8")) > CAP and make_room(data):
+        text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     if len(text.encode("utf-8")) > CAP:
-        raise SystemExit("The storage file would pass VISE's %d-byte limit: nothing was written." % CAP)
+        raise SystemExit("The file VISE keeps for VCL has reached its limit (%d KB): nothing was written." % (CAP // 1024))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):
         stamp = time.strftime(".before-%Y%m%d-%H%M%S")
@@ -90,6 +92,7 @@ def main(argv=None):
     ap.add_argument("action", choices=("status", "on", "off", "reset", "home"))
     ap.add_argument("values", nargs="*", type=float)
     ap.add_argument("--balance", type=int, default=None)
+    ap.add_argument("--cap", type=int, default=None, help="what the simulated bank can hold, as BuckMe has a limit ; 0: no limit")
     ap.add_argument("--storage", default=DEFAULT)
     a = ap.parse_args(argv)
     if not a.storage:
@@ -109,6 +112,10 @@ def main(argv=None):
         t["on"] = True
         if a.balance is not None or not isinstance(t.get("balance"), int):
             t["balance"] = a.balance if a.balance is not None else BALANCE
+        if a.cap is not None:
+            t.pop("cap", None)
+            if a.cap > 0:
+                t["cap"], t["balance"] = a.cap, min(t["balance"], a.cap)
         if not isinstance(t.get("blocks"), dict):
             t["blocks"] = {}
         data[KEY] = t

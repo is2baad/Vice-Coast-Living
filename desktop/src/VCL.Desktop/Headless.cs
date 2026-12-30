@@ -59,7 +59,7 @@ static class Headless
             }
         }
         catch (InstallException e) { data.Log($"{args[0]} refused: {e.Message}"); return Say(false, e.Message); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { data.Log($"{args[0]} error: {e.Message}"); return Say(false, e.Message + "\r\nNothing else was changed."); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { data.Log($"{args[0]} error: {e.Message}"); return Say(false, Files.Why(e) + "\r\nClose the game and the programs that use its folder, then try again."); }
     }
 
     /// <summary>The mod of this version in the game. What was there is copied first.</summary>

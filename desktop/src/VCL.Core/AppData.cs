@@ -16,6 +16,8 @@ public sealed class AppData
     public string Library => Path.Combine(Backups, "Library");
     /// <summary>A new version while it is prepared. Emptied at each start.</summary>
     public string Updates => Path.Combine(Root, "Updates");
+    /// <summary>The official archive of VISE while it is checked and copied to the game. Deleted after.</summary>
+    public string Vise => Path.Combine(Root, "Vise");
     /// <summary>The last list of releases that GitHub gave, as it came.</summary>
     public string Releases => Path.Combine(Root, "releases.json");
     public string Logs => Path.Combine(Root, "Logs");

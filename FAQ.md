@@ -37,6 +37,14 @@ home must be neither rented nor up for rent. You can cancel and get a part back.
 
 **Which versions are supported?** VCL is made on game build 1.0.2.1 with VISE 0.9.7, and was also played with VISE 1.1.0 and 1.2.0 (mostly in trial mode). The others, one by one: [docs/VISE-COMPATIBILITY.md](docs/VISE-COMPATIBILITY.md).
 
+**Is VISE part of VCL?** No. It is made by letilav0, under the MIT License. VCL Desktop holds no file of it: it downloads the official release when you press Install VISE, and only the version that was tried with VCL.
+
+**Why not the newest VISE?** VCL Desktop installs only a version its author played with. A newer one you installed yourself is left alone.
+
+**Should I give VCL more memory?** Not unless VCL stops: it is made to fit in the usual limit. If you want room to spare, VCL Desktop has a button for it (Settings, *Look at memory*). The limit then counts for all your mods, and you can go back.
+
+**Can VCL Desktop remove VISE?** Yes, if it installed it: Settings, *Look at VISE*. Remove VCL first. Other mods that need VISE stop too.
+
 **How do I open an inner door?** Walk into it: it opens away from you, and comes back by itself. `E` opens it and leaves it open. `G` locks it while it is closed, and unlocks it. If it does not give way, furniture is too close behind it: use `E`.
 
 **The door says "Step aside and the door will close".** You stand where it turns. Step away and it closes by itself. Press `E` again to leave it open; it also stays open if you walk off, or after 12 seconds.
@@ -45,7 +53,7 @@ home must be neither rented nor up for rent. You can cancel and get a part back.
 
 **How do I update?** Close the game, then press **Update** in VCL Desktop. The button exists since 0.1.2: from 0.1.0 or 0.1.1, install the new version over the old one by hand, one last time. Your homes are kept.
 
-**What does 0.1.3 change?** You push inner doors open by walking into them, and you can lock them. [CHANGELOG.md](CHANGELOG.md) says what each version changed, and what was seen in the game.
+**What does 0.2.0 change?** Parkings and garages where your cars stay, lobbies and lifts, and a villa with several floors. [CHANGELOG.md](CHANGELOG.md) says what each version changed, and what was seen in the game.
 
 **Can a tenant attack me?** At the worst of a conflict, yes, after a warning. To never see it: `M` > Settings > Hostile events, off.
 
@@ -56,3 +64,57 @@ home must be neither rented nor up for rent. You can cancel and get a part back.
 **Can you help me get the game?** No. VCL does not provide the game and gives no help with that.
 
 **I found a problem.** [TROUBLESHOOTING.md](TROUBLESHOOTING.md) first, then [KNOWN-ISSUES.md](KNOWN-ISSUES.md), then the issues page of the project with the lines of `vise.log` that hold `VCL|`.
+
+## Version 0.2.0
+
+What was seen in the game: [KNOWN-ISSUES.md](KNOWN-ISSUES.md#version-020). How to update: [docs/UPGRADING.md](docs/UPGRADING.md).
+
+### Cars
+
+**Where do I park?** `M` > **My Garages & Parking** > your garage > **Locate Garage**. The GPS shows the entrance. Stop there and press `E`.
+
+**How do I keep my car?** Stop on a place of yours and press `E` ("Keep this car here"). Then save your game as usual.
+
+**How many places do I have?** One with each furnished home, two at Bayside Tower Residence and Ocean Drive Penthouse. More cost 15 000 $ each, or 25 000 $ in those two buildings, while some are free.
+
+**How many cars can I keep?** About 20 to 25 the first evening, more after each restart of the game, about 145 at most in one story. VCL tells you before it takes one too many. [Why](docs/GARAGES.md#how-many-cars).
+
+**My car is damaged. Does it come back repaired?** No. Its engine, body and burst tires stay as they are until you repair it. The shape of the dents is not remembered.
+
+**My kept car burnt out. Is it lost?** No. It comes back badly damaged. Repair it, or let it go.
+
+**Can I keep any vehicle?** No. VCL refuses a car of the story, a wreck, and one too big for the place. It says why. A motorcycle was kept in the game, and was there after a restart.
+
+**A car from another mod?** VCL tries a hidden copy first, and tells you what may not come back. You choose. This was tested outside the game only, with no real mod: [docs/GARAGES.md](docs/GARAGES.md#cars-from-other-mods).
+
+**Can I use another garage mod too?** Not for the same car: it may appear twice.
+
+**Can I lose a car?** Yes, as with any mod: a car you did not keep, a damaged save, a story saved without VCL. Copy your saves: [docs/GARAGES.md](docs/GARAGES.md#keep-a-copy-of-your-garages). Selling a home does not take your cars: it cannot be sold while its garage holds one, and a place that holds your car is not let.
+
+**Can I give my car a name?** Yes, from a list of ten: its page > **Rename Car**.
+
+**Can I tint the windows?** No. Nothing we tried changes them.
+
+**Why is there no workshop bay for my garage?** Only four homes have room for one: Downtown Loft, Coral Bay Villa, Bayside Tower Residence and Ocean Drive Penthouse. The three stations can be bought for every garage.
+
+**"Lose the police first." "Someone else is in the car."** You cannot go into a parking while you are wanted, or with a stranger on board. You can always leave one.
+
+### Homes and money
+
+**Why does the lift stop at a lobby?** It is the lift of the whole building. Walk to your own front door and press `E`. Only Ocean Drive Penthouse, and a home where you bought a Private Lift, have one that opens inside.
+
+**A home costs more than BuckMe can hold. How do I pay?** In parts: open its page and choose **Make a payment**, as many times as you need. The home is yours with the last payment. Before that, **Cancel and get the money back** returns everything.
+
+**I sold a home and BuckMe did not get all the money.** BuckMe was full. The rest is not lost: "waiting for you: collect" is at the top of the VCL menu. Spend some money, then collect it.
+
+**"This home is full."** A home stands with 266 objects at most, its walls, doors, switches and blinds counted. Remove a piece before you add one. What is "kept but not shown" is still in your save.
+
+### Villas
+
+**Can I change my villa?** Yes, in VCL Studio, then you order the works in the game. Tested outside the game only: [docs/VILLAS.md](docs/VILLAS.md#change-it-or-draw-your-own).
+
+**Can I swim in the pool of a villa?** No. It is ornamental.
+
+**My villa disappeared.** It goes away while you are in another home or in a parking, and when you are far. It comes back when you return.
+
+**"A car stands where your villa is built. Move it."** A wall would stand in that car, so it waits, and the front door stays shut. Drive the car away.

@@ -63,7 +63,7 @@ const select = (label) => walk(having(byId.inspector, 'row').find((r) => r.child
 
 test('the tool: a click puts a window on the nearest outer wall, a drag slides it, Delete and undo', () => {
   load(); key('n'); assert.equal(S.tool, 'window'); tap(-3, 7.8); assert.equal(finish(), 'b-3.00wn'); assert.ok(textOf(byId.inspector).includes('Back wall')); tap(0, 4); assert.equal(finish(), 'b-3.00wn', 'not in the middle of a room');
-  drag([-3, 8], [1, 8.1]); assert.equal(finish(), 'b1.00wn'); drag([1, 8], [9, 8]); assert.equal(finish(), 'b4.90wn', 'stopped 0.30 m from the corner'); drag([4.9, 8], [6, 3]); assert.equal(finish(), 'r3.00wn', 'to another wall');
+  drag([-3, 8], [1, 8.1]); assert.equal(finish(), 'b1.00wn'); assert.equal(page.read('vcl-studio/current').finish.windows, 'b1.00wn', 'a drag is kept like a click'); assert.equal(byId['btn-undo'].disabled, false); assert.equal(S.dirty, true); drag([1, 8], [9, 8]); assert.equal(finish(), 'b4.90wn', 'stopped 0.30 m from the corner'); drag([4.9, 8], [6, 3]); assert.equal(finish(), 'r3.00wn', 'to another wall');
   key('z', { ctrlKey: true }); assert.equal(finish(), 'b4.90wn', 'one drag, one undo'); assert.equal(S.win, null, 'nothing stays picked after an undo'); key('y', { ctrlKey: true }); tap(6, 3); key('Delete'); assert.equal(finish(), undefined); key('z', { ctrlKey: true }); assert.equal(finish(), 'r3.00wn');
   key('v'); tap(6, 3); assert.equal(S.win, 0, 'picked with the ordinary tool too'); key('Escape'); assert.equal(S.win, null); assert.equal(page.read('vcl-studio/current').finish.windows, 'r3.00wn');
 });

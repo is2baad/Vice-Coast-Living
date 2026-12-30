@@ -141,7 +141,7 @@ test('usable in game: the pieces seen with an action of the game, and those VCL 
   assert.equal(text('prop_am_bed_queen_01a', box(1.7, 2.3, 1)), 'VCL Lie down'); assert.equal(text('prop_am_bed_queen_01a', box(0.5, 1, 1)), null, 'a toy bed');
   assert.equal(text('prop_am_chair_modern_12a'), 'VCL Sit down'); assert.equal(text('prop_am_sofa_11a_3s'), 'VCL Sit down'); assert.equal(text('prop_am_light_floor_lamp_04a'), 'VCL Turn on the lamp');
   // the names VCL goes by are read again from the game code: a change there is seen here
-  const lua = require('node:fs').readFileSync(path.join(STUDIO, '..', 'core', 'vcl_living.luau'), 'utf8'), names = [...lua.slice(lua.indexOf('local KINDS'), lua.indexOf('function L.classify')).matchAll(/\{ "([^"]+)", (?:false|"(\w+)") \}/g)].map((m) => [new RegExp(m[1]), m[2]]);
+  const lua = require('node:fs').readFileSync(path.join(STUDIO, '..', 'core', 'vcl_living_near.luau'), 'utf8'), names = [...lua.slice(lua.indexOf('local KINDS'), lua.indexOf('function Page.classify')).matchAll(/\{ "([^"]+)", (?:false|"(\w+)") \}/g)].map((m) => [new RegExp(m[1]), m[2]]);
   assert.ok(names.length > 30);
   const says = { bed: 'VCL Lie down', lamp: 'VCL Turn on the lamp' };
   for (const e of ENTRIES) for (const m of e.models) { const t = text(m, box(2, 2, 1)), r = names.find((k) => k[0].test(m)); if (!t || t.startsWith('VCL')) assert.equal(t, r && r[1] ? says[r[1]] || 'VCL Sit down' : null, m); }

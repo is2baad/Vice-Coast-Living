@@ -16,6 +16,8 @@
 -- Objects are asked for, found, held and removed by a vcl_furniture_runtime of our own; they stop nobody.
 -- Pure logic, the game is behind the port (vcl_wall_port). Common subset of Luau and Lua 5.1.
 
+local Near = require("vcl_memory").spare("vcl_blinds_near")        -- (for where he is: loaded when used)
+local More = require("vcl_memory").spare("vcl_blinds_more")        -- (seldom asked for: loaded when used)
 local G = require("vcl_geometry")
 local Windows = require("vcl_windows")
 local Runtime = require("vcl_furniture_runtime")
@@ -50,65 +52,11 @@ B.LAST = 0.2            -- metres added to what it wants the key: a thing before
 B.TEXT = { lower = "E   Lower the blinds", raise = "E   Raise the blinds", all_down = "G   Lower them all", all_up = "G   Raise them all" }
 B.KEY = "blinds"        -- its name in the save of a home
 
-local sqrt, abs, max, min, floor, ceil = math.sqrt, math.abs, math.max, math.min, math.floor, math.ceil
+local sqrt, abs, max, min = math.sqrt, math.abs, math.max, math.min
 
--- The openings of a home ------------------------------------------------------------------------------------------------
--- The walls as vcl_shell walks them, the room on the left: start, direction, heading (degrees), in the frame of the home.
-local function edges(w, d)
-    return {
-        f = { x = -w / 2, y = 0, dx = 1, dy = 0, yaw = 0 }, r = { x = w / 2, y = 0, dx = 0, dy = 1, yaw = 90 },
-        b = { x = w / 2, y = d, dx = -1, dy = 0, yaw = 180 }, l = { x = -w / 2, y = d, dx = 0, dy = -1, yaw = 270 },
-    }
-end
 local function on(e, s, n) return e.x + e.dx * s - e.dy * n, e.y + e.dy * s + e.dx * n end
 
--- text: the windows of the finish. Returns { { key, e (its wall), s, a, b (metres along the wall), kind, dress, area, sill }, ... }
-function B.openings(text, w, d)
-    local out, all = {}, edges(w, d)
-    for _, o in ipairs((Windows.fit(text, w, d))) do
-        local k = Windows.KINDS[o.kind]
-        local s = o.at
-        if o.wall == "f" then s = o.at + w / 2 elseif o.wall == "b" then s = w / 2 - o.at elseif o.wall == "l" then s = d - o.at end
-        out[#out + 1] = { key = o.wall .. string.format("%.2f", o.at == 0 and 0 or o.at), e = all[o.wall], s = s, a = s - k.width / 2, b = s + k.width / 2,
-            kind = o.kind, dress = o.dress, sill = k.sill, area = k.width * ((k.head or Windows.HIGH) - k.sill) }
-    end
-    return out
-end
-
--- The sheets of one opening made of this model: { { s (of the origin along the wall), n }, ... }, and the height of the
--- origin above the floor when it is lowered and when it is raised.
-function B.sheets(win, m, site)
-    local size, out = m.x1 - m.x0, {}
-    local a, b = win.a - 0.01, win.b + 0.01
-    local n = max(1, ceil((b - a) / size - 1e-4))
-    for k = 0, n - 1 do
-        local from = n > 1 and a + k * (b - a - size) / (n - 1) or (a + b - size) / 2
-        -- Turned to the room, the model's own x runs backwards along the wall.
-        out[#out + 1] = { s = from + m.x1, n = B.OFF + k % 2 * B.LAYER }
-    end
-    local up = (win.sill > 0 and win.sill - B.UNDER or B.FLOOR) - m.low
-    -- Never so short that light comes in over it, nor through a roof that is seen.
-    local head = Windows.KINDS[win.kind].head
-    if head and up + m.top < head then up = head - m.top end
-    if site then up = min(up, Windows.HIGH - 0.01 - m.top) end
-    return out, up, Windows.HIGH + 0.02 - m.foot
-end
-
 local function chain(kind) return B.CHAINS[kind] or B.CHAINS.g end
-
--- The save: the windows that are not as their dress leaves them (a blind of the player's is down, any other window is
--- free). Nothing at all in a home nobody touched.
-function B.pack(list)
-    local t = {}
-    for _, w in ipairs(list) do if w.shut ~= (w.dress == "r") then t[#t + 1] = w.key end end
-    return #t > 0 and table.concat(t, ";") or nil
-end
-function B.unpack(text)
-    local out = {}
-    if type(text) ~= "string" then return out end
-    for key in string.gmatch(text, "[^;]+") do if string.match(key, "^[frbl]%-?%d%d?%.%d%d$") then out[key] = true end end
-    return out
-end
 
 -- The module --------------------------------------------------------------------------------------------------------------
 -- o.port       vcl_wall_port
@@ -127,7 +75,6 @@ function B.new(o)
     return self
 end
 
-function B:_text(s) return B.pack(s.list) end
 local function height(win, k) return win.high + (win.low - win.high) * k end        -- k: 0 raised, 1 lowered
 
 -- The sheets of a window, with the first model of its chain the game has not refused.
@@ -191,109 +138,13 @@ function B:_home(id)
     return s
 end
 
-function B:version(id) return self.homes[id] and self.homes[id].rev or 0 end
-function B:list(id) return self.homes[id] and self.homes[id].items or {} end
-function B:count(id) return #self:list(id) end
-function B:get(id, uid)
-    for _, it in ipairs(self:list(id)) do if it.uid == uid then return it end end
-    return nil
-end
+local function show(...) return More.show(...) end
 
--- How much of the daylight of its windows still comes in, 0 to 1, by quarters. For the lamps, which burn stronger by day.
-function B:daylight(id)
-    local s = self.homes[id]
-    if not s or #s.list == 0 then return 1 end
-    local all, open = 0, 0
-    for _, win in ipairs(s.list) do all, open = all + win.area, open + win.area * (1 - win.k) end
-    return floor(open / all * 4 + 0.5) / 4
-end
+local function ready(...) return More.ready(...) end
 
--- The object of a blind of the player's own: a piece of the shell, on its spot along the wall, however high.
-local function own_piece(s, win)
-    local x, y = on(win.e, win.s, 0.05)
-    x, y = G.to_world(s.frame, x, y, 0, 0)
-    for _, ob in ipairs(s.objs or {}) do
-        if ob.kind == "curtain" and ob.it and ob.it.model == B.SHELL and abs(ob.it.x - x) < 0.05 and abs(ob.it.y - y) < 0.05 then return ob end
-    end
-    return nil
-end
+local function move(...) return More.move(...) end
 
--- Puts a window's blind where it is now.
-local function show(self, id, s, win)
-    local W, up = self.port.objects, height(win, win.k)
-    if win.dress == "r" then
-        local ob = own_piece(s, win)
-        if not ob or not W.exists(ob.e) then win.at = nil return end
-        if win.at == ob.e and win.at_k == win.k then return end
-        W.place(ob.e, ob.it.x, ob.it.y, s.frame.z + up, ob.it.heading)
-        W.show(ob.e, win.k > 0)
-        win.at, win.at_k = ob.e, win.k
-        return
-    end
-    local p = self.runtime.active[id]
-    for _, it in ipairs(win.items) do
-        local hidden = win.k <= 0
-        it.z = s.frame.z + up
-        local e = p and p.ents[it.uid]
-        if e then
-            local was = e.hidden
-            e.z, e.hidden = it.z, hidden            -- what the runtime puts it back to, if it ever has to
-            if e.state == "live" and e.handle then
-                W.place(e.handle, it.x, it.y, it.z, it.h)
-                if was ~= hidden then W.show(e.handle, not hidden) end
-            end
-        end
-        it.hidden = hidden
-    end
-end
-
--- Can this one be worked? (its objects stand)
-local function ready(self, id, s, win)
-    if win.dress == "r" then return own_piece(s, win) ~= nil end
-    local p = self.runtime.active[id]
-    if #win.items == 0 or not p then return false end
-    for _, it in ipairs(win.items) do
-        local e = p.ents[it.uid]
-        if not (e and e.state == "live") then return false end
-    end
-    return true
-end
-
--- Lowers or raises. Asked again on the way, it turns back.
-function B:set(id, win, shut)
-    local s = self.homes[id]
-    if not s or win.shut == shut then return false end
-    win.shut, win.moving = shut, true
-    self:_keep(id, s)
-    self:_say("SET|" .. id .. "|" .. win.key .. "|" .. (shut and "lowered" or "raised"))
-    return true
-end
-
-local function move(self, id, s, win, dt)
-    local step = B.PACE * dt / max(0.1, abs(win.high - win.low))
-    win.k = win.shut and min(1, win.k + step) or max(0, win.k - step)
-    show(self, id, s, win)
-    if win.k == (win.shut and 1 or 0) then win.moving = nil end
-end
-
--- A model the game does not make: the next one of the chain.
-local function check(self, id, s)
-    local p = self.runtime.active[id]
-    if not p then return end
-    local again = false
-    for _, e in pairs(p.ents) do
-        if (e.state == "invalid" or e.state == "failed") and not self.bad[e.model] and Use.given_up(p.ents, e.model) then
-            self.bad[e.model], again = true, true
-            self:_say("MODEL|refused|" .. e.model .. "|" .. e.state)
-        elseif e.state == "live" and not self.told[e.model] then
-            self.told[e.model] = true
-            self:_say("MODEL|" .. e.model)
-        end
-    end
-    if not again then return end
-    for _, win in ipairs(s.list) do if win.sheet and self.bad[win.sheet.model] then furnish(self, s, win) end end
-    gather(self, s)
-end
+local function check(...) return Near.check(...) end
 
 function B:_look(x, y, z, h)
     local id = self.id
@@ -326,16 +177,6 @@ function B:_look(x, y, z, h)
     local tx, ty = best.x + best.nx * 0.35, best.y + best.ny * 0.35
     if (tx - x) * best.nx + (ty - y) * best.ny < 0 and self.port.ray and self.port.ray(x, y, z + 0.4, tx, ty, z + 0.4) ~= nil then return nil end
     return best
-end
-
-function B:_press(b, all)
-    local id, shut = b.id, not b.win.shut
-    self.use:begin(shut and "lower" or "raise", b, function()
-        local s = self.homes[id]
-        if not s then return end
-        if not all then return self:set(id, b.win, shut) end
-        for _, win in ipairs(s.list) do if ready(self, id, s, win) then self:set(id, win, shut) end end
-    end)
 end
 
 function B:_tick(dt)
@@ -373,5 +214,15 @@ function B:_tick(dt)
     self.use:warm(shut and "raise" or "lower")
     self:_hint(shut and B.TEXT.raise or B.TEXT.lower, #s.list > 1 and (shut and B.TEXT.all_up or B.TEXT.all_down) or nil, b.x, b.y, b.z + B.HIGH)
 end
+
+-- Seldom asked for: in vcl_blinds_more, loaded when they are asked for.
+-- (what the functions below share with this module)
+B._own = { on = on, height = height }
+require("vcl_memory").parts(B, "vcl_blinds_more", { "pack", "_text", "get", "set", "_press" })
+
+-- For where he is: in vcl_blinds_near, loaded when they are asked for.
+-- (what the functions below share with this module)
+B._near = { furnish = furnish, gather = gather }
+require("vcl_memory").parts(B, "vcl_blinds_near", { "openings", "sheets", "unpack", "version", "list", "count", "daylight" })
 
 return B

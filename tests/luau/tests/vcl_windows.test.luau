@@ -220,3 +220,28 @@ T.test("a smooth ceiling is whole over the room and does not hang outside it", f
         end
     end
 end)
+-- Seen in game on 30 Dec 2026: the curtain of the living room hung through the partition, into the bedroom behind it.
+T.test("open curtains beside a partition move aside, or stay away", function()
+    local W = require("vcl_windows")
+    local function hung(windows, w, d, walls)
+        local e = W.curtains(W.by_edge(W.fit(windows, w, d), w, d), w, d, walls)
+        for _, name in ipairs({ "front", "right", "back", "left" }) do for _, o in ipairs(e[name]) do return o.hang or o.s, o.dress, o.s end end
+    end
+    local wall = function(x1, y1, x2, y2) return { x1 = x1, y1 = y1, x2 = x2, y2 = y2, openings = {} } end
+    -- left wall, 9 m deep: measured from the back
+    local s, dress = hung("l1.95wc", 12, 9, { wall(-6, 3.5, 6, 3.5) })
+    T.truthy(dress == "c" and math.abs(s - (9 - 3.5 + 1.645 + 0.08)) < 1e-6, tostring(s))
+    s = hung("r1.95wc", 12, 9, { wall(-6, 3.5, 6, 3.5) })
+    T.truthy(math.abs(s - (3.5 - 1.725)) < 1e-6, tostring(s))
+    s = hung("b2.00wc", 12, 9, { wall(0.4, 4, 0.4, 9) })
+    T.truthy(math.abs(s - (6 - 0.4 - 1.725)) < 1e-6, tostring(s))
+    s, dress = hung("l1.95wc", 12, 9, { wall(-6, 3, 6, 3) })
+    T.equal(dress, "n", "no room for them")
+    s, dress = hung("l3.00wc", 12, 9, { wall(-6, 1.6, 0, 1.6), wall(-6, 4.4, 0, 4.4) })
+    T.equal(dress, "n", "a partition on both sides")
+    for _, walls in ipairs({ {}, { wall(-6, 7, 6, 7) }, { wall(-3, 0, -3, 9) }, { wall(-5, 2.5, 0, 2.5) } }) do
+        local at, how, was = hung("l1.95wc", 12, 9, walls)
+        T.truthy(at == was and how == "c", "nothing in the way")
+    end
+end)
+

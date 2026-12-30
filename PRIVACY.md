@@ -1,12 +1,14 @@
 # Privacy
 
 **Nothing is sent anywhere.** No account, no statistics, no cookie, no advertising, no update check, in the mod or in the Studio.
-VCL Desktop makes two kinds of connection, both to GitHub: it reads the list of versions when you press "Check now", or once a day if you said yes to it, and it downloads a new version when you press "Update". GitHub sees the address of your connection, as for any page. Nothing else is sent.
+VCL Desktop connects to GitHub only, and only for this: it reads the list of versions when you press "Check now", or once a day if you said yes to it, and it downloads a new version when you press "Update". It also downloads the official VISE when you press "Install VISE", and reads the number of its newest version when you ask. GitHub sees the address of your connection, as for any page. Nothing else is sent.
 
 | What | Where it stays | How to remove it |
 |---|---|---|
-| Homes, furniture, rentals | Your story saves, in VCL's own blocks | [UNINSTALL.md](UNINSTALL.md) |
-| Settings, homes at doors, exchange with the Studio | `<game>\scripts\.data\vcl.json` | Delete the file, game closed |
+| Homes, furniture, rentals, cars of your garages (from 0.2.0) | Your story saves, in VCL's own blocks | [UNINSTALL.md](UNINSTALL.md) |
+| Settings, homes at doors, names of cars and garages, exchange with the Studio | `<game>\scripts\.data\vcl.json` | Delete the file, game closed |
+| What those cars look like: parts, paints, plate (from 0.2.0) | `<game>\scripts\.data\vcl_garage_shelf_1.json` to `_6.json` | Delete the files, game closed |
+| The copies made by `Backup-Garage.cmd` | `<game>\vcl-garage-<date>` | Delete the folders |
 | Dated copies made by the Studio and the trial tool | `<game>\scripts\.data\vcl.json.before-<date>` | Delete the files |
 | Earlier versions kept by the installer, with a copy of `vcl.json` | `<game>\vcl-backup-<date>` | Delete the folders |
 | A copy of `vcl.json`, and of the folder of story saves if you gave it, made by the uninstaller | `<game>\vcl-removed-<date>` | Delete the folder |

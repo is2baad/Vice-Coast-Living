@@ -16,7 +16,7 @@ local G = require("vcl_geometry")
 local Finish = require("vcl_finishes")
 local Remote = require("vcl_remote")
 local Shell = require("vcl_shell")
-local Fixtures = require("vcl_fixtures")
+local Fixtures = require("vcl_memory").spare("vcl_fixtures")
 
 local Life = {}
 Life.__index = Life
@@ -53,13 +53,18 @@ function Life.new(opts)
     self.notify = notify
     self.store = require("vcl_home_store").new({ slots = opts.slots, core = core, log = log })
     self.pay = require("vcl_pay").new({ core = core, log = log, count = function(a, b) rentals:count_money(a, b) end })
+    self.parts = require("vcl_payments").new({ core = core, pay = self.pay, log = log })      -- homes dearer than what BuckMe can hold
     self.upkeep = require("vcl_upkeep").new({ core = core, store = self.store, rentals = rentals, rules = self.rules, log = log,
         tenants_care = function(id) return self.tenants and self.tenants:care(id) end,
         household = function(id)
             local t = self.tenants and self.tenants:get(id)
             return t and t.household
         end })
-    self.value = require("vcl_value").new({ core = core, store = self.store, state = function(id) return self.upkeep:general(id) end, log = log })
+    self.value = require("vcl_value").new({ core = core, store = self.store, state = function(id) return self.upkeep:general(id) end, log = log,
+        more = function(id, rent) return self.places:adds(id, rent) end })
+    -- self.garage: the garages (vcl_garage), given by the caller when there are any.
+    self.places = require("vcl_let_places").new({ core = core, rentals = rentals, store = self.store, value = self.value, log = log,
+        tenants = function() return self.tenants end, garage = function() return self.garage end })
     self.incidents = require("vcl_incidents").new({ core = core, rentals = rentals, log = log, notify = notify, random = opts.random,
         distance = opts.distance, rules = self.rules, store = self.store, upkeep = self.upkeep,
         care = function(id) return self.tenants and self.tenants:care(id) end,
@@ -71,7 +76,7 @@ function Life.new(opts)
             if self.tenants then self.tenants:event(id, "fixed", { how = i.how, days = i.days, sev = i.sev }) end
         end })
     self.tenants = require("vcl_tenants").new({ core = core, rentals = rentals, store = self.store, rules = self.rules, pay = self.pay,
-        log = log, notify = notify, random = opts.random,
+        log = log, notify = notify, random = opts.random, more = self.places.more,
         facts = function(id) return self.letting and self.letting:facts(id) or nil end,
         cost = function(id, wish) return self.letting and self.letting:cost(id, wish) or nil end,
         on_damage = function(id, points)
@@ -140,7 +145,7 @@ function Life.rentals_opts(get)
 end
 
 -- o: development (vcl_development) ; home(id) -> the record of a home at a door, or nil ; looks ; furnish (vcl_interiors_app) ;
---   remote() -> vcl_remote_runtime or nil ; here() -> x, y, z of the player or nil ;
+--   standing(id) (optional) -> does a home without a door of ours stand (a villa) ; remote() -> vcl_remote_runtime or nil ; here() -> x, y, z of the player or nil ;
 --   hand_port, people_port ; note = { get, set } ; hour() ; busy() -> a menu or a passage has the player ;
 --   door_key() -> E belongs to a door or to a seat in use ; hint(name, text or nil) ; say(text) ; open(id) (the page of a tenant) ;
 --   catalog() (opens the furnishing) ; props (Ports.props()), claims: for the bags a tenant leaves (vcl_mess), optional
@@ -175,14 +180,16 @@ function Life:join(o)
         home = o.home,
         frame = frame, walls = walls,
         where = function() return self:where() end })
-    self.pages = require("vcl_letting_pages").new({ core = core, rentals = self.rentals, tenants = self.tenants, incidents = self.incidents,
-        letting = self.letting, value = self.value, upkeep = self.upkeep, development = o.development, rules = self.rules, pay = self.pay,
+    -- (as vcl_letting_pages.new makes it, and nothing of that module before a page is opened)
+    self.pages = setmetatable({ draft = {}, core = core, rentals = self.rentals, tenants = self.tenants, incidents = self.incidents,
+        letting = self.letting, value = self.value, upkeep = self.upkeep, development = o.development, rules = self.rules, pay = self.pay, places = self.places,
         catalog = o.catalog, log = log,
-        on_calm = function(id, way) if life.people then life.people:settled(id, way) end end })
+        on_calm = function(id, way) if life.people then life.people:settled(id, way) end end },
+        { __index = require("vcl_memory").spare("vcl_letting_pages") })
     if o.people_port then
         self.people = require("vcl_people").new({ port = o.people_port, rules = self.rules, tenants = self.tenants, log = log,
             near = function() return life:let_homes() end, home = function(id) return life:home_of(id) end,
-            def = function(model) return o.furnish.catalog:def(model) end, kind = Fixtures.kind,
+            def = function(model) return o.furnish.catalog:def(model) end, kind = function(model) return Fixtures.kind(model) end,
             hint = function(text) o.hint("people", text) end, say = o.say, open = o.open, gen = function() return core.gen end,
             busy = o.busy, taken = function() return o.door_key() or life.hand:offering() or life.hand:active() end, note = o.note,
             on_hurt = function(id, dead) life.tenants:event(id, "hurt", { dead = dead }) end })
@@ -233,6 +240,7 @@ function Life:home_of(id)
     else
         local zones, p = zones_of(self.core, id), e.entry
         if #zones == 0 or type(p) ~= "table" then return nil end
+        out.ready = self.o.standing == nil or self.o.standing(id) == true          -- (a villa is not always there: nobody is put in the air)
         out.door = { x = p.x, y = p.y, z = p.z, h = p.heading or 0 }
         out.inside = function(x, y, z)
             for _, zone in ipairs(zones) do if G.inside(zone, x, y, z) then return true end end
@@ -288,11 +296,13 @@ function Life:before(dt)
     if self.told_gen ~= self.core.gen then self.told_gen, self.held = self.core.gen, nil end      -- of another save
     self:_guard("notices", self._tell, self, dt)
     self:_guard("store", self.store.tick, self.store, dt)
-    self:_guard("pay", self.pay.tick, self.pay)
+    self:_guard("pay", self.pay.tick, self.pay, dt)
+    self:_guard("parts", self.parts.tick, self.parts)
 end
 
 -- After vcl_rentals.
 function Life:after(dt)
+    self:_guard("places", self.places.tick, self.places, dt)
     self:_guard("upkeep", self.upkeep.tick, self.upkeep, dt)
     self:_guard("incidents", self.incidents.tick, self.incidents, dt)
     -- Without the pages nobody could answer a tenant: he asks for nothing then.

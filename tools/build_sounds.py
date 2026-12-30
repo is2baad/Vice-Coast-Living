@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 is2baad
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Makes the door sounds of VCL (core/vcl_assets/door-*.wav) out of nothing: decaying tones and filtered noise.
+"""Makes the sounds of the doors and of the lift of VCL (core/vcl_assets/door-*.wav, lift-*.wav, gate.wav) out of nothing: decaying tones and filtered noise.
 
     python tools/build_sounds.py
 
@@ -81,18 +81,58 @@ def make(name, rng):
     return [v / top * 0.7 for v in out]
 
 
+def hum(out, freqs, rough, rng):
+    """A motor: steady tones that end where they began, and a breath of noise, both swelling at the start."""
+    n = len(out)
+    turns = [(round(f * n / RATE) * 2 * math.pi / n, level) for f, level in freqs]
+    lp = 0.0
+    for i in range(n):
+        lp += 0.03 * (rng.uniform(-1, 1) - lp)
+        out[i] += (sum(level * math.sin(w * i) for w, level in turns) + rough * lp) * min(1, i / (0.4 * RATE), (n - i) / (0.4 * RATE))
+
+
+def lift(name, rng):
+    if name == "lift-ding":                     # two soft bells
+        out = silence(1.6)
+        tones(out, 0.0, [(1046, 1.0, .22), (2093, .3, .12)], 0.9)
+        tones(out, 0.32, [(784, 1.0, .28), (1568, .3, .15)], 0.9)
+    elif name == "lift-doors":                  # they roll on their rail, then meet
+        out = silence(1.5)
+        hum(out, [(96, .12), (143, .07)], 1.6, rng)
+        tones(out, 1.27, [(105, .5, .03), (240, .3, .02)], 0.5)
+    elif name == "lift-run":                    # the cabin travels
+        out = silence(4.0)
+        hum(out, [(48, .5), (96, .3), (145, .12), (291, .04)], 1.0, rng)
+    else:                                       # the gate of the parking: a chain and slats
+        out = silence(2.4)
+        hum(out, [(62, .3), (124, .22), (187, .1)], 1.4, rng)
+        for k in range(20):
+            noise(out, 0.15 + k * 0.105, 0.05, 500, 3200, 0.35, 0.003, rng)
+        tones(out, 2.28, [(80, .8, .04), (170, .4, .03)], 0.8)
+    top = max(abs(v) for v in out)
+    fade = int(0.02 * RATE)
+    for i in range(fade):
+        out[-1 - i] *= i / fade
+    return [v / top * 0.6 for v in out]
+
+
 def main():
     folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core", "vcl_assets")
     os.makedirs(folder, exist_ok=True)
     for k, name in enumerate(("handle", "close", "unlock", "locked")):
-        samples = make(name, random.Random(1000 + k))
-        path = os.path.join(folder, "door-%s.wav" % name)
-        with wave.open(path, "wb") as f:
-            f.setnchannels(1)
-            f.setsampwidth(2)
-            f.setframerate(RATE)
-            f.writeframes(b"".join(struct.pack("<h", int(v * 32767)) for v in samples))
-        print(name, os.path.getsize(path), "bytes")
+        write(folder, "door-" + name, make(name, random.Random(1000 + k)))
+    for k, name in enumerate(("lift-ding", "lift-doors", "lift-run", "gate")):
+        write(folder, name, lift(name, random.Random(2000 + k)))
+
+
+def write(folder, name, samples):
+    path = os.path.join(folder, name + ".wav")
+    with wave.open(path, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(RATE)
+        f.writeframes(b"".join(struct.pack("<h", int(v * 32767)) for v in samples))
+    print(name, os.path.getsize(path), "bytes")
 
 
 if __name__ == "__main__":

@@ -9,18 +9,7 @@ local S = require("vcl_furniture_storage")
 local Interiors = require("vcl_interiors")
 local Furniture = require("vcl_furniture_runtime")
 
--- What the script keeps, in KiB: collections are made to run (garbage on purpose, over several ticks) and the lowest figure is
--- read. Close to what is really held, whatever the moment.
-local function level()
-    local low = math.huge
-    for i = 1, 90 do
-        local t = {}
-        for k = 1, 4 do t[k] = string.rep("x", 60000 + i * 4 + k) end
-        T.wait(1)
-        low = math.min(low, gcinfo())
-    end
-    return low
-end
+local level = require("vcl_held")       -- KiB really held, right after a full collection
 
 local FRAME = { x = 100, y = 100, z = 50, heading = 0.3, n = 1 }
 local ZONE = { { x = 100, y = 100, hx = 14, hy = 14, zmin = 49.8, zmax = 60 } }

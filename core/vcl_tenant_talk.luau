@@ -343,4 +343,4 @@ Talk.CALM = {
 }
 function Talk.calm(key, days) return (Talk.CALM[key]:gsub("{days}", tostring(days or ""))) end
 
-return Talk
+return require("vcl_memory").page("vcl_tenant_talk", Talk)

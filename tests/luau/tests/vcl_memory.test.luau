@@ -11,18 +11,7 @@ local S = require("vcl_furniture_storage")
 local Interiors = require("vcl_interiors")
 local Furniture = require("vcl_furniture_runtime")
 
--- What the script keeps, in KiB: collections are made to run (garbage on purpose, over several ticks) and the lowest figure is
--- read. Close to what is really held, whatever the moment.
-local function level()
-    local low = math.huge
-    for i = 1, 90 do
-        local t = {}
-        for k = 1, 4 do t[k] = string.rep("x", 60000 + i * 4 + k) end
-        T.wait(1)
-        low = math.min(low, gcinfo())
-    end
-    return low
-end
+local level = require("vcl_held")       -- KiB really held, right after a full collection
 
 local FRAME = { x = 100, y = 100, z = 50, heading = 0.3, n = 1 }
 local ZONE = { { x = 100, y = 100, hx = 14, hy = 14, zmin = 49.8, zmax = 60 } }
@@ -87,6 +76,8 @@ T.test("the catalogue opened, searched and closed again and again: nothing of it
         T.wait(1)
         T.truthy(#Catalog.search("sofa", 60) > 5)
     end
+    -- (the rows are pages of their own since the catalogue is no longer loaded whole with the script: they go once nobody reads them)
+    Memory.tick(Memory.KEEP)
     local after = level()
     T.truthy(after - before < 64, before .. " -> " .. after .. " KiB")
 end)
@@ -208,4 +199,50 @@ end)
 T.test("VCL keeps room for the handlers of others: VISE takes 8 for a script", function()
     -- the entry: the work and its spare, the guard of the tablet, its model, the people, the cinema
     T.truthy(Memory.MOST + 1 + 4 <= 6)
+end)
+
+T.test("a page module: loaded when asked, kept while it is used, let go after a while, there again when asked", function()
+    Memory.tick(Memory.KEEP + 1)                -- (what the tests above used)
+    local before = #Memory.there()
+    local sky = Memory.spare("vcl_skyline")
+    T.equal(#Memory.there(), before, "nothing is loaded yet")
+    T.truthy(sky.new or next(require("vcl_skyline")) ~= nil)
+    T.equal(#Memory.there(), before + 1)
+    local first = Memory.part("vcl_skyline")
+    Memory.tick(Memory.KEEP - 1)
+    T.equal(Memory.part("vcl_skyline"), first, "still the same one")
+    Memory.tick(Memory.KEEP - 1)
+    T.equal(Memory.part("vcl_skyline"), first, "each use begins the wait again")
+    Memory.tick(Memory.KEEP + 1)
+    T.equal(#Memory.there(), before, "let go")
+    T.truthy(Memory.part("vcl_skyline") ~= first, "made again: the host kept nothing of it")
+    Memory.tick(Memory.KEEP + 1)
+    T.equal(require("vcl_skyline"), require("vcl_skyline"), "an ordinary require still gives one module")
+end)
+
+T.test("a module that is no page is given as it is, one that fails says why", function()
+    T.equal(Memory.part("vcl_geometry"), G)
+    local ok, err = pcall(Memory.part, "vcl_no_such_module")
+    T.truthy(not ok and err ~= nil)
+    Memory.tick(Memory.KEEP + 1)
+end)
+
+T.test("the functions of a class that live in a page, and an object that rests without its code", function()
+    local C = {}
+    Memory.parts(C, "vcl_geometry", { "distance" })
+    T.equal(C.distance(0, 0, 0, 3, 4, 0), 5)
+    local obj = Memory.rest("vcl_placement", { world = {}, runtime = {} }, { active = function() return false end }, { "t" })
+    local loaded = #Memory.there()
+    T.equal(obj:active(), false)
+    T.equal(obj.t, nil)
+    T.equal(#Memory.there(), loaded, "what it answers at rest loads nothing")
+end)
+
+T.test("a value of a page asked at every tick keeps it: nothing is loaded again and again", function()
+    local first = Memory.part("vcl_skyline")
+    for _ = 1, 100 do
+        Memory.tick(1)
+        T.equal(Memory.part("vcl_skyline"), first)
+    end
+    Memory.tick(Memory.KEEP + 1)
 end)

@@ -147,7 +147,7 @@ T.test("from the menu to a sofa standing in the room, with the keyboard, then fo
     T.equal(s.app.open("test"), true)
     local menu = s.top()
     T.equal(menu.title, "Furnishing - Downstairs flat")
-    T.equal(s.pick(menu, "Furniture", "info").text, "0 of 400")
+    T.equal(s.pick(menu, "Pieces", "info").text, "0 / 400")
     local catalogue = s.pick(menu, "Catalog")
     T.equal(#catalogue.rows, 15)                -- the words to find by, the VCL selection, then the thirteen categories
     local living = s.pick(catalogue, "Living room")
@@ -514,6 +514,50 @@ T.test("VCL Studio from the menu: export, then the edited project comes back in 
     T.equal(st.active, true) T.equal(st.loading, 0)        -- the objects followed
     T.truthy(s.app.interiors:undo())
     T.equal(s.app.interiors:count("flat"), 2)
+end)
+
+T.test("a Private Lift in the plan: wanted, its price told, bought or refused in words, and in the plan of the next export", function()
+    T.wait(1)
+    local s = setup()
+    two_pieces(s)
+    local shown, wanted, says, sentence, asked = nil, false, true, nil, {}
+    s.app.private_lift = { shown = function() return shown, wanted end, price = function() return 1500000 end,
+        plan = function(_, id, text) table.insert(asked, id .. "=" .. tostring(text)) shown, wanted = text, text ~= nil return text and "wanted" or nil end,
+        buy = function() table.insert(asked, "buy") if says then wanted = false return true end return false, sentence end }
+    s.app.open("test")
+    s.pick(s.pick(s.top(), "VCL Studio"), "Export this home").fn()
+    local p = s.box.outbox.flat
+    T.equal(p.lift, nil)
+    p.lift = "b1.00"
+    s.box.inbox = { flat = p }
+    s.app.open("test")
+    s.pick(s.pick(s.top(), "VCL Studio"), "replace").fn()
+    T.equal(asked[1], "flat=b1.00")
+    T.truthy(s.notes[#s.notes]:find("The Private Lift is not paid yet", 1, true) ~= nil, s.notes[#s.notes])
+    -- No money: said, and the row stays.
+    says, sentence = false, "Not enough money in the bank."
+    s.app.open("test")
+    s.pick(s.pick(s.top(), "VCL Studio"), "Buy the Private Lift of the plan").fn()
+    T.truthy(s.asked.body:find("1 500 000 $ from BuckMe", 1, true) ~= nil, s.asked.body)
+    T.equal(s.notes[#s.notes], "Not enough money in the bank. This home keeps the lobby.")
+    -- He says no: nothing is asked of the bank.
+    s.answer = false
+    s.app.open("test")
+    s.pick(s.pick(s.top(), "VCL Studio"), "Buy the Private Lift").fn()
+    T.equal(#asked, 2)
+    s.answer, says = nil, true
+    s.app.open("test")
+    s.pick(s.pick(s.top(), "VCL Studio"), "Buy the Private Lift").fn()
+    T.truthy(#asked == 3 and s.notes[#s.notes]:find("The Private Lift is yours", 1, true) ~= nil)
+    s.app.open("test")
+    local studio = s.pick(s.top(), "VCL Studio")
+    T.equal(s.app.private_lift:price(), 1500000)
+    T.equal(pcall(s.pick, studio, "Buy the Private Lift"), false)
+    s.pick(studio, "Export this home").fn()
+    T.equal(s.box.outbox.flat.lift, "b1.00")
+    -- The furniture it judges by: from the floor of the home, in the frame of its room.
+    local boxes = s.app.boxes("flat")
+    T.truthy(#boxes == 2 and #boxes[1].points == 4)
 end)
 
 T.test("a plan the save has no room for is refused before the question; an undo and another colour say why too", function()
@@ -974,6 +1018,24 @@ T.test("a home made again after an import: the page waits for its owner, without
     s.w.player = at
     s.run(2)
     T.equal(#s.stack, 0)
+end)
+
+T.test("Furnishing chosen out of a home: said at once, the menu stays, and a menu opened while a page waits is left alone", function()
+    T.wait(1)
+    local s = setup()
+    s.w.player = { x = 900, y = 900, z = 50 }
+    s.stack[1] = { title = "Vice Coast Living" }
+    s.app.rows()[1].fn()
+    T.equal(s.notes[#s.notes], "Go into a home you own first, then open Furnishing.")
+    s.run(2)
+    T.equal(#s.stack, 1, "the menu he was in")
+    -- a page that waits for him, and he opens a menu
+    s.stack = {}
+    s.app.reopen_in = 0.05
+    s.run(1)
+    s.stack[1] = { title = "Vice Coast Living" }
+    s.run(3)
+    T.equal(#s.stack, 1, "it is not closed")
 end)
 
 -- Small decor at rest when the game runs slow (vcl_performance): the menu says it, the setting stops it.

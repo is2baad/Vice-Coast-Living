@@ -59,7 +59,7 @@ end)
 
 T.test("later hosts are told by what they have, not by the version they give, and are never called tested", function()
     for looks, path in pairs({ ["0.9.8 or later"] = { "gameui", "phone", "app_dot" }, ["1.0 or later"] = { "gameui", "need_text" }, ["1.1 or later"] = { "timecycle" } }) do
-        local v = Compat.check(host(function(h) put(h.vise, path, function() end) end))
+        local v = Compat.check(host(function(h) put(h.vise, path, function() end) h.vise.version = function() return { version = "0.2.0", abi_major = 1, abi_minor = 12 } end end))
         T.equal(v.ok, true)
         T.equal(v.level, "untested")
         T.equal(v.host.looks, looks)
@@ -138,6 +138,15 @@ T.test("whatever the host answers, there is a verdict and no error", function()
     T.equal(Compat.check(host(function(h) h.vise.native.resolve = nil end)).level, "tested")
 end)
 
+T.test("VISE 1.1.0 and 1.2.0 were played: nothing is said to the player ; the next one is told of", function()
+    for minor, level in pairs({ [10] = "played", [11] = "played", [12] = "untested" }) do
+        local v = Compat.check(host(function(h) put(h.vise, { "timecycle" }, {}) h.vise.version = function() return { version = "0.2.0", abi_major = 1, abi_minor = minor } end end))
+        T.equal(v.ok, true) T.equal(v.level, level) T.equal(v.host.looks, "1.1 or later")
+        T.equal(Compat.notice(v, nil), level == "untested" and Compat.SAY.untested or nil)
+        T.equal(Compat.lines(v)[1]:match("^VCL|COMPAT|(%a+)"), level)
+    end
+end)
+
 T.test("the texts for the player are short, plain ASCII, and say the save is untouched when VCL is off", function()
     for name, text in pairs(Compat.SAY) do
         T.truthy(#text <= 110, name .. " " .. #text)
@@ -147,7 +156,7 @@ T.test("the texts for the player are short, plain ASCII, and say the save is unt
 end)
 
 T.test("a host that was not tried is told of once, and again when the note cannot be kept", function()
-    local v = Compat.check(host(function(h) put(h.vise, { "timecycle" }, {}) end))
+    local v = Compat.check(host(function(h) put(h.vise, { "timecycle" }, {}) h.vise.version = function() return { version = "0.2.0", abi_major = 1, abi_minor = 12 } end end))
     local kept = {}
     local store = { get = function(k) return kept[k] end, set = function(k, x) kept[k] = x return true end }
     T.equal(Compat.notice(v, store), Compat.SAY.untested)
@@ -310,7 +319,7 @@ end)
 
 T.test("the names carried while VCL is off are exactly the ones VCL keeps in a save", function()
     local Ports = require("vcl_ports")
-    local want = { [Ports.CORE_SAVE_NAME] = true, ["VCL Architect A"] = true, ["VCL Architect B"] = true, ["VCL Homes A"] = true, ["VCL Homes B"] = true }
+    local want = { [Ports.CORE_SAVE_NAME] = true, ["VCL Architect A"] = true, ["VCL Architect B"] = true, ["VCL Homes A"] = true, ["VCL Homes B"] = true, ["VCL Garages"] = true, ["VCL Garages 2"] = true, ["VCL Garages 3"] = true }
     for _, list in ipairs(Ports.interior_names()) do for _, n in ipairs(list) do want[n] = true end end
     local n = 0
     for _, name in ipairs(Compat.NAMES) do T.equal(want[name], true, name) want[name] = nil n += 1 end

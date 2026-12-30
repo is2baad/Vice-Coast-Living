@@ -3,7 +3,7 @@
 Vice Coast Living is one mod for every version of VISE from 0.9.7. It does not ask which version runs: it looks at what is there, and turns off what cannot work.
 
 **VCL is made and played on VISE 0.9.7. It was also played with VISE 1.1.0**, in trial mode (simulated bank), **and with VISE 1.2.0**, mostly in trial mode.
-The table says what was checked, and how. Except for the line of 1.2.0, it was filled on 27 December 2026 with VCL 0.1.0. The line of 1.2.0 was filled on 28 December with VCL 0.1.1.
+The table says what was checked, and how. Except for the line of 1.2.0, it was filled on 27 December 2026 with VCL 0.1.0. The line of 1.2.0 was filled on 28 December with VCL 0.1.1, and VCL 0.2.0 was played with it on 29 and 30 December.
 On that day the whole Luau suite of 0.1.1 (1,585 tests) was also run again, and passed, with the test programs of 0.9.7, 0.9.10, 1.0.1, 1.1.0 and 1.2.0.
 
 | VISE | Expected, from reading | Tests outside the game | Tests in the game | Limitations | Fixes needed in VCL |
@@ -16,7 +16,9 @@ On that day the whole Luau suite of 0.1.1 (1,585 tests) was also run again, and 
 | 1.0.0, 1.0.1 | Should work. Same commands, same menus, same limits | 1.0.1: the whole Luau suite (1,452 tests) passes, with this version's own test program. 1.0.0: none | None | As 0.9.10. Settings are written to the disk a moment later | None known |
 | **1.1.0** | Works | The whole Luau suite (1,452 tests) passes, with this version's own test program | **Yes, in trial mode**, on an installation of its own: see below | As 1.0.1. VISE's own page lists open problems with it (phone, controller, antivirus alerts) | None known |
 | **1.2.0** (came out on 28 December 2026) | Works | The whole Luau suite passes, with this version's own test program | **Yes, mostly in trial mode**, with both characters: see below | None seen with VCL | None known |
-| after 1.2.0 | Unknown | None | None | Unknown | Unknown |
+| 1.2.1 (29 December 2026) | Not known | None | None | A player told us of an endless black screen at loading. The same was reported to VISE, by somebody for whom 1.2.0 works: [report 655](https://github.com/letilav0/VISE/issues/655) | Not known: the cause is not established |
+| 1.2.2 (30 December 2026) | Not known | None | None | Its notes repair one cause of a black screen at loading | Not known |
+| after 1.2.2 | Unknown | None | None | Unknown | Unknown |
 
 "Expected, from reading" means that the public sources and the list of changes were read, or that a file has the same fingerprint in both versions. It is not a test.
 "Tests outside the game" run VCL's scripts against a made-up game: they show that the functions VCL calls are there and answer as expected. They say nothing of the picture, the memory, the speed or the real saves.
@@ -46,11 +48,16 @@ On 28 December 2026, over about ten sessions, on an installation of its own and 
 It looks for the functions, the libraries and the game commands it needs, without using any of them.
 
 - **Everything is there, and the VISE looks like 0.9.7**: nothing is said.
-- **Everything is there, and this VISE is newer than 0.9.7**: VCL runs. It cannot tell 1.1.0 from the versions after it, so it says once, on each of them: "Vice Coast Living was played with VISE 0.9.7, 1.1.0 and 1.2.0. With another version, keep a copy of your save."
+- **Everything is there, and the VISE looks like 1.1.0 or 1.2.0**: nothing is said either. A small update of these two may look the same.
+- **Everything is there, and this VISE is newer**: VCL runs, and says once: "Vice Coast Living was played with VISE 0.9.7, 1.1.0 and 1.2.0. With another version, keep a copy of your save."
 - **Something optional is missing**: that feature is off and the rest runs. `vise.log` names it (`VCL|COMPAT|OFF`). If the bank cannot be reached, you are told: homes cannot be bought or sold.
 - **Something needed is missing**: VCL does not start, tells you so, and writes nothing. Your homes stay in the save.
 
 VISE does not tell scripts its own version. VCL recognises a newer one by the functions it added, so an unusual build may be taken for another.
+
+**A newer VISE that does not start your game**: VCL Desktop can go back to 1.2.0 when you ask (**Settings**, **Look at VISE**), and put the newer one back later. It never does it by itself. This was tested outside the game only.
+
+**VCL 0.2.0**: garages need VISE 1.0 or newer. With an older one the page says so, and the rest of VCL works. They were played with 1.2.0 only.
 
 ## Your saves
 

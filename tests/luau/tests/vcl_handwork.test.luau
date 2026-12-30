@@ -163,7 +163,7 @@ T.test("materials refused: he is told, and nothing begins", function()
     w.task({ begin = function() error("bank") end })
     w.run(1)
     w.press()
-    T.equal(w.said[2], "This cannot be done right now.")
+    T.equal(w.said[2], "This cannot be done right now. Try again in a moment.")
     w.free()
     T.equal(#w.stops, 0)
 end)
@@ -787,4 +787,107 @@ T.test("on his knees at the floor each tool is in the hand, and none points back
     local plunger = W.GRIPS.prop_am_plunger_01a.kneel_floor
     T.truthy(far(place(plunger, { 0, 0, 0.27 }), palm) < 0.05, "its stick is in the palm: " .. far(place(plunger, { 0, 0, 0.27 }), palm))
     T.near(world(place(plunger, { 0, 0, 0 }))[3], 0.05, 0.02)            -- the bone is 0.05 m under the floor
+end)
+
+local function eyes(w)
+    w.watch, w.held, w.unwatch, w.eye = 0, 0, 0, false
+    local function call(name) if w.broken[name] then error("no " .. name) end end
+    function w.port.watch(h) w.watch += 1 T.truthy(h) if w.no_room then return false end w.eye = true call("watch") return true end
+    function w.port.watching(dt) call("watching") T.truthy(w.eye and dt > 0) w.held += 1 return true end
+    function w.port.unwatch() call("unwatch") w.unwatch += 1 w.eye = false return true end
+end
+T.test("at a car a view of his hands, for a real work only, and always given back", function()
+    for _, c in ipairs({ { "car", 8, 1 }, { "car", 1, 0 }, { "repair", 8, 0 } }) do
+        local w = world({ loads = 0 })
+        eyes(w)
+        w.task({ kind = c[1], seconds = c[2] })
+        w.run(0.2) w.press() w.run(0.4) T.equal(w.watch, 0, "not before he is in his pose")
+        w.run(3)
+        T.equal(w.watch, c[3], c[1] .. " " .. c[2])
+        T.truthy(c[3] == 0 or w.held > 30, "held every tick")
+        w.back = true w.run(1)
+        T.truthy(not w.eye and w.unwatch == c[3], "given back")
+        w.free()
+    end
+    -- However it ends.
+    for name, fn in pairs({ done = function() end, dies = function(w) w.well = false end, hurt = function(w) w.hp = 50 end, other = function(w) w.who = "lucia" end, gone = function(w) w.hand_:tasks({}) end,
+        busy = function(w) w.busy = true end, nobody = function(w) w.nobody = true end, script = function(w) w.hand_:unload() end, error = function(w) w.broken.well = true end }) do
+        local w = world({ loads = 0 })
+        eyes(w)
+        w.task({ kind = "car", seconds = 4 })
+        w.run(0.2) w.press() w.run(2) T.truthy(w.eye, name .. ": he sees them")
+        fn(w) w.run(4)
+        T.truthy(not w.eye, name .. ": the screen is the game's again")
+    end
+    -- What fails costs the view, never the work ; what cannot be given back is asked for again.
+    for _, name in ipairs({ "watch", "watching", "no_room" }) do
+        local w = world({ loads = 0 })
+        eyes(w)
+        w.broken[name], w.no_room = true, name == "no_room"
+        w.task({ kind = "car", seconds = 4 })
+        w.run(0.2) w.press() w.run(6)
+        T.truthy(w.finished == 1 and not w.eye and w.watch == 1, name)
+    end
+    local w = world({ loads = 0 })
+    eyes(w)
+    w.task({ kind = "car", seconds = 4 })
+    w.run(0.2) w.press() w.run(2)
+    w.broken.unwatch = true w.back = true w.run(1)
+    T.truthy(w.eye, "the game does not answer")
+    w.broken = {} w.run(0.1)
+    T.truthy(not w.eye and w.unwatch == 1, "asked for again")
+end)
+
+T.test("that view: beside him, where there is room, at his hands ; it follows them when they go elsewhere, not a stroke", function()
+    T.reset()
+    T.fake("PLAYER::PLAYER_PED_ID", "h", 1)
+    T.fake("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "i32", 7)
+    T.fake("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "v3", 10, 20, 0.5)
+    local v = view()
+    local pose, locked, wall = nil, false, nil
+    v.view_lock = function(o) T.truthy(o.fov > 30 and o.fov < 60) locked = true return true end
+    v.view_pose = function(...) pose = { ... } return true end
+    v.view_hold = function() T.truthy(locked) end
+    v.view_unlock = function() locked = false end
+    v.cut = function(h) v.behind = h end
+    v.ray = function(...) if wall then return wall(...) end end
+    local P = Port.new(v)
+    local function seen(x, y, z)                           -- how far from the middle of the picture this point is, in radians
+        local cx, cy, cz, pitch, _, yaw = table.unpack(pose, 1, 6)
+        local dx, dy, dz = x - cx, y - cy, z - cz
+        local n = math.sqrt(dx * dx + dy * dy + dz * dz)
+        return math.acos((-math.sin(yaw) * math.cos(pitch) * dx + math.cos(yaw) * math.cos(pitch) * dy + math.sin(pitch) * dz) / n), n
+    end
+    for _, h in ipairs({ 0, 1, 3, -2 }) do
+        T.equal(P.watch(h), true)
+        local off, far = seen(10, 20, 0.5)
+        T.truthy(off < 0.1 and far > 1.5 and far < 2.6, "his hands in the middle: " .. off .. " " .. far)
+        T.truthy((pose[1] - 10) * -math.sin(h) + (pose[2] - 20) * math.cos(h) < -0.5, "from behind his shoulder, not from before the car")
+        P.unwatch() T.truthy(not locked and v.behind == 0)
+    end
+    -- the game does not take it back at once: it is still ours, and asked for again
+    T.equal(P.watch(0), true)
+    local unlock = v.view_unlock
+    v.view_unlock = function() error("refused") end
+    T.truthy(not pcall(P.unwatch) and locked)
+    v.view_unlock = unlock
+    T.truthy(P.unwatch() == true and not locked, "the second time")
+    -- a wall 1 m to his right: from the other side
+    wall = function(ax, ay, az, bx, by, bz) if bx > 11 then return 11, ay + (by - ay) / (bx - ax), az end end
+    T.equal(P.watch(0), true)
+    T.truthy(pose[1] < 10, "the side with room")
+    local at = { pose[1], pose[2] }
+    T.fake("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "v3", 10.2, 20.1, 0.6)
+    for _ = 1, 40 do P.watching(0.02) end
+    T.truthy(pose[1] == at[1] and pose[2] == at[2], "a stroke: it stands still")
+    T.fake("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "v3", 9.4, 20, 1.3)
+    for _ = 1, 150 do P.watching(0.02) end
+    T.truthy(seen(9.4, 20, 1.3) < 0.13, "it went with them")
+    P.unwatch()
+    -- shut in on all sides, or no list of bones: none
+    wall = function(ax, ay, az, bx, by) return ax + (bx - ax) * 0.3, ay + (by - ay) * 0.3, az end
+    T.truthy(P.watch(0) == false and not locked, "no room")
+    wall = nil
+    T.fake("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "i32", -1)
+    T.truthy(P.watch(0) == false and not locked and P.watching(0.1) == false and P.unwatch() == true)
 end)

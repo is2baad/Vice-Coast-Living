@@ -50,6 +50,8 @@
     { group: 'Plan', label: 'Show the dimensions along the sides of the home', click: 'opt-plan-dims', toggle: true },
     { group: 'Plan', label: 'Show the ceiling lights of the game', click: 'opt-plan-lamps', toggle: true },
     { group: 'Project', label: 'Auto Design: propose furnished homes', click: 'btn-auto' },
+    { group: 'Project', label: 'New villa: several floors, a garden, a pool, a garage', click: 'btn-villa' },
+    { group: 'Project', label: 'New garage or parking: private, residential, underground, outdoor, workshop', click: 'btn-garage' },
     { group: 'Project', label: 'Levels: preview a second level with a stair', click: 'btn-levels' },
     { group: 'Display', label: 'Full screen', click: 'btn-full' },
     { group: 'Display', label: 'Compact page', click: 'opt-compact', toggle: true },

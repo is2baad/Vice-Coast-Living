@@ -202,7 +202,7 @@ sealed class Host : IShell, IDisposable
 
     async Task Answer(object? id, string name, JObj args)
     {
-        bool heavy = name.StartsWith("mod.", StringComparison.Ordinal) || name is "backups.create" or "backups.restore" or "exchange.restore";
+        bool heavy = name.StartsWith("mod.", StringComparison.Ordinal) || name is "backups.create" or "backups.restore" or "exchange.restore" or "vise.install" or "vise.undo";
         if (heavy) working++;
         try
         {

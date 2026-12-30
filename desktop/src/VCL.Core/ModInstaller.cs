@@ -12,7 +12,11 @@ public sealed class InstallException(string message, bool changed = false) : Exc
 public readonly record struct InstallStep(double Part, string Text);
 public sealed record InstallReport(string Version, int Files, int Written, string? Backup, IReadOnlyList<string> Notes);
 public enum ModState { NotInstalled, Installed, Damaged, HalfWay, ByHand }
-public sealed record ModCheck(ModState State, string Version, int Files, IReadOnlyList<string> Missing, IReadOnlyList<string> Changed);
+public sealed record ModCheck(ModState State, string Version, int Files, IReadOnlyList<string> Missing, IReadOnlyList<string> Changed)
+{
+    /// <summary>Files that another program holds just now: nothing is known against them.</summary>
+    public IReadOnlyList<string> Unread { get; init; } = [];
+}
 
 /// <summary>A folder of story saves the player pointed at, as it was read: names, and size.</summary>
 public sealed record SavesFolder(string Path, IReadOnlyList<string> Files, long Bytes);
@@ -20,12 +24,12 @@ public sealed record SavesFolder(string Path, IReadOnlyList<string> Files, long 
 /// <summary>
 /// Installs, checks, restores or removes the files of the mod in a game folder where VISE already is. The same rules, the same
 /// record, the same copies as install/Install-VCL.ps1 of VCL 0.1.0, so that either can go on after the other. It writes VCL's own
-/// files only: vcl.luau, lib\vcl_*.luau and vcl_assets\*. It never changes VISE, the game, the saves, vcl.json or another mod, and
+/// files only: vcl.luau, vcl_garage_shelf_*.luau, lib\vcl_*.luau and vcl_assets\*. It never changes VISE, the game, the saves, vcl.json or another mod, and
 /// writes nothing while a program runs from that folder. Stopped half way, it leaves VCL switched off, never half new.
 /// </summary>
 public sealed partial class ModInstaller(string game, Action<string>? log = null, Func<IReadOnlyList<RunningProgram>>? programs = null)
 {
-    [GeneratedRegex(@"\A(vcl\.luau|lib\\vcl_[A-Za-z0-9_]+\.luau|vcl_assets\\[A-Za-z0-9_-][A-Za-z0-9_.-]*)\z", RegexOptions.IgnoreCase)] private static partial Regex OursText();
+    [GeneratedRegex(@"\A(vcl\.luau|vcl_garage_shelf_[1-9]\.luau|lib\\vcl_[A-Za-z0-9_]+\.luau|vcl_assets\\[A-Za-z0-9_-][A-Za-z0-9_.-]*)\z", RegexOptions.IgnoreCase)] private static partial Regex OursText();
     [GeneratedRegex(@"\Avcl-backup-[0-9]{8}-[0-9]{6}(-[0-9]+)?\z")] private static partial Regex BackupName();
     [GeneratedRegex(@"\Avcl-backup-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.part\z")] private static partial Regex PartName();
     [GeneratedRegex(@"\A([0-9a-f]{64})  scripts/(.+)\z")] private static partial Regex SumLine();
@@ -81,11 +85,13 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
         var record = GameFolder.ReadObject(RecordPath);
         var files = ReadFiles(record);
         var version = record?.Get("version") as string ?? "";
-        List<string> missing = [], changed = [];
-        foreach (var (name, hash) in files.OrderBy(f => f.Key, Names)) if (!File.Exists(In(name))) missing.Add(name); else if (Files.Hash(In(name)) != hash) changed.Add(name);
+        List<string> missing = [], changed = [], unread = [];
+        foreach (var (name, hash) in files.OrderBy(f => f.Key, Names))
+            try { if (!File.Exists(In(name))) missing.Add(name); else if (Files.Hash(In(name)) != hash) changed.Add(name); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { unread.Add(name); }
         var state = File.Exists(JournalPath) ? ModState.HalfWay : files.Count == 0 ? File.Exists(In(Script)) ? ModState.ByHand : ModState.NotInstalled
             : missing.Count + changed.Count > 0 ? ModState.Damaged : ModState.Installed;
-        return new ModCheck(state, version, files.Count, missing, changed);
+        return new ModCheck(state, version, files.Count, missing, changed) { Unread = unread };
     }
 
     bool IsBackup(string? name) => name is not null && BackupName().IsMatch(name) && File.Exists(Path.Combine(game, name, "vcl-backup.json"));
@@ -109,12 +115,23 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
         try { busy = GameFolder.FindRunning(game, programs); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InstallException("VCL could not check whether the game is running. Nothing was changed: try again."); }
         if (busy is not null) throw new InstallException($"Close the game first ({Path.GetFileNameWithoutExtension(busy)} is running). Nothing was changed.");
+        // held by another program, the record would read as if VCL had never been here
+        foreach (var f in (string[])[RecordPath, JournalPath])
+            try { if (File.Exists(f)) new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete).Dispose(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Held(e); }
+    }
+    static InstallException Held(Exception e) => new($"A file of VCL in the game could not be read: {Files.Why(e)}\nClose the programs that use the folder of the game, then try again. Nothing was changed.");
+    /// <summary>VISE is switched off after a change that was cut, and what comes back may be no VISE at all: VCL waits.</summary>
+    void RefuseWhenViseIsCut()
+    {
+        if (File.Exists(Path.Combine(game, ViseInstaller.Journal))) throw new InstallException("A change of VISE was stopped half way. Finish it first: Settings, then Look at VISE. Nothing was changed.");
     }
 
     // ---- install, and back to an earlier version --------------------------------------------------------------------------------
     public InstallReport Install(string package, IProgress<InstallStep>? progress = null)
     {
-        if (!GameFolder.HasVise(game)) throw new InstallException("VISE was not found in this folder. Nothing was changed.");
+        RefuseWhenViseIsCut();
+        if (!GameFolder.HasVise(game)) throw new InstallException("VISE was not found in this folder. Install it first. Nothing was changed.");
         RefuseWhenRunning();
         var (fit, text) = GameFolder.JudgeVise(game);
         if (fit == GameFolder.ViseFit.TooOld) throw new InstallException(text + " Nothing was changed.");
@@ -128,6 +145,7 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
     public InstallReport Restore(string? from = null, IProgress<InstallStep>? progress = null)
     {
         RefuseWhenRunning();
+        RefuseWhenViseIsCut();
         var half = GameFolder.ReadObject(JournalPath)?.Get("backup") as string;
         var all = Backups();
         var pick = from ?? (IsBackup(half) ? half : all.FirstOrDefault());
@@ -149,7 +167,8 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
         bool Known(string n, string h) => (known.TryGetValue(n, out var a) && a == h) || (coming.TryGetValue(n, out var b) && b == h);
 
         var now = new Dictionary<string, string>(Names);
-        foreach (var n in hashes.Keys.Concat(known.Keys).Concat(coming.Keys).Distinct(Names)) if (File.Exists(In(n))) now[n] = Files.Hash(In(n));
+        try { foreach (var n in hashes.Keys.Concat(known.Keys).Concat(coming.Keys).Distinct(Names)) if (File.Exists(In(n))) now[n] = Files.Hash(In(n)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Held(e); }
         var write = hashes.Keys.Where(n => !now.TryGetValue(n, out var h) || h != hashes[n]).OrderBy(n => n, Names).ToList();
         var drop = now.Keys.Where(n => !hashes.ContainsKey(n) && Known(n, now[n])).OrderBy(n => n, Names).ToList();
         string? backup = null;
@@ -186,14 +205,19 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 Say("stopped: " + e.Message);
-                if (half is not null) throw new InstallException($"The installation stopped again: {e.Message}\nVCL does not start for now: do not save the game until it is installed again. Close the programs that use this folder, then install again.", true);
+                if (half is not null) throw new InstallException($"The installation stopped again: {Files.Why(e)}\nVCL does not start for now: do not save the game until it is installed again. Close the programs that use this folder, then install again.", true);
                 progress?.Report(new(0.5, "Putting back what was there"));
-                Undo(write.Concat(drop), now, backup, e.Message);
+                Undo(write.Concat(drop), now, backup, Files.Why(e));
             }
         }
         progress?.Report(new(0.95, "Finishing"));
-        Files.WriteWhole(RecordPath, new JObj { ["name"] = "Vice Coast Living", ["version"] = version, ["files"] = WriteFiles(hashes) });
-        Files.Remove(JournalPath);
+        try
+        {
+            Files.WriteWhole(RecordPath, new JObj { ["name"] = "Vice Coast Living", ["version"] = version, ["files"] = WriteFiles(hashes) });
+            Files.Remove(JournalPath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { throw new InstallException($"The files of VCL are in place, but the note that says so could not be written: {Files.Why(e)}\nClose the programs that use the folder of the game, then install again to finish.", true); }
         var extra = Directory.Exists(In("lib")) ? Directory.EnumerateFiles(In("lib"), "vcl_*.luau").Select(f => Path.GetFileName(f)!).Where(n => !hashes.ContainsKey("lib\\" + n)).ToList() : [];
         if (extra.Count > 0) notes.Add("Not part of this version, left where they are in scripts\\lib: " + string.Join(", ", extra));
         progress?.Report(new(1, "Done"));
@@ -208,6 +232,9 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
             var probe = In("vcl-write-test.tmp");
             File.WriteAllText(probe, "x");
             File.Delete(probe);
+            foreach (var f in (string[])[RecordPath, JournalPath])
+                if (Directory.Exists(f)) throw new IOException($"{Path.GetFileName(f)} is a folder");
+                else if (File.Exists(f) && (File.GetAttributes(f) & FileAttributes.ReadOnly) == 0) new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
             foreach (var n in names)
             {
                 if (Directory.Exists(In(n))) throw new IOException($"scripts\\{n} is a folder");
@@ -218,7 +245,7 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        { throw new InstallException($"Windows does not let VCL write in the \"scripts\" folder of the game: {e.Message}\nClose the programs that use this folder, or check that you may write in it. Nothing was changed."); }
+        { throw new InstallException($"Windows does not let VCL write in the \"scripts\" folder of the game: {Files.Why(e)}\nClose the programs that use this folder, or check that you may write in it. Nothing was changed."); }
     }
 
     /// <summary>The whole version that is there, so that it can be put back; under another name until it is complete.</summary>
@@ -231,12 +258,13 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
             var part = Path.Combine(game, name + ".part");
             foreach (var (n, h) in now) Files.CopyChecked(In(n), Path.Combine(part, n), h);
             if (File.Exists(GameFolder.Storage(game))) File.Copy(GameFolder.Storage(game), Path.Combine(part, "vcl.json"), true);        // to be safe; never put back by the installer
+            foreach (var f in GameFolder.Shelves(game)) File.Copy(f, Path.Combine(part, Path.GetFileName(f)), true);
             Files.WriteWhole(Path.Combine(part, "vcl-backup.json"), new JObj { ["name"] = "Vice Coast Living", ["version"] = version, ["files"] = WriteFiles(now) });
             Directory.Move(part, Path.Combine(game, name));
             Say("the version that was there is kept in " + name);
             return name;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InstallException($"The version that is there could not be copied first: {e.Message}\nNothing was changed."); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InstallException($"The version that is there could not be copied first: {Files.Why(e)}\nPut that right, then try again. Nothing was changed."); }
     }
 
     void Undo(IEnumerable<string> touched, Dictionary<string, string> now, string? backup, string why)
@@ -252,9 +280,9 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
             Files.Remove(JournalPath);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        { throw new InstallException($"The installation stopped: {why}\nWhat was there could not be put back: {e.Message}\nVCL will not start: do not save the game until it is installed again. Restart Windows, then install again.", true); }
+        { throw new InstallException($"The installation stopped: {why}\nWhat was there could not be put back: {Files.Why(e)}\nVCL will not start: do not save the game until it is installed again. Restart Windows, then install again.", true); }
         Say("what was there is back as it was");
-        throw new InstallException($"The installation stopped: {why}\nWhat was there is back as it was.");
+        throw new InstallException($"The installation stopped: {why}\nWhat was there is back as it was. Put that right, then install again.");
     }
 
     // ---- removal ----------------------------------------------------------------------------------------------------------------
@@ -271,8 +299,8 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
         {
             // Copied by hand, or the record is gone or damaged, and it is this version: what is the same as in this package is ours.
             var (_, files) = ReadPackage(package);
-            if (known.Count > 0 || coming.Count > 0 || (File.Exists(In(Script)) && Files.Hash(In(Script)) == files[Script].Hash))
-                foreach (var (n, f) in files) if (File.Exists(In(n)) && Files.Hash(In(n)) == f.Hash) coming[n] = f.Hash;
+            if (known.Count > 0 || coming.Count > 0 || (File.Exists(In(Script)) && Same(Script, files[Script].Hash)))
+                foreach (var (n, f) in files) if (File.Exists(In(n)) && Same(n, f.Hash)) coming[n] = f.Hash;
         }
         if (known.Count == 0 && coming.Count == 0) throw new InstallException("VCL is not installed here. Nothing was changed.");
         progress?.Report(new(0.1, "Copying what VCL keeps"));
@@ -288,21 +316,36 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
                 if (!(known.TryGetValue(n, out var a) && a == h) && !(coming.TryGetValue(n, out var b) && b == h)) { left.Add(n); continue; }        // changed since: the player's
                 Files.Remove(In(n));
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { stuck.Add(n); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // VISE would still start it, without the files it needs: then the others stay too
+                if (Names.Equals(n, Script)) throw new InstallException($"VCL could not be removed: {Files.Why(e)}\nClose the programs that use the folder of the game, then remove VCL again. Nothing was removed.");
+                stuck.Add(n);
+            }
         }
-        if (Directory.Exists(In("vcl_assets")) && !Directory.EnumerateFileSystemEntries(In("vcl_assets")).Any()) Directory.Delete(In("vcl_assets"));
+        try { if (Directory.Exists(In("vcl_assets")) && !Directory.EnumerateFileSystemEntries(In("vcl_assets")).Any()) Directory.Delete(In("vcl_assets")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say("an empty folder stays: " + e.Message); }
         if (stuck.Count > 0) throw new InstallException($"Some files could not be removed because another program uses them, or Windows refuses: {string.Join(", ", stuck.Take(4))}. Close that program, then remove VCL again.", true);
-        Files.Remove(JournalPath);
-        if (left.Count == 0) Files.Remove(RecordPath);
+        try
+        {
+            Files.Remove(JournalPath);
+            if (left.Count == 0) Files.Remove(RecordPath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { throw new InstallException($"The files of VCL are removed, but not the note that named them: {Files.Why(e)}\nClose the programs that use the folder of the game, then remove VCL again.", true); }
         Say($"VCL is removed; {left.Count} file(s) changed since the installation were left");
         progress?.Report(new(1, "Done"));
         return (copied, left);
     }
 
+    /// <summary>A file that cannot be read now is not known to be the same: it is looked at again, and named, when its turn comes.</summary>
+    bool Same(string name, string hash) { try { return Files.Hash(In(name)) == hash; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; } }
+
     string? CopyBefore(SavesFolder? saves)
     {
         var data = GameFolder.Storage(game);
-        if (!File.Exists(data) && saves is null) return null;
+        var looks = GameFolder.Shelves(game);
+        if (!File.Exists(data) && looks.Count == 0 && saves is null) return null;
         var name = Files.FreeName(game, "vcl-removed-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
         var to = Path.Combine(game, name);
         try
@@ -313,6 +356,8 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
                 Files.CopyChecked(data, Path.Combine(to, "vcl.json"), Files.Hash(data));
                 how.Append($"- vcl.json: the real one was left in place. If it is gone or damaged, copy this one to\r\n    {data}\r\n");
             }
+            foreach (var f in looks) Files.CopyChecked(f, Path.Combine(to, Path.GetFileName(f)), Files.Hash(f));
+            if (looks.Count > 0) how.Append($"- vcl_garage_shelf_*.json, the looks of the cars in your garages: the same. If one of the real ones is gone or damaged, copy it to\r\n    {Path.GetDirectoryName(data)}\r\n");
             if (saves is not null)
             {
                 foreach (var f in saves.Files) Files.CopyChecked(Path.Combine(saves.Path, f), Path.Combine(to, "saves", f), Files.Hash(Path.Combine(saves.Path, f)));
@@ -326,7 +371,7 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             try { if (Directory.Exists(to)) Directory.Delete(to, true); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
-            throw new InstallException($"The copy could not be made: {e.Message}\nNothing was removed.");
+            throw new InstallException($"The copy could not be made: {Files.Why(e)}\nPut that right, then try again. Nothing was removed.");
         }
     }
 
@@ -359,6 +404,6 @@ public sealed partial class ModInstaller(string game, Action<string>? log = null
             }
             return files.Count == 0 ? (null, "This folder is empty.") : (new SavesFolder(top.FullName, files, bytes), null);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return (null, "This folder could not be read: " + e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return (null, "This folder could not be read: " + Files.Why(e)); }
     }
 }

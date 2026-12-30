@@ -379,4 +379,4 @@ function S.floor(x, y, heading, w, d)
     return min(S.HIGHEST, max(S.LOWEST, ceil(top + S.ABOVE)))
 end
 
-return S
+return require("vcl_memory").page("vcl_skyline", S)

@@ -2,10 +2,10 @@
   <!-- SPDX-FileCopyrightText: 2026 is2baad -->
   <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
   <PropertyGroup>
-    <Version>0.1.3</Version>
-    <FileVersion>0.1.3.0</FileVersion>
-    <AssemblyVersion>0.1.3.0</AssemblyVersion>
-    <InformationalVersion>0.1.3</InformationalVersion>
+    <Version>0.2.0</Version>
+    <FileVersion>0.2.0.0</FileVersion>
+    <AssemblyVersion>0.2.0.0</AssemblyVersion>
+    <InformationalVersion>0.2.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Company>is2baad</Company>
     <Authors>is2baad</Authors>

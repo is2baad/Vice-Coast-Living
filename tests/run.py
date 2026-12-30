@@ -31,7 +31,7 @@ def run(name, command):
     return "%s (%d s)" % (name, round(time.time() - start)), p.returncode == 0, text
 
 
-PARTS = 6
+PARTS = 7
 
 
 def luau_folder(kind, part=0):
@@ -41,6 +41,8 @@ def luau_folder(kind, part=0):
     os.makedirs(os.path.join(d, "lib"))
     if kind == "entry":
         shutil.copytree(os.path.join(HERE, "entry", "tests"), os.path.join(d, "tests"))
+        for f in glob.glob(os.path.join(core, "shelves", "*.luau")):       # scripts of their own, beside vcl.luau
+            shutil.copy(f, d)
     else:
         os.makedirs(os.path.join(d, "tests"))
         files = sorted(glob.glob(os.path.join(HERE, "luau", "tests", "*.luau")), key=lambda f: (-os.path.getsize(f), f))
@@ -52,6 +54,36 @@ def luau_folder(kind, part=0):
     # last: a copy of core/ left in tests/luau/lib must never replace the real one
     for f in glob.glob(os.path.join(core, "*.luau")):
         shutil.copy(f, d if kind == "entry" and os.path.basename(f) == "vcl.luau" else os.path.join(d, "lib"))
+    return d
+
+
+def whole_folder(lib):
+    """The whole script over a pretend game (tests/whole): each call of the game goes to vcl_pretend instead of VISE's native table."""
+    d = tempfile.mkdtemp(prefix="vcl-test-")
+    os.makedirs(os.path.join(d, "lib"))
+    os.makedirs(os.path.join(d, "tests"))
+    for f in glob.glob(os.path.join(HERE, "luau", "lib", "*.luau")) + [os.path.join(HERE, "whole", n) for n in ("vcl_pretend.luau", "vcl_loads.luau")]:
+        shutil.copy(f, os.path.join(d, "lib"))
+    shutil.copy(os.path.join(HERE, "whole", "vcl_budget.test.luau"), os.path.join(d, "tests"))
+    for f in glob.glob(os.path.join(ROOT, "core", "*.luau")) + glob.glob(os.path.join(lib, "ui_kit*.luau")):
+        name = os.path.basename(f)
+        with open(f, encoding="utf-8", newline="") as t:
+            s = t.read()
+        text = re.sub(r"\bvise\.(native|memory|mm3_64)\b", r"PRETEND.\1", s)
+        if text != s:                                       # (after "--!strict", that must stay the first line)
+            text = re.sub(r"^(--!\w+[^\n]*\n)?", lambda m: (m.group(0) or "") + 'local PRETEND: any = require("vcl_pretend") ', text, count=1)
+        text = text.replace("local function load_atlas(): boolean", "local function load_atlas(): boolean if true then return true end")
+        if name == "vcl.luau":
+            mark = "telly.main = function(dt)"              # its tick begins with part of its steps taken (vcl_pretend, burn)
+            assert text.count(mark) == 1
+            text = text.replace(mark, mark + " PRETENDED.burn()")
+            text = ('local PRETENDED = require("vcl_pretend") PRETENDED.begin() vise.storage.set("vcl_trial", vise.storage.get("vcl_trial") or { on = true, balance = 100000000, blocks = {} }) ' + text +
+                    "\nPRETENDED.ctx = { remote = function() return remote end, telly = telly, core = core, menu = openMenu, app = openBig, big = big, ui = UI }\n")
+        else:                                               # each module says when it is compiled
+            told = 'require("vcl_loads").add("%s", %d) ' % (name[:-5], len(s))
+            text = re.sub(r"^(--!\w+[^\n]*\n)?", lambda m: (m.group(0) or "") + told, text, count=1)
+        with open(os.path.join(d, name) if name == "vcl.luau" else os.path.join(d, "lib", name), "w", encoding="utf-8", newline="") as t:
+            t.write(text)
     return d
 
 
@@ -79,12 +111,13 @@ def main():
             if name != "run.py" and ours:
                 jobs.append((name, [sys.executable, "-B", f])) if lupa else skipped.append((name, "lupa not installed"))
         host, lib, natives = (os.environ.get(k, "") for k in ("VCL_TEST_HOST", "VCL_TEST_LIB", "VCL_TEST_NATIVES"))
-        for kind, part in [("luau", n) for n in range(PARTS)] + [("entry", 0)]:
+        for kind, part in [("luau", n) for n in range(PARTS)] + [("entry", 0), ("whole", 0)]:
             name = "luau %d/%d" % (part + 1, PARTS) if kind == "luau" else kind
             if host and lib and natives:
-                folders.append(luau_folder(kind, part))
-                # entry/ waits for the clock on the wall: a busy computer needs more of the pretend time
-                jobs.append((name, [host, folders[-1], "--lib", lib, "--natives", natives] + (["--seconds", "600"] if kind == "entry" else [])))
+                folders.append(whole_folder(lib) if kind == "whole" else luau_folder(kind, part))
+                # entry/ waits for the clock on the wall: a busy computer needs more of the pretend time ; every door of every
+                # home (vcl_inner_doors_walk) takes about 160 seconds of it, and the others of its part need theirs
+                jobs.append((name, [host, folders[-1], "--lib", lib, "--natives", natives] + {"entry": ["--seconds", "600"], "whole": ["--seconds", "3000", "--tick", "0.0166667"]}.get(kind, ["--seconds", "400"])))
             else:
                 skipped.append((name, "VCL_TEST_HOST, VCL_TEST_LIB and VCL_TEST_NATIVES are not set"))
     bad = 0

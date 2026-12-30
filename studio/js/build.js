@@ -111,7 +111,7 @@
       } else if (o.kind === 'b') {
         put('prop_am_door_res_sliding_03a_frame', o.s - 2.013, -0.06, 0, 0, 'window'); put('prop_am_door_res_sliding_03a_l', o.s - 1.06, -0.06, 0.03, 0, 'window'); put('prop_am_door_res_sliding_03a_r', o.s + 1.06, -0.06, 0.03, 0, 'window');
       } else for (let i = 1; i <= +o.kind[1]; i++) put('glass_frag_bk04_apt_3m_2m95', o.a + 3 * i - 1.5, -0.05, 0, 0, 'window');
-      if (o.dress === 'c') put('mint_dd_curtain_01b', o.s, 0.06, 0.02, 180, 'curtain');
+      if (o.dress === 'c') put('mint_dd_curtain_01b', o.hang === undefined ? o.s : o.hang, 0.06, 0.02, 180, 'curtain');
       else if (o.dress === 'v') put('mint_blind_vertical_1m9_1m2_01a', o.s, 0.13, 2.16, 180, 'curtain');
       else if (o.dress === 'r') put('mint_ky35_hse1b_rollerblind_down_01a', o.s, 0.05, 1.7, 180, 'curtain');
     });
@@ -127,6 +127,23 @@
     }
     for (const k of Object.keys(out)) out[k].sort((p, q) => p.s - q.s);
     return out;
+  }
+  // The open curtains are wider than their window: beside a partition they move aside a little, or stay away (Windows.curtains).
+  const CURTAIN = { half: 1.645, gap: 0.08, most: 0.35, near: 0.2 };
+  function curtains(edges, w, d, walls) {
+    const C = CURTAIN, need = C.half + C.gap;
+    for (const p of walls || []) for (const [x, y, x2, y2] of [[p.x1, p.y1, p.x2, p.y2], [p.x2, p.y2, p.x1, p.y1]]) {
+      const along = Math.abs(x2 - x) > Math.abs(y2 - y);
+      const on = { f: !along && y < C.near ? x + w / 2 : null, b: !along && y > d - C.near ? w / 2 - x : null, l: along && x < C.near - w / 2 ? d - y : null, r: along && x > w / 2 - C.near ? y : null };
+      for (const side of ORDER) if (on[side] !== null) for (const o of edges[side]) if (o.dress === 'c') {
+        if (on[side] < o.s) o.from = max(o.from === undefined ? -INF : o.from, on[side] + need); else o.to = min(o.to === undefined ? INF : o.to, on[side] - need);
+      }
+    }
+    for (const side of ORDER) for (const o of edges[side]) if (o.from !== undefined || o.to !== undefined) {
+      const from = o.from === undefined ? -INF : o.from, to = o.to === undefined ? INF : o.to, s = max(from, min(to, o.s));
+      if (from > to || Math.abs(s - o.s) > C.most) o.dress = 'n'; else o.hang = s;
+    }
+    return edges;
   }
   // A place in [from, to] for the middle of a thing `half` to each side, as far inside [lo, hi] as it can be, and how much
   // of it stays outside.
@@ -235,7 +252,7 @@
     }
     const walls = f.walls ? WALLS[f.walls] : open.length ? WALLS.white : null, E = edges(lo, hi, d);
     if (walls) {
-      const holes = byEdge(open, w, d);
+      const holes = curtains(byEdge(open, w, d), w, d, o.walls);
       ORDER.forEach((side, i) => {
         const e = E[side], slab = !holes[side].length ? walls.slab || (side === 'b' ? walls.back : null) : null;
         const before = ORDER[(i + 3) % 4], after = ORDER[(i + 1) % 4], last = holes[before][holes[before].length - 1], first = holes[after][0], near0 = last ? E[before].len - last.b : null, near1 = first ? first.a : null;
@@ -285,5 +302,5 @@
     return row ? row.color : null;
   }
 
-  return { plan, lamps, faces, tone, wall, byEdge, WALLS, FLOORS, CEILINGS, TRIMS, LAMP, KINDS: ['floor', 'tile', 'wall', 'solid', 'cladding', 'trim', 'ceiling', 'window', 'curtain', 'lamp', 'door'], data };
+  return { plan, lamps, cover, faces, tone, wall, byEdge, ceiling, WALLS, FLOORS, CEILINGS, TRIMS, LAMP, KINDS: ['floor', 'tile', 'wall', 'solid', 'cladding', 'trim', 'ceiling', 'window', 'curtain', 'lamp', 'door'], data };
 });

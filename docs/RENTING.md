@@ -13,6 +13,7 @@ All times are **play time**: nothing happens while the game is closed.
 
 ## While it is rented
 
+- From 0.2.0, you can let the home **with a parking place**, for a rent 6 % higher, or **without**: [GARAGES.md](GARAGES.md#let-a-home-with-its-place).
 - The rent arrives on BuckMe by itself. If BuckMe is full, it waits and is paid later.
 - You cannot sell the home, nor furnish it except during works the tenant agreed to.
 - To go in: **Tenants** > the tenant > **Ask to come over**. You then have ten minutes of play. An angry tenant can refuse. A repair you accepted needs no asking.

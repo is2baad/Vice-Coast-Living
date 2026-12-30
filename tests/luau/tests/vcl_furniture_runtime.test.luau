@@ -1002,3 +1002,33 @@ T.test("rest: an object that was found standing, not made by us in this run, is 
     s.run(1)
     T.equal(s.w.count(), 1) T.equal(s.w.deletes, 0)
 end)
+
+T.test("only so many may stand for a while: the farthest leave, no other is asked for, all come back ; the save is not touched", function()
+    T.wait(1)
+    local s = setup()
+    s.go(96, 100, 50)
+    for i = 0, 9 do s.int:add("flat", "prop_sofa", 96 + i, 100, 50, 0) end
+    s.run(3)
+    T.equal(s.w.count(), 10)
+    s.rt.most = function(id) return id == "flat" and 4 or nil end
+    s.run(0.1)
+    T.equal(s.w.count(), 4)
+    for i = 0, 3 do T.truthy(s.w.at("prop_sofa", 96 + i, 100, 50), "the nearest stay") end
+    s.run(5)
+    T.equal(s.w.count(), 4)
+    T.equal(s.int:count("flat"), 10)
+    s.rt.most = nil
+    s.run(3)
+    T.equal(s.w.count(), 10)
+    -- He comes near while there is little room, then goes away: nothing stays behind.
+    s.go(5000, 0, 50) s.run(2)
+    T.equal(s.w.count(), 0)
+    s.rt.most = function() return 3 end
+    s.go(96, 100, 50) s.run(3)
+    T.equal(s.w.count(), 3)
+    s.rt.most = function() return 0 end
+    s.run(0.2)
+    T.equal(s.w.count(), 0)
+    s.go(5000, 0, 50) s.rt.most = nil s.run(5)
+    T.equal(s.w.count(), 0)
+end)

@@ -15,6 +15,9 @@ public static partial class GameFolder
 
     public static string Scripts(string game) => Path.Combine(game, "scripts");
     public static string Storage(string game) => Path.Combine(game, "scripts", ".data", "vcl.json");
+    /// <summary>The files with the looks of the cars kept in the garages (one for each script vcl_garage_shelf_N.luau), those that are there.</summary>
+    public static List<string> Shelves(string game) =>
+        Enumerable.Range(1, 9).Select(i => Path.Combine(game, "scripts", ".data", $"vcl_garage_shelf_{i}.json")).Where(File.Exists).ToList();
     public static bool HasVise(string folder) => File.Exists(Path.Combine(folder, "scripts", "lib", "ui_kit.luau"));
 
     /// <summary>The folder that holds the "scripts" folder of VISE, from what the player chose: that folder, one inside it, or a file of it.</summary>
@@ -38,15 +41,25 @@ public static partial class GameFolder
             return (null, inside is not null ? $"VISE is not here, but in the folder \"{Path.GetFileName(inside)}\" inside it: choose that one."
                 : "VISE was not found here. Choose the folder that holds the \"scripts\" folder of VISE. If VISE is not installed yet, install it first.");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return (null, "This folder could not be read: " + e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return (null, "This folder could not be read: " + Files.Why(e)); }
+    }
+
+    /// <summary>The folder the player chose, or the folder of the file they chose. Null when there is none.</summary>
+    public static string? Folder(string? said)
+    {
+        var t = (said ?? "").Trim().Trim('"').Trim();
+        try { return t.Length < 3 ? null : File.Exists(t) ? Path.GetDirectoryName(Path.GetFullPath(t)) : Directory.Exists(t) ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(t)) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
     }
 
     /// <summary>
     /// Folders of the fixed disks where VISE is installed, in the usual places and two levels down at most. They are proposed to the
     /// player, never chosen for them.
     /// </summary>
-    public static List<string> Candidates(IEnumerable<string>? roots = null, int milliseconds = 2500)
+    /// <param name="fits">Another question than "is VISE there?".</param>
+    public static List<string> Candidates(IEnumerable<string>? roots = null, int milliseconds = 2500, Func<string, bool>? fits = null)
     {
+        fits ??= HasVise;
         var end = Stopwatch.StartNew();
         var found = new List<string>();
         roots ??= DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName);
@@ -59,7 +72,7 @@ public static partial class GameFolder
         void Look(string folder, int depth)
         {
             if (end.ElapsedMilliseconds > milliseconds || found.Count >= 8) return;
-            if (HasVise(folder)) { found.Add(Path.TrimEndingDirectorySeparator(folder)); return; }
+            if (fits(folder)) { found.Add(Path.TrimEndingDirectorySeparator(folder)); return; }
             if (depth > 0) foreach (var d in Folders(folder)) Look(d, depth - 1);
         }
         foreach (var root in roots)
@@ -107,13 +120,16 @@ public static partial class GameFolder
     }
 
     public enum ViseFit { Fine, NotTried, Unknown, TooOld, Missing }
+    /// <summary>VCL runs on this VISE, but not its garages.</summary>
+    public static bool NoGarages(string game) => ViseVersion(game) is { Major: < 1 };
+
     public static (ViseFit Fit, string Text) JudgeVise(string game)
     {
         if (!HasVise(game)) return (ViseFit.Missing, "VISE is not installed in this folder.");
         if (ViseVersion(game) is not { } v) return (ViseFit.Unknown, $"The version of VISE could not be read. VCL needs {Oldest} or later.");
         var w = new Version(v.Major, v.Minor, Math.Max(0, v.Build));
         if (w < Oldest) return (ViseFit.TooOld, $"VISE {v} is too old: VCL needs {Oldest} or later.");
-        return Tried.Contains(w.ToString()) ? (ViseFit.Fine, $"VISE {v}") : (ViseFit.NotTried, $"VISE {v}. VCL was played with {string.Join(" and ", Tried)}; another version may work.");
+        return Tried.Contains(w.ToString()) ? (ViseFit.Fine, $"VISE {v}" + (NoGarages(game) ? ". The garages of VCL need VISE 1.0 or newer; the rest works" : "")) : (ViseFit.NotTried, $"VISE {v}. VCL was played with {string.Join(" and ", Tried)}; another version may work.");
     }
 
     // ---- files read while another program may use them --------------------------------------------------------------------

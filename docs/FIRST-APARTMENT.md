@@ -53,5 +53,5 @@ No idea to start from? In the Studio, **Project > New apartment** has ready-made
 
 ## How much fits
 
-At most 400 pieces in one home. The save also has room for a limited quantity of furniture in all your homes together (about 900 to 1,500 pieces, depending on how varied they are):
+At most 400 pieces in one home. From 0.2.0, a home shows 266 objects at most, its walls, doors, switches and blinds counted: **Furnishing** shows "Pieces n / limit". The save also has room for a limited quantity of furniture in all your homes together (about 900 to 1,500 pieces, depending on how varied they are):
 **Furnishing** shows "Room in the save". When it is full, VCL says so and takes no money. The numbers are in [KNOWN-ISSUES.md](../KNOWN-ISSUES.md#limits).

@@ -7,6 +7,31 @@ $Journal = 'vcl-installing.json'          # there only while files are being rep
 $Oldest = [version]'0.9.7'                # the oldest VISE that has what VCL needs
 $Tried = '0.9.7', '1.1.0', '1.2.0'          # the versions of VISE that VCL was tried with in the game
 
+# Why something was refused, in one plain sentence. The text of Windows itself is never shown: it is in the language of the computer, and
+# it holds whole paths, often with the name of the player. Only the name of a file that VCL knows is kept.
+function Get-Why($err) {
+    $e = $err.Exception.GetBaseException(); $name = ''
+    if ($e.Message -match "(?s)'(.+)'") { $name = ($Matches[1] -split '[\\/]')[-1] -replace '\.vcl-new$', '' }
+    if ($name -notmatch '^[^:]+\.(luau|json|ini|dll|asi|exe|wav|txt|tmp|log|cmd|ps1)$') { $name = '' }
+    $code = if (($e.HResult -shr 16) -eq -32761) { $e.HResult -band 0xFFFF } else { 0 }      # 0x8007....: a refusal of Windows
+    if ($e -is [UnauthorizedAccessException] -or $code -eq 5) { return "Windows refuses access to $(if ($name) { $name } else { 'a file or a folder' }): another program may be using it, or it is protected." }
+    if ($code -eq 32 -or $code -eq 33) { return "Another program is using $(if ($name) { $name } else { 'a file that VCL needs' })." }
+    if ($code -eq 39 -or $code -eq 112) { return 'The disk is full: free some space first.' }
+    if ($code -eq 19) { return 'The disk is protected against writing.' }
+    if ($code -eq 2 -or $code -eq 3) { return "$(if ($name) { $name } else { 'A file or a folder' }) is not there any more." }
+    if ($code -eq 206 -or $e -is [IO.PathTooLongException]) { return 'The name of a folder or of a file is too long for Windows.' }
+    if (15, 21, 53, 55, 59, 64, 67, 1006, 1167 -contains $code) { return 'The disk does not answer. Is it still connected?' }
+    if (23, 1117, 1392 -contains $code) { return 'Windows could not read or write on the disk: it may be damaged.' }
+    if ($e -is [Management.Automation.RuntimeException] -and $e.Message -notmatch ':\\|\\\\') { return $e.Message.TrimEnd('.') + '.' }     # our own words
+    return "Windows refused$(if ($code) { " (error $code)" })."
+}
+# What the scripts say of an error that nobody foresaw. $script:begun: something was already written.
+function Write-Surprise($err) {
+    Write-Host ('Stopped: ' + (Get-Why $err))
+    Write-Host ('Close the game and the programs that use its folder, then run this again.' + $(if (-not $script:begun) { ' Nothing was changed.' }))
+}
+$script:begun = $false
+
 function Get-Hash([string]$path) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $f = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite'); try { ([BitConverter]::ToString($sha.ComputeHash($f))).Replace('-', '') } finally { $f.Dispose() } }
@@ -14,7 +39,14 @@ function Get-Hash([string]$path) {
 }
 
 # Only names of ours may ever be written or removed, whatever a damaged record says.
-function Test-Ours([string]$name) { $name -match '^(vcl\.luau|lib\\vcl_[A-Za-z0-9_]+\.luau|vcl_assets\\[A-Za-z0-9_-][A-Za-z0-9_.-]*)$' -and $name -notmatch '\.\.' }
+function Test-Ours([string]$name) { $name -match '^(vcl\.luau|vcl_garage_shelf_[1-9]\.luau|lib\\vcl_[A-Za-z0-9_]+\.luau|vcl_assets\\[A-Za-z0-9_-][A-Za-z0-9_.-]*)$' -and $name -notmatch '\.\.' }
+
+# What VCL keeps, in scripts\.data: its settings, and the looks of the cars (one file for each vcl_garage_shelf_N.luau). Full names of those that are there.
+function Find-Kept([string]$game) {
+    $d = "$game\scripts\.data"
+    if (Test-Path -LiteralPath "$d\vcl.json" -PathType Leaf) { "$d\vcl.json" }
+    foreach ($i in 1..9) { if (Test-Path -LiteralPath "$d\vcl_garage_shelf_$i.json" -PathType Leaf) { "$d\vcl_garage_shelf_$i.json" } }
+}
 
 function Read-Json([string]$path) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
@@ -88,7 +120,7 @@ function Read-Saves([string]$said, [string]$game) {
                 if ($bytes -gt $MostBytes -or $files.Count + $todo.Count -gt $MostFiles) { return @{ why = "this folder is too big to be copied here (more than $($MostBytes / 1MB) MB or $MostFiles files): $t" } }
             }
         }
-    } catch { return @{ why = "this folder could not be read: " + $_.Exception.GetBaseException().Message } }
+    } catch { return @{ why = "this folder could not be read: " + (Get-Why $_) } }
     if (-not $files.Count) { return @{ why = "this folder is empty: $t" } }
     return @{ path = $path; files = $files; bytes = $bytes }
 }
@@ -116,6 +148,7 @@ function Test-Vise($v) {
     $w = [version]('{0}.{1}.{2}' -f $v.Major, $v.Minor, [Math]::Max(0, $v.Build))
     if ($w -lt $Oldest) { return @{ ok = $false; text = "VISE $v is too old: VCL needs $Oldest or later." } }
     if ($Tried -notcontains "$w") { return @{ ok = $true; newer = $true; text = "VCL was not tried in the game with VISE $v, only with $($Tried -join ' and '). It may work: see docs\VISE-COMPATIBILITY.md." } }
+    if ($w.Major -lt 1) { return @{ ok = $true; fine = $true; less = $true; text = "VISE ${v}: fine, but the garages of VCL need VISE 1.0 or newer. The rest works." } }
     return @{ ok = $true; fine = $true; text = "VISE ${v}: fine." }
 }
 
@@ -123,9 +156,10 @@ function Test-Vise($v) {
 function Get-Package {
     $root = Split-Path -Parent $PSScriptRoot
     $files = @{}
-    foreach ($way in @(@{ top = "$root\scripts"; lib = "$root\scripts\lib" }, @{ top = "$root\core"; lib = "$root\core" })) {        # the package, else the source
+    foreach ($way in @(@{ top = "$root\scripts"; lib = "$root\scripts\lib"; shelves = "$root\scripts" }, @{ top = "$root\core"; lib = "$root\core"; shelves = "$root\core\shelves" })) {        # the package, else the source
         if (-not (Test-Path -LiteralPath "$($way.top)\vcl.luau")) { continue }
         $files['vcl.luau'] = "$($way.top)\vcl.luau"
+        foreach ($f in @(Get-ChildItem -LiteralPath $way.shelves -File -Filter 'vcl_garage_shelf_*.luau' -ErrorAction SilentlyContinue)) { $files[$f.Name] = $f.FullName }
         foreach ($f in @(Get-ChildItem -LiteralPath $way.lib -File -Filter 'vcl_*.luau' -ErrorAction SilentlyContinue)) { $files["lib\$($f.Name)"] = $f.FullName }
         foreach ($f in @(Get-ChildItem -LiteralPath "$($way.top)\vcl_assets" -File -ErrorAction SilentlyContinue)) { $files["vcl_assets\$($f.Name)"] = $f.FullName }
         break

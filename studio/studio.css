@@ -187,9 +187,10 @@ body.no-left #left, body.no-right #right { visibility: hidden; border-width: 0; 
 .searchbox input { width: 100%; padding-left: 28px; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--s1); }
 .chips button { padding: 1px 9px; min-height: 22px; border-radius: 12px; font-size: 11.5px; background: rgba(66, 38, 106, .34); }
-.chips button.on { background: var(--sunset); border-color: transparent; color: var(--ink); font-weight: 700; }
+/* the chosen one looks bold without being wider: nothing beside or under it moves */
+.chips button.on { background: var(--sunset); border-color: transparent; color: var(--ink); -webkit-text-stroke: .35px currentColor; }
 .chips.small button { font-size: 11px; padding: 0 8px; min-height: 20px; }
-.chips.small button.on { background: rgba(255, 150, 70, .16); border-color: var(--orange); color: var(--orange); font-weight: 400; }
+.chips.small button.on { background: rgba(255, 150, 70, .16); border-color: var(--orange); color: var(--orange); -webkit-text-stroke: 0; }
 .chips:empty { display: none; }
 .list { flex: 1; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--well); min-height: 180px; padding: 3px; }
 .entry { --mx: -200px; display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; gap: var(--s2); align-items: center; padding: 4px 7px; border-radius: 7px; cursor: grab;
@@ -723,3 +724,18 @@ body.still details::details-content { transition: none !important; }
 .lv-plan { margin: 0; }
 .lv-plan figcaption { margin-bottom: 6px; }
 .lv-plan img { width: 100%; max-height: 46vh; object-fit: contain; display: block; border-radius: 8px; }
+
+/* a garage or a parking is open (js/garage.js): its parts over the catalogue, and only the cards that make sense for it */
+#garage-parts { display: flex; flex-direction: column; gap: var(--s2); padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+body[data-project="garage"] #right .card:has(> #rooms), body[data-project="garage"] #right .card:has(> #sets) { display: none; }
+#tools:has(#tool-space.on) .ind { transform: translateY(200px); }
+body.compact #tools:has(#tool-space.on) .ind { transform: translateY(152px); }
+/* "Windows" is away there: "Space" has its place */
+body[data-project="garage"] #tools:has(#tool-space.on) .ind { transform: translateY(150px); } body.compact[data-project="garage"] #tools:has(#tool-space.on) .ind { transform: translateY(114px); }
+/* a villa is open (js/villa.js): its own parts in place of the catalogue */
+#villa-parts { display: flex; flex-direction: column; gap: var(--s2); } #villa-parts summary { cursor: pointer; padding: 4px 0; } #villa-parts .chips + .chips { margin-top: 6px; }
+body[data-project="villa"] #villa-parts ~ * { display: none; }
+body[data-project="villa"] #right .card:has(> #rooms), body[data-project="villa"] #right .card:has(> #sets) { display: none; }
+body[data-project="villa"] #audit .audit-line { gap: 8px; } body[data-project="villa"] #audit .audit-line a { white-space: normal; min-width: 0; overflow-wrap: break-word; } body[data-project="villa"] #audit .audit-line button { flex: none; }
+#villa-parts > .hint { min-height: 2.9em; } #audit .why { margin: -2px 0 3px 13px; }
+.newtabs { align-self: flex-start; margin-bottom: var(--s2); }

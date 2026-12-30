@@ -30,7 +30,7 @@ public static partial class GameLink
 {
     public const string Key = "vcl_studio", TrialKey = "vcl_trial", BuildingsKey = "vcl_buildings", StatusKey = "vcl_buildings_status", MethodsKey = "vcl_site_methods",
         RemoteOrdersKey = "vcl_remote_orders", RemoteStatusKey = "vcl_remote_orders_status", RemoteHomesKey = "vcl_remote_homes", RemoteListKey = "vcl_remote";
-    public const int Copies = 20, Cap = 64 * 1024, Keep = 10, Nodes = 1024, MaxText = 16 * 1024;
+    public const int Copies = 20, Cap = 64 * 1024, Spare = 2 * 1024, Keep = 10, Nodes = 1024, MaxText = 16 * 1024;
     const string Unit = @"[0-9]+:(?:[0-9]+|c-?[0-9]+_-?[0-9]+_[0-9]+)", Building = "[a-z0-9][a-z0-9_.-]{0,39}", Side = "[1-9][0-9]{2,3}";
 
     [GeneratedRegex(@"\A1/" + Unit + "(?:," + Unit + @")*/(-?[0-9]+(,-?[0-9]+)*)?\z")] private static partial Regex LayoutText();
@@ -92,11 +92,38 @@ public static partial class GameLink
     /// <summary>For the tests: another clock.</summary>
     internal static Func<DateTime> Now { get; set; } = () => DateTime.Now;
 
+    /// <summary>The file is full: the copies the game made of the homes it was not in lately go, one by one, until it fits. The game makes
+    /// each again at the next visit. A home with a plan on its way keeps its copy. (make_room in tools/studio_bridge.py)</summary>
+    static bool MakeRoom(JObj data)
+    {
+        var gone = false;
+        foreach (var key in new[] { Key, Key + "_trial" })
+        {
+            if (data.Get(key) is not JObj box || box.Get("outbox") is not JObj all) continue;
+            var copies = new JObj(all);
+            var waiting = box.Get("inbox") as JObj ?? [];
+            var recent = box.Get("recent") is JArr r ? r.OfType<string>().Where(copies.ContainsKey).ToList() : [];
+            var order = copies.Keys.Where(id => !recent.Contains(id)).OrderBy(id => id, StringComparer.Ordinal).Concat(recent.Skip(1).Reverse()).ToList();
+            foreach (var id in order)
+            {
+                if (Json.Bytes(Json.Write(data)).Length <= Cap - Spare) break;
+                if (waiting.ContainsKey(id)) continue;
+                copies.Remove(id);
+                gone = true;
+                box = new JObj(box).With("outbox", copies);
+                if (recent.Count > 0) box["recent"] = new JArr(recent.Where(copies.ContainsKey));
+                data[key] = box;
+            }
+        }
+        return gone;
+    }
+
     static void Save(string path, JObj data)
     {
         data = Each(data, Projects.Close);
         var bytes = Json.Bytes(Json.Write(data));
-        if (bytes.Length > Cap) throw new LinkException($"The exchange file would pass VISE's {Cap}-byte limit: nothing was written. Import in the game the plans that wait for it, then send again.");
+        if (bytes.Length > Cap && MakeRoom(data)) bytes = Json.Bytes(Json.Write(data));
+        if (bytes.Length > Cap) throw new LinkException($"The file the game shares with the Studio has reached its limit ({Cap / 1024} KB): nothing was written. Import in the game the plans that wait for it, then send again.");
         if (Unreadable(data) is { } why) throw new LinkException($"The game could not read the file back ({why}): nothing was written.");
         var folder = string.IsNullOrEmpty(path) ? null : Path.GetDirectoryName(Path.GetFullPath(path));
         if (folder is null || !Directory.Exists(folder)) throw new LinkException("The folder of the exchange file does not exist: nothing was written. Start the game once with VCL, or check the game folder in Settings.");

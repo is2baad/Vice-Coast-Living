@@ -47,6 +47,8 @@ def lay_out(src, to):
     os.makedirs(os.path.join(to, "scripts", "lib"))
     os.makedirs(os.path.join(to, "tools"))
     shutil.copy(os.path.join(core, "vcl.luau"), os.path.join(to, "scripts"))
+    for f in glob.glob(os.path.join(glob.escape(core), "shelves", "vcl_garage_shelf_*.luau")):       # scripts of their own: VISE gives each its file
+        shutil.copy(f, os.path.join(to, "scripts"))
     for f in glob.glob(os.path.join(glob.escape(core), "vcl_*.luau")):
         if os.path.basename(f)[:-5] not in TESTS_ONLY + ("vcl_builder",):
             shutil.copy(f, os.path.join(to, "scripts", "lib"))

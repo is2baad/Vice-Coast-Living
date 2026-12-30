@@ -61,9 +61,11 @@ S.of = {
     -- cleaning up
     trash = { step("pump", nil, "wipe_low", 0.6, "Fill the garbage bags"), step("scrub", nil, "mop", 0.4, "Mop the floor") },
     party = { step("scrub", nil, "mop", 0.6, "Mop the floor"), step("scrub", "sponge", "wipe", 0.4, "Wipe the stains") },
+    -- a car of the player (vcl_garage)
+    car = { step("turn", "wrench", "wrench", 0.6, "Tighten the bolts"), step("scrub", "sponge", "wipe", 0.4, "Polish the body") },
     -- older saves
     furniture = { step("strike", "hammer", "hammer_low", 1, "Fix the furniture") },
     upkeep = { step("scrub", "sponge", "wipe", 1, "Clean and check everything") },
 }
 
-return S
+return require("vcl_memory").page("vcl_repair_steps", S)

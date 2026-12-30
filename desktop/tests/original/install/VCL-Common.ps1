@@ -14,7 +14,14 @@ function Get-Hash([string]$path) {
 }
 
 # Only names of ours may ever be written or removed, whatever a damaged record says.
-function Test-Ours([string]$name) { $name -match '^(vcl\.luau|lib\\vcl_[A-Za-z0-9_]+\.luau|vcl_assets\\[A-Za-z0-9_-][A-Za-z0-9_.-]*)$' -and $name -notmatch '\.\.' }
+function Test-Ours([string]$name) { $name -match '^(vcl\.luau|vcl_garage_shelf_[1-9]\.luau|lib\\vcl_[A-Za-z0-9_]+\.luau|vcl_assets\\[A-Za-z0-9_-][A-Za-z0-9_.-]*)$' -and $name -notmatch '\.\.' }
+
+# What VCL keeps, in scripts\.data: its settings, and the looks of the cars (one file for each vcl_garage_shelf_N.luau). Full names of those that are there.
+function Find-Kept([string]$game) {
+    $d = "$game\scripts\.data"
+    if (Test-Path -LiteralPath "$d\vcl.json" -PathType Leaf) { "$d\vcl.json" }
+    foreach ($i in 1..9) { if (Test-Path -LiteralPath "$d\vcl_garage_shelf_$i.json" -PathType Leaf) { "$d\vcl_garage_shelf_$i.json" } }
+}
 
 function Read-Json([string]$path) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
@@ -123,9 +130,10 @@ function Test-Vise($v) {
 function Get-Package {
     $root = Split-Path -Parent $PSScriptRoot
     $files = @{}
-    foreach ($way in @(@{ top = "$root\scripts"; lib = "$root\scripts\lib" }, @{ top = "$root\core"; lib = "$root\core" })) {        # the package, else the source
+    foreach ($way in @(@{ top = "$root\scripts"; lib = "$root\scripts\lib"; shelves = "$root\scripts" }, @{ top = "$root\core"; lib = "$root\core"; shelves = "$root\core\shelves" })) {        # the package, else the source
         if (-not (Test-Path -LiteralPath "$($way.top)\vcl.luau")) { continue }
         $files['vcl.luau'] = "$($way.top)\vcl.luau"
+        foreach ($f in @(Get-ChildItem -LiteralPath $way.shelves -File -Filter 'vcl_garage_shelf_*.luau' -ErrorAction SilentlyContinue)) { $files[$f.Name] = $f.FullName }
         foreach ($f in @(Get-ChildItem -LiteralPath $way.lib -File -Filter 'vcl_*.luau' -ErrorAction SilentlyContinue)) { $files["lib\$($f.Name)"] = $f.FullName }
         foreach ($f in @(Get-ChildItem -LiteralPath "$($way.top)\vcl_assets" -File -ErrorAction SilentlyContinue)) { $files["vcl_assets\$($f.Name)"] = $f.FullName }
         break

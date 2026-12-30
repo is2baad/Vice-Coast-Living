@@ -267,3 +267,25 @@ T.test("the file of the script is capped: sold homes and the ones visited longes
     T.equal(tostring(n) .. " " .. code, "nil write_failed")
     T.equal(out(), "b flat")
 end)
+
+T.test("the export in steps: the project, the file, the reading back ; the same file and the same answer as at once", function()
+    T.wait(1)
+    local w = world()
+    w.add("prop_sofa_01a", -3, 1)
+    w.add("prop_table_01a", 2, 1)
+    T.equal(w.export(), 2)
+    local whole = copy(w.box)
+    w.box = {}
+    local function steps() return Link.steps({ exchange = w.exchange, interiors = w.int, id = "flat", name = "Flat", frame = FRAME, zones = { ZONE } }) end
+    local step = steps()
+    T.equal(step(), false) T.equal(next(w.box), nil, "nothing is written yet")
+    T.equal(step(), false) T.truthy(w.box.outbox.flat, "read and written in one step: the Studio writes in it too")
+    local done, n = step()
+    T.equal(done, true) T.equal(n, 2)
+    T.equal(#w.box.outbox.flat.items, #whole.outbox.flat.items)
+    w.refuse = true
+    step = steps()
+    T.equal(step(), false)
+    local over, none, code = step()
+    T.equal(over, true) T.equal(none, nil) T.equal(code, "write_failed")
+end)

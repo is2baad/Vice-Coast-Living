@@ -79,7 +79,7 @@
     const tol = (tolerance === undefined ? SHAPE.tol : tolerance) * g.size, ax = axesOf(g.angle);
     let best = null, near = tol;
     for (const k of ['x', 'y', 'z']) {
-      if (Math.abs(dot(ax[k], ray.d)) > 0.985) continue;            // seen end-on: it cannot be dragged
+      if ((g.flat && k === 'z') || Math.abs(dot(ax[k], ray.d)) > 0.985) continue;            // seen end-on: it cannot be dragged
       const d = raySegment(ray, along(g.origin, ax[k], SHAPE.from * g.size), along(g.origin, ax[k], g.size));
       if (d < near) { near = d; best = k; }
     }

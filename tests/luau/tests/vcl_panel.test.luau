@@ -119,7 +119,7 @@ T.test("what is drawn: the title, where we come from, every row with its value, 
     Panel.reset()
     root:_opened()
     root:update(1)
-    root:draw(false)
+    root:draw(true)
     T.truthy(has(d.texts(), Panel.KICKER), "the motto on the first page")
 end)
 
@@ -339,6 +339,49 @@ T.test("what a row says about itself is at the foot of the panel while it is cho
     m.selected = 2
     Panel.draw(m, true, deps)
     T.truthy(shown("The words of the page") and not shown("Off: you walk through it."))
+end)
+
+T.test("a question over the menu: the panel writes nothing, the letters are for the question", function()
+    local d = fake_draw()
+    local m = fake_menu("Page", rows_of(8))
+    m.footer = "The words of the page"
+    Panel.reset()
+    Panel.draw(m, true, { draw = d, buttons = {} })
+    T.truthy(d.count() > 100)
+    d.reset()
+    T.equal(Panel.draw(m, false, { draw = d, buttons = {} }), 0)
+    T.equal(#d.texts(), 0)
+    T.truthy(d.count() < 12)
+end)
+
+T.test("a message while a menu is open is on the panel, within the budget ; not read, it goes to the game's notice", function()
+    local d = fake_draw()
+    local m = Panel.attach(fake_menu("Page", rows_of(30)), { draw = d, buttons = {} })
+    local said = "The garage still holds a car. Move it to another garage, or drive it out, then sell the home."
+    Panel.reset()
+    T.equal(Panel.say(said), false)                     -- no menu: not for the panel
+    m:_opened()
+    T.equal(Panel.say(said), true)
+    m:update(0.25)
+    m:draw(true)
+    T.truthy(string.find(table.concat(d.texts(), "\n"), said, 1, true))
+    T.truthy(d.count() <= Panel.BUDGET)
+    T.equal(Panel.unread(), nil)                        -- the menu is still there
+    m:_closed()
+    T.equal(Panel.unread(), said)
+    T.equal(Panel.unread(), nil)                        -- once
+    m:_opened()
+    Panel.say(said)
+    for _ = 1, 10 do m:update(0.25) end
+    m:_closed()
+    T.equal(Panel.unread(), nil)                        -- read on the panel
+    m:_opened()
+    Panel.say(said)
+    for _ = 1, 40 do m:update(0.25) end
+    d.reset()
+    m:draw(true)
+    T.truthy(not string.find(table.concat(d.texts(), "\n"), said, 1, true))
+    Panel.reset()
 end)
 
 T.test("a name wider than its place is written smaller, never under the figure beside it", function()

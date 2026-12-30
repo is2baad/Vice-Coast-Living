@@ -17,6 +17,7 @@
 --     meta = { ... } }                         -- free: author, note, app; never read by the game
 --
 -- flags: bit 0 no collision, bit 1 light on, bits 2-4 light colour, bit 5 strong light (see vcl_lights).
+--     lift = "b-2.00",                         -- optional: where the player wants a private lift (vcl_private_lift)
 --     doors = { { wall, opening, model, hinge, swing, open }, ... },       -- optional: the doors of these openings
 -- Version 2 is version 1 plus `walls` (partitions drawn by the player: two ends, the floor they stand on, a
 -- finish letter, then the openings as pairs "distance from the first end, width"). A project without walls is
@@ -28,6 +29,7 @@
 local G = require("vcl_geometry")
 local Architect = require("vcl_architect")
 local Finish = require("vcl_finishes")
+local Own = require("vcl_private_lift")
 
 local Project = {}
 Project.FORMAT = "vcl-project"
@@ -115,6 +117,8 @@ function Project.build(o)
     -- o.finish (optional): what the room is made of, { walls, floor, ceiling, light } (vcl_finishes). A game or a
     -- Studio that does not know the field passes over it.
     p.finish = Finish.clean(o.finish)
+    -- o.lift (optional): where the private lift of the home is, or is wanted.
+    p.lift = Own.parse(o.lift) and o.lift or nil
     if not (p.walls and #p.walls > 0) then p.version = 1 end
     return p
 end
@@ -142,6 +146,9 @@ end
 
 -- What a project says its room is made of: only what this version knows; nil when it says nothing.
 function Project.finish(p) return Finish.clean(p.finish) end
+
+-- Where a project puts the private lift, as it is written ; nil when it says nothing. Judged by vcl_private_lift.
+function Project.lift(p) return type(p.lift) == "string" and p.lift or nil end
 
 -- True, or nil and a code. Refuses anything the game should not act on; never repairs silently.
 function Project.check(p)
@@ -223,4 +230,4 @@ function Project.apply(p, o)
     return { placed = kept, outside = outside, same_spot = left_out, total = #p.items }
 end
 
-return Project
+return require("vcl_memory").page("vcl_project", Project)

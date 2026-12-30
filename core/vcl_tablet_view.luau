@@ -585,4 +585,4 @@ function View.new(port, opts)
     return self
 end
 
-return View
+return require("vcl_memory").page("vcl_tablet_view", View)

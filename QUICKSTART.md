@@ -9,7 +9,7 @@ The page **Guide** has the first steps and "How do I...?".
 
 1. Press `O` > **Furnished homes**: twelve homes sold with their furniture, from 95 000 $ to 1 900 000 $. (Capri Villa, 900 000 $, is on the first page.)
    No money yet? Use the pretend balance of [INSTALLATION.md](INSTALLATION.md#try-with-a-pretend-balance).
-2. **See the place first: set GPS** shows the way. **Buy it furnished for...** asks once more, then your balance in BuckMe, the game's bank app, pays. The GPS is then set to the door.
+2. **Set GPS** shows the way. **Buy furnished** asks once more, then your balance in BuckMe, the game's bank app, pays. The GPS is then set to the door.
 3. Walk to the door and press `E`. Inside, `E` at the same door takes you out.
 4. **Save your game as usual.** Your homes are in the save.
 
@@ -19,6 +19,10 @@ Inside your home: `O` > **Furnishing** > **Catalog**, choose a piece. It follows
 there, `Ctrl+Z` takes the last action back.
 
 Walls, floor, ceiling, light, windows: on the page of the home, **Materials and light** (not for Capri Villa).
+
+## Park your car (from 0.2.0)
+
+`M` > **My Garages & Parking** > your garage > **Locate Garage**. Stop at the entrance, `E` drives in. Stop on your place, `E` keeps the car. Save your game. More: [docs/GARAGES.md](docs/GARAGES.md).
 
 ## Then
 

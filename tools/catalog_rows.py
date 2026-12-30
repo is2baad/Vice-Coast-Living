@@ -25,11 +25,13 @@ def number(text):
 
 def rows(folder, stem="vcl_furniture_data"):
     out = []
-    for path in sorted(glob.glob(os.path.join(folder, stem + "_[0-9]*.luau"))):
+    with open(os.path.join(folder, stem + ".luau"), encoding="utf-8") as f:
+        subs = SUB.findall(f.read())            # the categories ; their rows are in the parts
+    for part, path in enumerate(sorted(glob.glob(os.path.join(folder, stem + "_[0-9]*.luau"))), 1):
         with open(path, encoding="utf-8") as f:
-            head, text = f.read().split("text = [[\n")
+            text = f.read().split("text = [[\n")[1]
         text = text[:text.rindex("]]")]
-        for name, count, at in SUB.findall(head):
+        for name, count, at in (x for x in subs if int(x[2]) // B.PART == part):
             lines = text[int(at) % B.PART:].split("\n", int(count))
             for line in lines[:int(count)]:
                 short, letters, box, seen = ROW.fullmatch(line).groups()

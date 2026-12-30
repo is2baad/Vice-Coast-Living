@@ -19,7 +19,7 @@
   // hand) is carried beside the document, and written back as it was. A field that js/vcl-project.js learns to write
   // must be added to KNOWN: its own version then wins.
   const KNOWN = {
-    top: ['format', 'version', 'property', 'frame', 'models', 'items', 'zones', 'floors', 'walls', 'natives', 'meta', 'finish', 'entry', 'rooms', 'marks', 'doors'],
+    top: ['format', 'version', 'property', 'frame', 'models', 'items', 'zones', 'floors', 'walls', 'natives', 'meta', 'finish', 'entry', 'lift', 'rooms', 'marks', 'doors', 'parking', 'below', 'villa'],
     property: ['id', 'name'], frame: ['x', 'y', 'z', 'heading'], finish: P.FINISH_KEYS.concat('windows'),
     zone: ['kind', 'x', 'y', 'hx', 'hy', 'angle', 'zmin', 'zmax'], floor: ['name', 'z', 'height'],
   };

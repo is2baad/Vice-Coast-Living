@@ -34,7 +34,7 @@ try {
   await press('Install', '#layer');
   await until('installed', async () => (await dialogText()).includes('is in your game'));
   await shot('04-setup-done');
-  check('the mod is there', existsSync(join(game, 'scripts/vcl.luau')) && JSON.parse(readFileSync(join(game, 'vcl-installed.json'), 'utf8')).version === '0.1.3');
+  check('the mod is there', existsSync(join(game, 'scripts/vcl.luau')) && JSON.parse(readFileSync(join(game, 'vcl-installed.json'), 'utf8')).version === '0.2.0');
   await press('Done', '#layer');
   await until('the home page', async () => (await text()).includes('Installed, all files in order'));
   await until('the question about new versions', async () => (await dialogText()).includes('Tell you when a new version is out?'));

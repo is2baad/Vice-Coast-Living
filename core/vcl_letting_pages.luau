@@ -5,13 +5,14 @@
 -- offer the same calls, see vcl_menu). Reads the modules, changes nothing by itself.
 -- Common subset of Luau and Lua 5.1. Player-facing strings are in English, plain ASCII.
 
-local Talk = require("vcl_tenant_talk")
+local Talk = require("vcl_memory").spare("vcl_tenant_talk")
 local Letting = require("vcl_letting")
 local Rules = require("vcl_rules")
 local Pay = require("vcl_pay")
 local Value = require("vcl_value")
 local Tenants = require("vcl_tenants")
 local Incidents = require("vcl_incidents")
+local Places = require("vcl_let_places")
 
 local Pages = {}
 Pages.__index = Pages
@@ -22,7 +23,7 @@ local function money(n)
     if string.sub(s, 1, 1) == " " then s = string.sub(s, 2) end
     return (n < 0 and "- " or "") .. s .. " $"
 end
-local function talk_say(code) return Tenants.say(code) or Letting.say(code) end
+local function talk_say(code) return Tenants.say(code) or Places.say(code) or Letting.say(code) end
 local function fix_say(code) return Incidents.SAY[code] or Letting.say(code) end
 -- What he answers, in his own words when he has some.
 local function said(text, words) return type(words) == "string" and words ~= "" and (text .. "\n\"" .. words .. "\"") or text end
@@ -30,7 +31,7 @@ local function minutes(seconds) return math.max(1, math.ceil((seconds or 0) / 60
 local function days(n) return n == 1 and "1 day" or (math.floor(n + 0.5) .. " days") end
 
 -- opts: core, rentals, tenants, incidents, letting, value, upkeep, development, rules, pay ; catalog() (opens the furnishing) or nil ;
---   on_calm(id, way), optional: a conflict was settled from here
+--   on_calm(id, way), optional: a conflict was settled from here ; places (vcl_let_places), optional
 function Pages.new(opts)
     local self = setmetatable({}, Pages)
     for k, v in pairs(opts) do self[k] = v end
@@ -55,8 +56,29 @@ end
 
 local function gps_row(self, c, id)
     return c.UI.action("Set GPS", function()
-        c.UI.notify(c.gps(id, self:_home(c, id)) and "The GPS is set." or "GPS unavailable right now.")
+        c.UI.notify(c.gps(id, self:_home(c, id)) and "The GPS is set." or "The GPS does not answer right now. Try again in a moment.")
     end)
+end
+
+-- The parking place that goes with a home that is let, or up for rent ; nil: none.
+function Pages:place_row(c, id)
+    if not self.places then return nil end
+    local _, n = self.places:of(id)
+    return n and c.UI.info("Parking place", "Place " .. n .. " goes with the lease") or nil
+end
+
+-- Up for rent, from the page of a home whose building has a place of its own for it: with the place, or without. nil: no such place.
+-- offer(with, rent) asks, then does it.
+function Pages:offer_row(c, id, offer)
+    local k = self.places and self.places:choice(id)
+    if not k then return nil end
+    local UI, rows = c.UI, {}
+    if k.with then
+        rows[1] = UI.action("With a parking place: " .. money(k.with), function() offer(true, k.with) end)
+    else rows[1] = UI.info("With a parking place", "Not now. " .. Places.SAY.car) end
+    rows[2] = UI.action("Without: " .. money(k.without), function() offer(false, k.without) end)
+    if k.with then rows[3] = UI.info("Good to know", "While the place is let you cannot park on it. It comes back with the end of the lease.") end
+    return c.tag(UI.submenu("Put up for rent", UI.menu("Put up for rent", rows)), "letting", { key = "offer:" .. id })
 end
 
 -- REPAIRS -----------------------------------------------------------------------------------------------------
@@ -128,10 +150,10 @@ function Pages:maintenance(c)
     if bill then
         rows[#rows + 1] = c.UI.info("Bill to check", money(bill.amount) .. " when the game stopped. Is it in BuckMe's transactions?")
         rows[#rows + 1] = c.UI.action("BuckMe shows it", function()
-            c.done(self.pay:resolve(true) and "Recorded as paid." or Letting.say("not_ready"))
+            c.done(self.pay:resolve(true) and (bill.back and "Recorded as received." or "Recorded as paid.") or Letting.say("not_ready"))
         end)
         rows[#rows + 1] = c.UI.action("BuckMe does not show it", function()
-            c.done(self.pay:resolve(false) and "Nothing was taken." or Letting.say("not_ready"))
+            c.done(self.pay:resolve(false) and (bill.back and "It still waits for you: collect it again." or "Nothing was taken.") or Letting.say("not_ready"))
         end)
     end
     for _, it in ipairs(self.incidents:list()) do rows[#rows + 1] = self:repair_page(c, it) end
@@ -380,6 +402,7 @@ function Pages:tenant_page(c, t)
     rows[#rows + 1] = UI.info("Who", (p.age and (p.age .. ", ") or "") .. tostring(p.job or "-") .. ((p.household or 1) > 1 and (", household of " .. p.household) or ""))
     if p.income then rows[#rows + 1] = UI.info("Income a month", money(p.income)) end
     rows[#rows + 1] = UI.info("Rent", money(lease.rent) .. " every " .. math.floor(self.rentals.PERIOD / 60) .. " min of play")
+    rows[#rows + 1] = self:place_row(c, id)
     rows[#rows + 1] = UI.info("Next rent", lease.paused and "On hold: a repair is waiting" or ("in " .. minutes(lease.left)))
     rows[#rows + 1] = UI.info("Rents paid", lease.count .. ", " .. money(lease.earned))
     rows[#rows + 1] = UI.info("Likes the home", mood(lease.satisfaction))
@@ -406,22 +429,38 @@ function Pages:choice_page(c, id)
     local UI, home, rows = c.UI, self:_home(c, id), {}
     rows[1] = UI.info("If you do not choose", list[1].person.first .. " takes it in " .. minutes(lease.left))
     rows[2] = UI.info("You ask for", money(lease.rent) .. " every " .. math.floor(self.rentals.PERIOD / 60) .. " min of play")
+    local given = self:place_row(c, id)
+    rows[3] = given
     for _, k in ipairs(list) do
         local p = k.person
+        -- with: the place this person asks for, though the home is offered without one
+        local function choose(with)
+            local rent = with and k.rent + Places.more(k.rent) or k.rent
+            return UI.action("Choose " .. p.first .. (with and " with a place, " or ", ") .. money(rent), function()
+                ask(c, "Rent to " .. p.name .. "?", home .. (with and ", with its parking place" or "") .. "\n" .. money(rent) .. " every " .. math.floor(self.rentals.PERIOD / 60)
+                    .. " min of play. To go in, you will have to ask.", function()
+                    local ok, code
+                    if with then ok, code = self.places:choose(id, k.seed, true) else ok, code = self.tenants:choose(id, k.seed) end
+                    c.done(ok and (p.name .. " has moved in.") or code == "none" and "Too late, this person is not waiting any more." or talk_say(code))
+                end)
+            end)
+        end
         local sub = {
             UI.info("Who", p.age .. ", " .. p.job .. (p.household > 1 and ", household of " .. p.household or "")),
             UI.info("Income a month", money(p.income)),
             UI.info("Offers", money(k.rent) .. (k.rent < lease.rent and " (less than you ask)" or k.rent > lease.rent and " (more than you ask)" or "")),
             UI.info("Keeps a home", self.tenants.keeps(p)),
             UI.info("Former owner says", self.tenants.reference(p)),
-            UI.action("Choose " .. p.first .. ", " .. money(k.rent), function()
-                ask(c, "Rent to " .. p.name .. "?", home .. "\n" .. money(k.rent) .. " every " .. math.floor(self.rentals.PERIOD / 60)
-                    .. " min of play. To go in, you will have to ask.", function()
-                    local ok, code = self.tenants:choose(id, k.seed)
-                    c.done(ok and (p.name .. " has moved in.") or code == "none" and "Too late, this person is not waiting any more." or talk_say(code))
-                end)
-            end),
         }
+        if self.places and Places.asks(k.seed) then
+            local place, why = nil, nil
+            if not given then place, why = self.places:free(id) end
+            if given or place or why == "car" then
+                sub[#sub + 1] = UI.info("Parking", "Asks for a place" .. (why == "car" and ". Yours holds your car: move it first, in My Garages" or place and ", and pays for it" or ""))
+            end
+            if place then sub[#sub + 1] = choose(true) end
+        end
+        sub[#sub + 1] = choose(false)
         rows[#rows + 1] = c.tag(UI.submenu(p.name .. ", " .. money(k.rent), UI.menu(p.name, sub)), "letting", { key = "cand:" .. id .. ":" .. k.seed })
     end
     rows[#rows + 1] = UI.action("None of them, look again", function()
@@ -438,7 +477,7 @@ function Pages:tenants_rows(c)
     local rows = {}
     for _, id in ipairs(self.core:owned()) do rows[#rows + 1] = self:choice_page(c, id) end
     for _, t in ipairs(self.tenants:list()) do rows[#rows + 1] = self:tenant_page(c, t) end
-    if #rows == 0 then rows[1] = c.UI.info("Tenants", "None. Put a home up for rent.") end
+    if #rows == 0 then rows[1] = c.UI.info("Tenants", "None yet. Open the page of a home of yours: Put up for rent") end
     return rows
 end
 
@@ -509,7 +548,9 @@ function Pages:rules_rows(c)
     end
     rows[1] = c.tag(UI.submenu("Difficulty: " .. now.name, UI.menu("Difficulty", list)), "letting", { key = "rules:mode" })
     for _, s in ipairs(Rules.SWITCHES) do
-        rows[#rows + 1] = UI.toggle(s.name, self.rules:on(s.id), function(on) self.rules:set(s.id, on) end)
+        local row = UI.toggle(s.name, self.rules:on(s.id), function(on) self.rules:set(s.id, on) end)
+        if type(row) == "table" then row.detail = s.text end       -- (at the foot of the side menu)
+        rows[#rows + 1] = row
     end
     return rows
 end
@@ -541,4 +582,4 @@ function Pages:rows(c)
 end
 
 Pages.money, Pages.Pay = money, Pay
-return Pages
+return require("vcl_memory").page("vcl_letting_pages", Pages)

@@ -54,6 +54,22 @@ static class LinkTests
     /// <summary>The words of a refusal may be others than in Python; that there are some is compared, and all the rest.</summary>
     static string Plain(object? v) => Json.Write(v is JObj o ? new JObj(o).With("error", o.ContainsKey("error") ? "(words)" : null) : v, sorted: true);
 
+    [Test] static void A_full_file_loses_the_copies_of_the_homes_he_was_not_in_lately()
+    {
+        using var d = new Scratch();
+        var file = d.At("vcl.json");
+        JObj Copy(int n) => new JObj().With("t", new string('x', n));
+        var box = new JObj().With("inbox", new JObj().With("home.d", Copy(10)))
+            .With("outbox", new JObj().With("home.a", Copy(12000)).With("home.b", Copy(12000)).With("home.c", Copy(12000)).With("home.d", Copy(12000)))
+            .With("recent", new JArr(["home.a", "home.d", "home.b"]));
+        File.WriteAllBytes(file, Json.Bytes(Json.Write(new JObj().With("mine", new JArr([new string('y', 8700), new string('y', 8700)])).With("vcl_studio", box))));
+        var a = GameLink.SetLayout(file, "building.one", "1/0:0/");
+        Check.That(a.Code is null, "sent: " + a.Code);
+        var left = (JObj)((JObj)GameLink.Load(file)["vcl_studio"]!)["outbox"]!;
+        Check.That(new FileInfo(file).Length <= GameLink.Cap, "the file fits");
+        Check.That(left.ContainsKey("home.a") && left.ContainsKey("home.d") && !left.ContainsKey("home.c"), "the last home he was in, and the one with a plan on its way");
+    }
+
     [Test] static void The_whole_conversation_with_the_server_is_the_same()
     {
         using var d = new Scratch();

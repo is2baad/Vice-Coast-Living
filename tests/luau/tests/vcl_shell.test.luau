@@ -12,6 +12,22 @@ end
 local function near(a, b, eps) return math.abs(a - b) <= (eps or 1e-6) end
 local NORTH = { x = 100, y = 200, z = 30, heading = 0 }
 
+T.test("the axes of a frame: made once, and again when the frame moved, never written over", function()
+    local f = { x = 1, y = 2, z = 3, heading = 0.5 }
+    local a = Shell.axes(f)
+    T.truthy(Shell.axes(f) == a, "the same table while nothing moved")
+    for _, k in ipairs({ "x", "y", "z", "heading" }) do
+        local before = Shell.axes(f)
+        f[k] = f[k] + 1
+        local now = Shell.axes(f)
+        T.truthy(now ~= before, k)
+        T.near(now.ox, f.x, 1e-9) T.near(now.oy, f.y, 1e-9) T.near(now.oz, f.z, 1e-9)
+        T.near(now.ux, -math.sin(f.heading), 1e-9) T.near(now.uy, math.cos(f.heading), 1e-9)
+    end
+    T.equal(a.ox, 1) T.equal(a.oz, 3)
+    T.truthy(Shell.axes({ x = 1, y = 2, z = 3, heading = 0.5 }) ~= a, "another frame has its own")
+end)
+
 T.test("sizes are whole centimetres between the limits", function()
     local w, d = Shell.size(6.404, 4.8)
     T.truthy(near(w, 6.4) and near(d, 4.8), "rounded")

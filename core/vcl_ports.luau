@@ -35,6 +35,7 @@ function Ports.use_trial()
     if ok and type(v) == "table" and v.on == true then
         if type(v.balance) ~= "number" or v.balance < 0 then v.balance = Ports.TRIAL_BALANCE end
         if type(v.blocks) ~= "table" then v.blocks = {} end
+        if type(v.cap) ~= "number" or v.cap < 1 then v.cap = nil end
         trial = v
     end
     return trial
@@ -88,7 +89,7 @@ function Ports.bank()
         return {
             trial = true,
             balance = function() return trial.balance end,
-            room = function() return math.max(0, 2000000000 - trial.balance) end,
+            room = function() return math.max(0, (trial.cap or 2000000000) - trial.balance) end,     -- cap: as BuckMe has one (tools/vcl_trial.py --cap)
             debit = function(n)
                 if type(n) ~= "number" or n < 0 then return -1 end
                 if n > trial.balance then return 0 end
@@ -101,6 +102,7 @@ function Ports.bank()
             end,
             credit = function(n)
                 if type(n) ~= "number" or n < 0 then return -1 end
+                if trial.cap then n = math.min(n, math.max(0, trial.cap - trial.balance)) end
                 trial.balance = trial.balance + n
                 if not trial_write() then
                     trial.balance = trial.balance - n
@@ -255,6 +257,11 @@ function Ports.world()
         if not N.available() then return false end
         return (pcall(call, "HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", x, y, z, 0))
     end
+    -- Takes away the blurred look the side menu puts on the world (ui_kit_game: HUD_PauseMenu), so that a color can be judged on the car.
+    -- The menu puts it back by itself the next time it is opened.
+    function W.sharp()
+        return (pcall(call, "GRAPHICS::_STOP_ANIMPOSTFX_STACKHASH", "u32->", 0xF4089660))
+    end
     return W
 end
 
@@ -334,9 +341,10 @@ function Ports.props()
     function W.request(model, x, y, z)
         return call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", hash(model), x, y, z, false) == 1
     end
+    local BOTH = { true, false }
     function W.find(model, x, y, z, radius)
         local h = hash(model)
-        for _, flag in ipairs({ true, false }) do
+        for _, flag in ipairs(BOTH) do
             local e = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", x, y, z, radius, h, 0, flag)
             if e and N.handle_valid(e) and string.lower(tostring(call("ENTITY::GET_ENTITY_MODEL", "h->u64", e))) == string.lower(h) then
                 return e
@@ -917,8 +925,9 @@ function Ports.tablet(view, opts)
     local say = opts.log or function() end
     local okD, Draw = pcall(require, "ui_kit_draw")
     local okF, Frame = pcall(require, "vcl_phone_frame")
-    local okT, Tablet = pcall(require, "vcl_tablet")
-    local okV, View = pcall(require, "vcl_tablet_view")
+    -- (the two big ones are there while a tablet is: made when the app opens, let go a minute after)
+    local Memory = require("vcl_memory")
+    local Tablet, View = Memory.spare("vcl_tablet"), Memory.spare("vcl_tablet_view")
     local okG, Game = pcall(require, "vcl_tablet_port")
     local frame = (okD and okF) and Frame.new(Draw) or nil
     -- Written on disk while the player is held: a script that ends without its clean-up finds it at its next start.
@@ -947,13 +956,17 @@ function Ports.tablet(view, opts)
         if was and view.view_pose then view.view_pose(was.x, was.y, was.z, was.pitch, 0, was.yaw) end
         return true
     end
-    local arms = (okT and game) and Tablet.new(game, {
+    local arms, rig, rested = nil, nil, 0
+    local learned = { flip = nil, debug = false }       -- what the next one is told of the one before
+    local function make_rig()
+        if rig or not game then return end
+        arms = Tablet.new(game, {
         log = opts.log,
         -- "fit2": what was kept under "fit" before 26 Dec 2026 could be a pose read while the hands were lost.
         fit = function() return opts.prefs and opts.prefs.get("fit2") or nil end,
         save = function(fit) if opts.prefs then opts.prefs.set("fit2", fit) end end,
-    }) or nil
-    local rig = (okV and game) and View.new(game, { log = opts.log, hands = arms and {
+        })
+        rig = View.new(game, { log = opts.log, hands = {
         start = function() arms:start() end,
         update = function(dt) arms:update(dt) end,
         stop = function()
@@ -961,8 +974,17 @@ function Ports.tablet(view, opts)
             return game.clear()
         end,
         failed = function() return not arms:active() and (arms.failed or "stopped") or nil end,
-    } or nil }) or nil
-    P.rig = rig                 -- for the tests and the measures
+        } })
+        rig.flip, rig.debug = learned.flip or rig.flip, learned.debug
+        P.rig = rig             -- for the tests and the measures
+    end
+    -- Nothing of it is on the screen and nothing is owed to the game: it goes after a minute.
+    local function rest(dt)
+        rested = (open or rig.on or rig:changed()) and 0 or rested + dt
+        if rested < Memory.KEEP then return end
+        learned.flip, rested = rig.flip, 0
+        arms, rig, P.rig = nil, nil, nil
+    end
     -- For whoever tests in game, from any script: vise.events.emit("vcl.tablet", { measure = true / false }) turns the
     -- measure of what moves on or off; { close = true } closes the app. The second name is VISE's own request to
     -- every script to put the game back in order. No game call may be made here: flags only.
@@ -970,7 +992,8 @@ function Ports.tablet(view, opts)
     if vise and vise.events and vise.events.on then
         pcall(vise.events.on, "vcl.tablet", function(e)
             if type(e) ~= "table" then return end
-            if e.measure ~= nil and rig then rig.debug = e.measure == true end
+            if e.measure ~= nil then learned.debug = e.measure == true end
+            if e.measure ~= nil and rig then rig.debug = learned.debug end
             if e.close == true then want_out = "asked" end
         end)
         pcall(vise.events.on, "vise.mods.restore_all", function() want_out = "restore all" end)
@@ -1013,6 +1036,11 @@ function Ports.tablet(view, opts)
         if view and view.camera then
             local x, y, z, pitch, yaw = view.camera()
             if x then home = { x = x, y = y, z = z, pitch = pitch, yaw = yaw, fov = view.fov and view.fov() or nil } end
+        end
+        local okR, errR = pcall(make_rig)
+        if not okR then
+            arms, rig = nil, nil
+            say("VCL|TABLET|ERROR|" .. tostring(errR))
         end
         if rig then
             local mode = View.known(opts.mode and opts.mode() or nil)
@@ -1092,13 +1120,16 @@ function Ports.tablet(view, opts)
                 P.block()
             end
         end
-        if not rig then return end
+        if not rig then
+            if game and game.sweep then pcall(game.sweep, dt) end       -- (as the rig does while it rests)
+            return
+        end
         local ok, err = pcall(rig.update, rig, dt)
         if not ok then
             say("VCL|TABLET|ERROR|" .. tostring(err))
             P.release("error")
         end
-        if not open then return end
+        if not open then return rig and rest(dt) end
         if rig.gone then gone = rig.gone end
         if plain and not rig.on then gone = gone or flat_trouble(dt) end
         if fell then return end
@@ -1188,10 +1219,19 @@ function Ports.travel()
         call("ENTITY::SET_ENTITY_HEADING", "h,f32->", p, heading)
         return true
     end
+    -- He turns on his feet, with the game's own steps. seconds: the time he is given.
+    function T.turn(heading, seconds)
+        local p = ped()
+        if p then call("TASK::TASK_ACHIEVE_HEADING", "h,f32,i32->", p, heading, math.floor(seconds * 1000)) end
+    end
     function T.hold(on)
         local p = ped()
         if p then call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", p, on == true) end
     end
+    -- The ground's own grass and small plants (not the bushes, not the trees) go within r metres of a point, until the game is started
+    -- again. Seen in game on 29 Dec 2026 (villas, lab V13): 1 = taken away ; 283 = debris, grass, weeds, flowers, long grass. Returns the
+    -- game's number for it. NEVER call GRAPHICS::REMOVE_VEG_MODIFIER_SPHERE with that number: it is read as an address, the game stops.
+    function T.mow(x, y, z, r) return call("GRAPHICS::ADD_VEG_MODIFIER_SPHERE", "v3,f32,i32,i32,h->i32", x, y, z, r, 1, 283, string.rep("\0", 16)) end
     -- The hour of the game, minutes as a fraction: 13.5 is half past one.
     function T.hour() return call("CLOCK::GET_CLOCK_HOURS", "->i32") + call("CLOCK::GET_CLOCK_MINUTES", "->i32") / 60 end
     function T.collide(x, y, z) call("STREAMING::REQUEST_COLLISION_AT_COORD", "v3->", x, y, z) end

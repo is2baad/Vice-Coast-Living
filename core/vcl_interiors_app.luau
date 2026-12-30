@@ -11,17 +11,19 @@ local G = require("vcl_geometry")
 local S = require("vcl_furniture_storage")
 local Interiors = require("vcl_interiors")
 local Runtime = require("vcl_furniture_runtime")
-local Placement = require("vcl_placement")
-local Direct = require("vcl_direct")
+local Memory = require("vcl_memory")
+local Placement = Memory.spare("vcl_placement")
+local Direct = Memory.spare("vcl_direct")
 local Catalog = require("vcl_furniture_catalog")
-local FM = require("vcl_memory").lazy("vcl_furniture_menu")
+local FM = require("vcl_memory").spare("vcl_furniture_menu")
 local Lights = require("vcl_lights")
 local Lighting = require("vcl_lighting")
-local Link = require("vcl_memory").lazy("vcl_studio_link")
+local Link = require("vcl_memory").spare("vcl_studio_link")
 local Architect = require("vcl_architect")
 local Finish = require("vcl_finishes")
 local Skin = require("vcl_ui")
 local Hud = require("vcl_hud")
+local Full = require("vcl_home_full")
 
 local App = {}
 
@@ -195,8 +197,10 @@ function App.start(o)
     local prefs = o.ports.prefs("vcl_interiors")
     local store = S.open({ slots = o.ports.interior_slots(), log = log })
     local interiors = Interiors.new({ store = store, frames = frames, owned = owned, log = log })
-    local okSel, selection = pcall(require, "vcl_selection_data")
-    local catalog = Catalog.new(o.data, prefs, okSel and type(selection) == "table" and selection or nil)
+    local catalog = Catalog.new(o.data, prefs, function()
+        local ok, selection = pcall(Memory.part, "vcl_selection_data")
+        return ok and type(selection) == "table" and selection or nil
+    end)
     -- How far the origin of a model is above its lowest point (see vcl_furniture_runtime): from its box in the catalog.
     local function lift(model)
         local own = Finish.lift(model)
@@ -212,7 +216,8 @@ function App.start(o)
     end
     local claims = o.claims or require("vcl_claims").new()
     local runtime = Runtime.new({ claims = claims, world = world, interiors = interiors, ids = function() return ids end, zones = zones,
-        owned = shown, distance = G.zone_distance, log = log, prefs = prefs, lift = lift })
+        owned = shown, distance = G.zone_distance, log = log, prefs = prefs, lift = lift,
+        may = function(id) return interiors:count(id) == 0 or Memory.ready("vcl_furniture_data_1", "vcl_furniture_data_2", "vcl_furniture_data_3") end })
     -- VCL Architect: the player's partitions. They are shown by a runtime of their own, with the same rules as
     -- furniture (created on approach, taken over after a reload, never twice on one spot).
     local architect, wall_runtime = nil, nil
@@ -256,7 +261,7 @@ function App.start(o)
         end
         return out
     end
-    editor = Placement.new({
+    editor = Memory.rest("vcl_placement", {
         keep_clear = keep_clear, interiors = interiors, runtime = runtime, world = world, zones = zones, frames = frames,
         catalog = { def = function(m) return catalog:def(m) end }, prefs = prefs, log = log,
         on_done = function(r)
@@ -269,7 +274,7 @@ function App.start(o)
                     local used, room = interiors:usage()
                     local n = interiors:count(r.id)
                     if room > 0 and used > room * 0.9 then say("Placed. The save has room for few more pieces: " .. math.floor(used * 100 / room) .. " % used.")
-                    elseif n >= Interiors.MAX_ITEMS - 20 then say("Placed. This home holds " .. Interiors.MAX_ITEMS .. " pieces at most: " .. n .. " are there.")
+                    elseif interiors:full(r.id, 21) then say("Placed. Pieces " .. n .. " / " .. math.min(interiors.most and interiors.most(r.id) or Interiors.MAX_ITEMS, Interiors.MAX_ITEMS) .. ".")
                     else say("Placed. " .. app.press("another") .. ": another one. " .. app.press("catalog") .. ": catalog.") end
                 end
             elseif r.code == "too_far" then
@@ -278,7 +283,7 @@ function App.start(o)
                 UI.notify("Placement cancelled: this home can no longer be furnished.")
             end
         end,
-    })
+    }, { active = function(self) return rawget(self, "t") ~= nil end }, { "t", "view" })
     -- The frame rate in the homes, and the small decor that rests when it stays low (vcl_performance). Optional: any fault
     -- there ends it, everything stands again and the furniture runs on.
     local function no_performance(err)
@@ -322,7 +327,7 @@ function App.start(o)
             return e and e.bb_max[3] * 0.85 or 1.0
         end })
     app.lights = lights
-    local exchange = o.ports.exchange and o.ports.exchange(Link.KEY) or nil
+    local exchange = o.ports.exchange and o.ports.exchange("vcl_studio") or nil        -- Link.KEY, without loading it for that
 
     local input = o.input or (vise and vise.input) or {}
     -- The player's own keys: action -> virtual-key code, kept with the other furnishing preferences.
@@ -423,7 +428,7 @@ function App.start(o)
     function app.where()
         local x, y, z = world.player()
         if not x then return nil end
-        return Placement.locate(ids, zones, owned, x, y, z), x, y, z
+        return G.locate(ids, zones, owned, x, y, z), x, y, z
     end
 
     local function name_of(id)
@@ -434,10 +439,14 @@ function App.start(o)
     -- Edit mode. By default the view is locked and a pointer moves over it; the player may prefer the free view
     -- with the crosshair (Furnishing menu, "Edit view").
     local function view_locked() return prefs.get("edit_view") ~= "aim" end
-    direct = Direct.new({ interiors = interiors, runtime = runtime, editor = editor, world = world,
+    direct = Memory.rest("vcl_direct", { interiors = interiors, runtime = runtime, editor = editor, world = world,
         catalog = { def = function(m) return catalog:def(m) end, next_variant = function(m, back) return catalog:next_variant(m, back) end },
         where = function() return (app.where()) end,
-        notify = say, log = log, frames = frames, locked = view_locked, stick = stick, key = function(a) return app.press(a) end })
+        notify = say, log = log, frames = frames, locked = view_locked, stick = stick, key = function(a) return app.press(a) end }, {
+        active = function(self) return rawget(self, "id") ~= nil end,
+        locked = function(self) return rawget(self, "lock") ~= nil end,
+        give_back = function(self) if rawget(self, "owed") then return Direct.give_back(self) end end,
+    }, { "id", "lock", "aim", "sel", "drag", "hot", "last", "owed" })
     app.direct = direct
     -- In the locked view the right button turns the view: it no longer cancels (Backspace, or B on a pad, does).
     local function edit_down(button)
@@ -571,6 +580,9 @@ function App.start(o)
         app.fitting = nil
         local f = job.fitter
         local ok, code = okS, done
+        if okS and f.given > 0 and interiors:full(job.id, 2 * f.given) then         -- (a leaf and what is round it, each)
+            return UI.notify(Full.text(interiors:count(job.id)))
+        end
         if okS and f.given > 0 then ok, code = architect:set_walls(job.id, f.walls) end
         log("VCL|DOORS|FITTED|" .. job.id .. "|" .. (ok and string.format("given=%d|had=%d|wide=%d|blocked=%d", f.given, f.had, f.wide, f.blocked) or tostring(code)))
         if not ok then return UI.notify(okS and FM.message(code) or "The doors could not be fitted. Nothing changed.") end
@@ -586,6 +598,7 @@ function App.start(o)
             notify = function(text) UI.notify(text) end,
         }
         ctx.last = last_page
+        ctx.most = function() return interiors.most and interiors.most(id) or nil end
         -- The piece edit mode points at, or the one selected there.
         local at = direct:active() and direct.id == id and (direct.aim and direct.aim.uid or direct.sel) or nil
         if at and interiors:get(id, at) then ctx.piece = at end
@@ -702,7 +715,9 @@ function App.start(o)
         -- VCL Studio: hand this home to the editor in the browser, or take back what it prepared.
         if exchange then
             ctx.studio = {
-                export = function()
+                -- The export in steps (each one a function, called until it answers true, then what export answers): the survey of the objects,
+                -- then those of Link.steps. nil and why when there is nothing to write.
+                steps = function()
                     -- A save that cannot be read shows an empty home: never written over the last good export.
                     -- The same for the partitions: a project without them would replace one that has them.
                     local why = interiors:blocked() or (architect and architect.status ~= "ok" and ("partitions " .. tostring(architect.status))) or nil
@@ -718,31 +733,59 @@ function App.start(o)
                     end
                     -- Survey, read only: the game's own objects inside this home, for display in VCL Studio.
                     -- VCL furniture is left out (same spot as one of this home's items).
-                    local natives, seen = {}, 0
-                    -- A remote home is a room of ours under the map: the game has nothing of its own in it, and
-                    -- the only objects found there would be the room's own walls and floor (seen in game).
-                    if world.objects and not (e and e.remote) then
-                        local px, py, pz = world.player()
-                        local ok, found = pcall(world.objects, px, py, pz, 40, 400)
-                        local mine = {}
-                        for _, it in ipairs(interiors:list(id)) do mine[#mine + 1] = it end
-                        for _, it in ipairs(architect and architect:list(id) or {}) do mine[#mine + 1] = it end
-                        for _, o2 in ipairs(ok and found or {}) do
-                            seen = seen + 1
-                            local ours = false
-                            for _, it in ipairs(mine) do
-                                if G.distance(o2.x, o2.y, o2.z, it.x, it.y, it.z) < 0.2 then ours = true break end
+                    local natives, seen, step = {}, 0, nil
+                    local function survey()
+                        -- A remote home is a room of ours under the map: the game has nothing of its own in it, and
+                        -- the only objects found there would be the room's own walls and floor (seen in game). A villa is ours too.
+                        if world.objects and not (e and (e.remote or e.villa)) then
+                            local px, py, pz = world.player()
+                            local ok, found = pcall(world.objects, px, py, pz, 40, 400)
+                            -- His own by the square metre, each in all those it is near: hundreds of objects against hundreds of
+                            -- pieces are more than a tick may take.
+                            local mine, floor = {}, math.floor
+                            for _, list in ipairs({ interiors:list(id), architect and architect:list(id) or {} }) do
+                                for _, it in ipairs(list) do
+                                    for a = floor(it.x - 0.2), floor(it.x + 0.2) do for b = floor(it.y - 0.2), floor(it.y + 0.2) do
+                                        local key = a * 100000 + b
+                                        local near = mine[key]
+                                        if near then near[#near + 1] = it else mine[key] = { it } end
+                                    end end
+                                end
                             end
-                            if not ours and inside(o2.x, o2.y, o2.z) then natives[#natives + 1] = o2 end
+                            for _, o2 in ipairs(ok and found or {}) do
+                                seen = seen + 1
+                                local ours = false
+                                for _, it in ipairs(mine[floor(o2.x) * 100000 + floor(o2.y)] or {}) do
+                                    if G.distance(o2.x, o2.y, o2.z, it.x, it.y, it.z) < 0.2 then ours = true break end
+                                end
+                                if not ours and inside(o2.x, o2.y, o2.z) then natives[#natives + 1] = o2 end
+                            end
+                            log("VCL|INT|SCAN|" .. id .. "|seen=" .. seen .. "|kept=" .. #natives .. (ok and "" or "|error=" .. tostring(found)))
                         end
-                        log("VCL|INT|SCAN|" .. id .. "|seen=" .. seen .. "|kept=" .. #natives .. (ok and "" or "|error=" .. tostring(found)))
                     end
-                    local n, code = Link.export({ exchange = exchange, interiors = interiors, id = id, name = name_of(id),
-                        frame = frames(id), zones = list, levels = e and e.levels, natives = natives, architect = architect,
-                        finish = app.looks and app.looks.get(id) or nil, place = e and e.remote and e.remote.place or nil,
-                        owned = function(x) return core:owns(x) end, pieces = o.ports.trial and o.ports.trial() and 240 or nil })     -- in trial the homes themselves are in that file
-                    log("VCL|INT|STUDIO|export|" .. id .. "|" .. tostring(n or code) .. (architect and "|walls=" .. #architect:walls(id) or ""))
-                    return n, code
+                    return function()
+                        if not step then
+                            survey()
+                            step = Link.steps({ exchange = exchange, interiors = interiors, id = id, name = name_of(id),
+                                frame = frames(id), zones = list, levels = e and e.levels, natives = natives, architect = architect,
+                                finish = app.looks and app.looks.get(id) or nil, place = e and e.remote and e.remote.place or nil,
+                                lift = app.private_lift and app.private_lift:shown(id) or nil, extra = app.extra and app.extra(id) or nil,
+                                owned = function(x) return core:owns(x) end, pieces = o.ports.trial and o.ports.trial() and 240 or nil })     -- in trial the homes themselves are in that file
+                            return false
+                        end
+                        local done, n, code = step()
+                        if not done then return false end
+                        log("VCL|INT|STUDIO|export|" .. id .. "|" .. tostring(n or code) .. (architect and "|walls=" .. #architect:walls(id) or ""))
+                        return true, n, code
+                    end
+                end,
+                export = function()
+                    local step, why = ctx.studio.steps()
+                    if not step then return nil, why end
+                    local done, n, code
+                    repeat done, n, code = step() until done
+                    if n then return n end
+                    return nil, code
                 end,
                 waiting = function() return Link.waiting(exchange, id) end,
                 check = function(mode)
@@ -751,12 +794,20 @@ function App.start(o)
                 import = function(mode)
                     local res, code = Link.import({ exchange = exchange, interiors = interiors, id = id, frame = frames(id), inside = inside, mode = mode,
                         architect = architect,
+                        lift = app.private_lift and function(text) return app.private_lift:plan(id, text) end or nil,
                         refinish = app.looks and function(finish) return app.looks.set(id, finish) end or nil })
                     log("VCL|INT|STUDIO|import|" .. id .. "|" .. (res and (res.placed .. " of " .. res.total .. "|outside=" .. res.outside
                         .. (res.walls and ("|walls=" .. res.walls .. "|walls_outside=" .. res.walls_outside) or "")) or tostring(code)))
                     return res, code
                 end,
             }
+        end
+        -- The private lift the plan of VCL Studio asks for (app.private_lift: vcl_private_lift, given by the entry script).
+        local own = app.private_lift
+        if own and ctx.studio then
+            ctx.studio.lift = function()
+                return select(2, own:shown(id)) and { price = own:price(id), buy = function() return own:buy(id) end } or nil
+            end
         end
         -- Partitions (VCL Architect): drawn in VCL Studio, shown here; the game can count them, remove them all,
         -- or take the last change back.
@@ -834,6 +885,11 @@ function App.start(o)
         return true
     end
     app.open = open
+    -- What it needs, a module a tick (vcl_memory.ready). False: asked again at the next one.
+    function app.pages_ready()
+        return Memory.ready("vcl_selection_data", "vcl_placement", "vcl_placement_snap", "vcl_direct", "vcl_furniture_menu", "vcl_studio_link", "vcl_project",
+            "vcl_furniture_data_1", "vcl_furniture_data_2", "vcl_furniture_data_3")
+    end
     -- Is that page on the screen? The key of the side menu closes it too (seen in game on 27 Dec 2026: it did nothing).
     function app.menu_open() return shownPage.now ~= nil and UI.is_open ~= nil and UI.is_open(shownPage.now) == true end
 
@@ -853,6 +909,9 @@ function App.start(o)
     -- Rows for the real-estate menu: one line that leads here.
     function app.rows()
         return { UI.action("Furnishing", function()
+            -- Out of a home: said at once, the menu stays (seen in game on 30 Dec 2026: it went away without a word, and the menu
+            -- opened again after it was closed too, for as long as the page waited).
+            if not app.where() and not editor:active() then open("menu") return end
             UI.close_all()
             app.reopen_in = 0.05
         end) }
@@ -920,7 +979,7 @@ function App.start(o)
                 if card.message == nil then card.message = said end
             else
                 local d = direct:status()
-                d.most, d.last = Interiors.MAX_ITEMS, direct.last ~= nil
+                d.most, d.last = math.min(interiors.most and interiors.most(d.id) or Interiors.MAX_ITEMS, Interiors.MAX_ITEMS), direct.last ~= nil
                 d.turn, d.step = Placement.TURNS[editor.turn], Placement.STEPS[editor.step]
                 local used, room = interiors:usage()
                 if room > 0 then d.used = math.floor(used * 100 / room + 0.5) end
@@ -962,6 +1021,11 @@ function App.start(o)
         end)
     end
 
+    -- The furniture of a home as vcl_private_lift wants it: from the floor, one metre under the frame of a home.
+    app.boxes = function(id)
+        local f = frames(id)
+        return f and require("vcl_private_lift").boxes(interiors:list(id), function(m) return catalog:def(m) end, { x = f.x, y = f.y, z = f.z - 1, heading = f.heading }) or {}
+    end
     -- app.looks = { get(id) -> finish or nil, set(id, finish) -> boolean }: what the rooms of our own are made of
     -- (vcl_finishes). Given by the entry script, which holds the list of these homes.
     -- The finish of the partitions of a home (VCL Architect), for the phone: nil when the home has no partition.
@@ -1146,17 +1210,34 @@ function App.start(o)
         -- at once, so the Studio can read it while the game runs.
         if exchange then
             app.sync_in = (app.sync_in or 2) - dt
-            if app.sync_in <= 0 then
+            if app.sync_job then
+                -- One step a tick. Given up when another save is loaded meanwhile: written anew then.
+                local job, ok, done = app.sync_job, nil, nil
+                if job.gen ~= core.gen then app.sync_job, app.sync_id = nil, nil
+                else
+                    ok, done = pcall(job.step)
+                    if not ok or done then app.sync_job = nil end
+                    if not ok and not app.said.sync then
+                        app.said.sync = true
+                        log("VCL|INT|SYNC_ERROR|" .. tostring(done))
+                    end
+                end
+            elseif app.sync_in <= 0 then
                 app.sync_in = 2
                 local id = (not editor:active()) and app.where() or nil
                 if id then
                     -- (its version and its place say it: the list itself is long, and was made every two seconds for this)
                     local f = frames(id)
                     local sig = interiors:version(id) .. ":" .. (f and string.format("%.2f,%.2f,%.2f,%.3f", f.x, f.y, f.z, f.heading) or "") .. ":" .. (architect and architect:version(id) or 0)
-                        .. ":" .. tostring(interiors:blocked()) .. ":" .. tostring(architect and architect.status)
-                    if id ~= app.sync_id or sig ~= app.sync_sig then
+                        .. ":" .. tostring(interiors:blocked()) .. ":" .. tostring(architect and architect.status) .. ":" .. tostring(app.extra and app.extra(id))
+                    if (id ~= app.sync_id or sig ~= app.sync_sig) and not Memory.ready("vcl_placement", "vcl_studio_link", "vcl_project") then
+                        app.sync_in = 0
+                    elseif id ~= app.sync_id or sig ~= app.sync_sig then
                         app.sync_id, app.sync_sig = id, sig
-                        local ok, err = pcall(function() return context(id).studio.export() end)
+                        local ok, err = pcall(function()
+                            local step = context(id).studio.steps()
+                            app.sync_job = step and { step = step, gen = core.gen } or nil
+                        end)
                         if not ok and not app.said.sync then
                             app.said.sync = true
                             log("VCL|INT|SYNC_ERROR|" .. tostring(err))
@@ -1177,16 +1258,18 @@ function App.start(o)
         end
         if app.reopen_in then
             app.reopen_in = app.reopen_in - dt
-            if app.reopen_in <= 0 then
+            if app.reopen_in <= 0 and app.pages_ready() then
                 app.reopen_in = nil
-                UI.close_all()
+                local other = app.reopen_wait ~= nil and UI.busy ~= nil and UI.busy() == true
+                if not other then UI.close_all() end
                 -- An import can have the whole room made again: he is not "in" his home for a few seconds. The page
-                -- waits for him, and gives up in silence.
+                -- waits for him, gives up in silence, and at once when he opens something else.
                 if app.where() or editor:active() then
                     app.reopen_wait = nil
+                    if other then UI.close_all() end
                     open("menu")
                 else
-                    app.reopen_wait = (app.reopen_wait or App.REOPEN_WAIT) - 0.25
+                    app.reopen_wait = other and 0 or (app.reopen_wait or App.REOPEN_WAIT) - 0.25
                     if app.reopen_wait > 0 then app.reopen_in = 0.25 else app.reopen_wait = nil end
                 end
             end

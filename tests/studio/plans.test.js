@@ -115,6 +115,15 @@ test('the game holds them: objects at once, and the room they take in the save',
   }
 });
 
+test('a home holds all the furniture of its plan: nothing is kept without being shown', () => {
+  const bad = [];
+  for (const p of P.Plans.list()) for (const level of ['minimal', 'standard', 'detailed']) {
+    const doc = P.expand(P.Plans.make(p.id, '', true, level));
+    if (doc.items.length > P.roomFor(doc)) bad.push(p.id + ' ' + level + ': ' + doc.items.length + ' pieces, room for ' + P.roomFor(doc));
+  }
+  assert.deepEqual(bad, []);
+});
+
 test('the family apartment is a bright home: daylight on two sides, a pale floor', () => {
   const p = P.Plans.make('family', '', true);
   assert.notEqual(p.finish.floor, 'oak'); assert.ok(P.Windows.parse(p.finish.windows).list.length >= 3);

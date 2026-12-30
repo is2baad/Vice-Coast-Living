@@ -27,22 +27,33 @@ public static partial class Diagnostics
             var free = new DriveInfo(Path.GetPathRoot(data.Root)!).AvailableFreeSpace;
             Add("storage", "Storage", free > 500L << 20 ? Health.Good : Health.Note, FormattableString.Invariant($"Writable, {free / 1073741824.0:0.#} GB free"), free > 500L << 20 ? "" : "Make some room: copies need it.");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Add("storage", "Storage", Health.Bad, "The folder of VCL Desktop cannot be written: " + e.Message, "Check that you may write in this folder, and that the disk is not full."); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Add("storage", "Storage", Health.Bad, "The folder of VCL Desktop cannot be written: " + Files.Why(e), "Check that you may write in this folder, and that the disk is not full."); }
         if (string.IsNullOrEmpty(game)) { Add("game", "Game", Health.Note, "No game folder is set. The Studio works without it.", "Choose the game folder in Settings to install VCL and to send your homes to the game."); return all; }
-        if (GameFolder.Find(game) is { Path: null } f) { Add("game", "Game", Health.Bad, f.Why!, "Choose the folder again in Settings."); return all; }
+        bool bare = !GameFolder.HasVise(game) && data.Text("game.runner") is { Length: > 0 } runner && File.Exists(Path.Combine(game, runner));       // the game is there, VISE is not yet
+        if (!bare && GameFolder.Find(game) is { Path: null } f) { Add("game", "Game", Health.Bad, f.Why!, "Choose the folder again in Settings."); return all; }
         try { var busy = GameFolder.FindRunning(game, programs); Add("game", "Game", Health.Good, busy is null ? "Found, closed" : "Found, running", busy is null ? "" : "Close the game to install, restore or send a project."); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Add("game", "Game", Health.Note, "Found, but VCL could not tell whether it is running."); }
         var (fit, text) = GameFolder.JudgeVise(game);
-        Add("vise", "VISE", fit switch { GameFolder.ViseFit.Fine => Health.Good, GameFolder.ViseFit.NotTried or GameFolder.ViseFit.Unknown => Health.Note, _ => Health.Bad }, text, fit is GameFolder.ViseFit.TooOld or GameFolder.ViseFit.Missing ? "Get VISE from its own page. VCL never installs or replaces it." : "");
-        var c = new ModInstaller(game, null, programs).Check();
-        Add("mod", "VCL in the game", c.State switch { ModState.Installed => Health.Good, ModState.NotInstalled or ModState.ByHand => Health.Note, _ => Health.Bad }, c.State switch
+        Add("vise", "VISE", fit switch { GameFolder.ViseFit.Fine => Health.Good, GameFolder.ViseFit.NotTried or GameFolder.ViseFit.Unknown => Health.Note, _ => Health.Bad }, text, fit is GameFolder.ViseFit.TooOld or GameFolder.ViseFit.Missing ? "VCL can put the official VISE there when you ask." : "");
+        if (fit is not (GameFolder.ViseFit.Missing or GameFolder.ViseFit.TooOld))
         {
+            var m = new ViseMemory(game, null, programs).Check();
+            bool ran = ViseMemory.RanOut(game), most = m.Bytes >= ViseMemory.Most;
+            Add("memory", "Memory for mods", ran && !most ? Health.Bad : m.Cannot is not null || ran || m.Bytes < ViseMemory.Usual ? Health.Note : Health.Good,
+                $"VISE lets each script use {m.Bytes >> 20} MB" + (ran ? ". The last time the game ran, a script asked for more and was stopped" : ""),
+                m.Cannot ?? (ran && !most ? "Give mods more memory from here, then start the game again." : ran ? "If it was before you changed the setting, start the game again. If not, tell the author of the mod." : m.Bytes < ViseMemory.Usual ? "VCL needs the usual 16 MB." : ""));
+        }
+        var c = new ModInstaller(game, null, programs).Check();
+        bool held = c.State == ModState.Installed && c.Unread.Count > 0;
+        Add("mod", "VCL in the game", held ? Health.Note : c.State switch { ModState.Installed => Health.Good, ModState.NotInstalled or ModState.ByHand => Health.Note, _ => Health.Bad }, c.State switch
+        {
+            ModState.Installed when held => $"Version {c.Version}: another program uses {c.Unread[0]}" + (c.Unread.Count > 1 ? $" and {c.Unread.Count - 1} more" : "") + ", so not every file could be checked",
             ModState.Installed => $"Version {c.Version}, {c.Files} files, all as installed",
             ModState.NotInstalled => "Not installed",
             ModState.ByHand => "Files of VCL are there, but no installer put them",
             ModState.HalfWay => "An installation was stopped half way: VCL is switched off",
             _ => $"Version {c.Version}: {c.Missing.Count} missing, {c.Changed.Count} changed ({c.Missing.Concat(c.Changed).First()})",
-        }, c.State is ModState.Damaged or ModState.HalfWay or ModState.ByHand ? "Repair the installation." : "");
+        }, c.State is ModState.Damaged or ModState.HalfWay or ModState.ByHand ? "Repair the installation." : held ? "Close the programs that use the folder of the game, then check again." : "");
         var storage = GameFolder.Storage(game);
         if (!File.Exists(storage)) Add("link", "Link with the game", Health.Note, "The game has written nothing for VCL yet", "Start the game once with VCL, then close it.");
         else

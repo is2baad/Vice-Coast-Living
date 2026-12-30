@@ -31,6 +31,7 @@
     renderer.setPixelRatio(Math.min(root.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;                         // drawn again by paint(), only when what throws it changed
     renderer.localClippingEnabled = true;                          // finished partitions are cut where the ceiling hides them
     container.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
@@ -50,7 +51,7 @@
     const fill = new THREE.DirectionalLight(0xffffff, 0);
     scene.add(fill, fill.target);
     const cut = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);      // the horizontal cut: what is above is not drawn
-    let sides = [], partitions = new Map(), stops = [];
+    let sides = [], partitions = new Map(), stops = [], begin = null;
     let world = new THREE.Group();
     scene.add(world);
 
@@ -76,7 +77,7 @@
       walk: { x: 0, y: 0, z: 0, yaw: Math.PI / 2, pitch: 0 }, keys: new Set(), last: 0, goal: null, opts: Object.assign({}, OPTIONS) };
 
     function dispose(obj) {
-      obj.traverse((o) => { if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose(); if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); });
+      obj.traverse((o) => { if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose(); if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { if (!m.userData.shared) m.dispose(); }); });
     }
 
     // The manipulator: three arrows, the square of the plane and the ring, drawn over everything at a constant size
@@ -119,7 +120,7 @@
       if (!g) return null;
       const far = camera === flat ? state.orbit.dist : camera.position.distanceTo(new THREE.Vector3(g.origin[0], g.origin[2], -g.origin[1]));
       const size = far * Math.tan(P.rad(wide.fov) / 2) * 2 * Math.min(100, (container.clientHeight || 600) * 0.2) / (container.clientHeight || 600);
-      return { origin: g.origin, angle: g.angle || 0, size };
+      return { origin: g.origin, angle: g.angle || 0, flat: g.flat, size };
     }
     function placeGizmo() {
       const g = grip();
@@ -131,7 +132,7 @@
       // an arrow seen end-on cannot be dragged: it is not drawn
       const o = state.orbit, eye = camera === flat ? [Math.cos(o.yaw) * Math.cos(o.pitch), Math.sin(o.yaw) * Math.cos(o.pitch), Math.sin(o.pitch)]
         : [camera.position.x - g.origin[0], -camera.position.z - g.origin[1], camera.position.y - g.origin[2]], l = Math.hypot(eye[0], eye[1], eye[2]) || 1, ax = G.axesOf(g.angle);
-      for (const k of ['x', 'y', 'z']) gizmo.axis(k, Math.abs(ax[k][0] * eye[0] + ax[k][1] * eye[1] + ax[k][2] * eye[2]) / l <= 0.985);
+      for (const k of ['x', 'y', 'z']) gizmo.axis(k, !(g.flat && k === 'z') && Math.abs(ax[k][0] * eye[0] + ax[k][1] * eye[1] + ax[k][2] * eye[2]) / l <= 0.985);
       if (!tip.hidden) {
         const v = new THREE.Vector3(g.origin[0], g.origin[2], -g.origin[1]).project(camera);
         tip.style.transform = 'translate(' + Math.round((v.x + 1) / 2 * container.clientWidth + 18) + 'px,' + Math.round((1 - v.y) / 2 * container.clientHeight + 18) + 'px)';
@@ -295,7 +296,7 @@
       // floors and walls of each zone, one slab per storey that lies inside the zone
       for (const z of doc.zones) {
         const interior = z.kind !== 'exterior';
-        const levels = doc.floors.filter((f) => f.z >= z.zmin - 0.5 && f.z < z.zmax);
+        const levels = doc.villa ? doc.floors.slice(0, 1) : doc.floors.filter((f) => f.z >= z.zmin - 0.5 && f.z < z.zmax);
         (levels.length ? levels : [{ z: z.zmin, height: z.zmax - z.zmin }]).forEach((f, i) => {
           const slab = new THREE.Mesh(new THREE.BoxGeometry(z.hx * 2, 0.06, z.hy * 2),
             new THREE.MeshStandardMaterial({ color: interior ? tone(look.floor, 0x3a2760) : 0x1f4a3a, roughness: 0.95, transparent: !walk && i > 0, opacity: !walk && i > 0 ? 0.55 : 1 }));
@@ -303,7 +304,7 @@
           slab.rotation.y = P.rad(z.angle || 0);
           slab.receiveShadow = true;
           world.add(slab);
-          if (!interior) return;
+          if (!interior || look.open) return;                          // a parking in the open air has no walls
           const h = Math.min(heightOf(f), z.zmax - f.z);
           const solid = walk || opts.walls !== 'all';                // 'all': every wall stands, seen through
           const wallMat = new THREE.MeshStandardMaterial({ color: tone(look.walls, 0xcfd4e6), roughness: 0.95, transparent: !solid, opacity: solid ? 1 : (look.walls ? 0.3 : 0.16), side: THREE.DoubleSide, depthWrite: solid });
@@ -324,6 +325,8 @@
             const whole = new THREE.Group();
             whole.add(wall, ...extra.nodes); holder.add(whole);
             for (const q of extra.piers || []) whole.add(pier(q, side, room, z, h, px, pz, turn, inside));
+            const lift = i === 0 && P.roomOf(doc) ? P.Lift.parse(doc.lift) : null;
+            if (lift && lift.wall === side) whole.add(liftDoor(lift.at - (turn ? z.y : z.x), px, pz, turn, inside));
             if (side === 'f' && i === 0 && made) for (const n of entrance(made.list, z)) whole.add(n);
             if (walk || opts.walls === 'all') continue;
             // its foot stays when the wall is taken away: one still sees where the home ends
@@ -400,6 +403,10 @@
       // the ceiling lights first: they keep half of the lights at most when pieces of furniture are lit too
       const lit = doc.items.filter((it) => it.flags & P.FLAG.LIGHT && !(api.isHidden && api.isHidden(it.id))).length;
       let lights = made && opts.lamps ? ceilingLights(made.list.filter((p) => p.lamp), (doc.floors[0] || { z: 0 }).z, made.height, Math.max(LIGHTS - lit, LIGHTS / 2)) : 0;
+      // what a parking adds (js/garage-view.js): its spaces and cars, pillars, gate, lift, stations and lamps
+      const more = api.extra ? api.extra(THREE) : null;
+      begin = more ? more.from : null;                       // where a walk starts in a parking
+      if (more) { world.add(more.group); hits.push(...more.hits); sides.push(...more.sides); lights += more.lights; }
       // furniture
       for (const it of doc.items) {
         if (api.isHidden && api.isHidden(it.id)) continue;
@@ -425,6 +432,7 @@
       }
       const here = api.currentFloor() || { z: 0 };
       stops = E ? E.solids(Object.assign({}, doc, { items: doc.items.filter((it) => !(api.isHidden && api.isHidden(it.id))) }), api.defOf, here.z) : [];
+      if (more) stops = stops.concat(more.stops);
       if (opts.solids) obstacles(doc, here);
       // one plane cuts everything that belongs to the home
       const seen = new Set();
@@ -462,6 +470,16 @@
       if (turn) { m.rotation.y = Math.PI / 2; m.position.set(px + inside * 0.012, h / 2, -at); } else m.position.set(at, h / 2, pz + inside * 0.012);
       m.receiveShadow = true; m.userData.pier = side;
       return m;
+    }
+    // The doorway of a private lift: a frame, two shut leaves and the light over them, on the side of the room.
+    function liftDoor(at, px, pz, turn, inside) {
+      const g = new THREE.Group(), steel = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.35, metalness: 0.6 });
+      for (const [x, y, w, h, d, c] of [[-0.52, 1.05, 1.02, 2.1, 0.04, 0xb9bec9], [0.52, 1.05, 1.02, 2.1, 0.04, 0xb9bec9], [-1.09, 1.12, 0.12, 2.24, 0.1, 0x6d7280], [1.09, 1.12, 0.12, 2.24, 0.1, 0x6d7280], [0, 2.17, 2.3, 0.14, 0.1, 0x6d7280], [0, 2.17, 0.3, 0.06, 0.12, 0xffc04d]]) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), steel(c)); m.position.set(x, y, 0); g.add(m);
+      }
+      if (turn) { g.rotation.y = Math.PI / 2; g.position.set(px + inside * 0.06, 0, -at); } else g.position.set(at, 0, pz + inside * 0.06);
+      g.userData.lift = true;
+      return g;
     }
     // The front door of the home, in the middle of the front wall: the game puts it there in a finished room.
     function entrance(list, z) {
@@ -579,9 +597,9 @@
       const none = state.opts.walls === 'none', o = state.orbit, cp = Math.cos(o.pitch);
       // without perspective the eye is as far as one likes in the same direction
       const far = camera === flat ? 500 : o.dist, eye = state.shot ? state.shot.eye : [o.tx + Math.cos(o.yaw) * cp * far, o.ty + Math.sin(o.yaw) * cp * far, o.tz + Math.sin(o.pitch) * far];
-      for (const s of sides) s.node.visible = !none && !E.seenFromOutside(eye, s.p, s.out);
+      for (const s of sides) reveal(s.node, !none && !E.seenFromOutside(eye, s.p, s.out));
       const gone = none ? null : E.between(eye, state.shot ? state.shot.look : [o.tx, o.ty, o.tz], api.getDoc().walls);
-      for (const [id, e] of partitions) for (const n of e.nodes) n.visible = e.picked || (!none && !gone.has(id));
+      for (const [id, e] of partitions) for (const n of e.nodes) reveal(n, !!e.picked || (!none && !gone.has(id)));
       hideHung(gone);
     }
     // What hangs on a wall goes with it: a picture alone in the air, seen from behind, tells nothing. What is selected stays.
@@ -593,7 +611,7 @@
         if (!e || !HUNG.test(e.sub) || Math.min(e.max[0] - e.min[0], e.max[1] - e.min[1]) > 0.3) continue;
         const b = P.footprint(e, it), off = gone && sides.some((s) => !s.node.visible && Math.abs((b.x - s.p[0]) * s.out[0] + (b.y - s.p[1]) * s.out[1]) < ON)
           || walls.some((w) => { const L = P.wallLength(w) || 1, ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, k = (b.x - w.x1) * ux + (b.y - w.y1) * uy; return k > 0 && k < L && Math.abs((b.y - w.y1) * ux - (b.x - w.x1) * uy) < ON; });
-        node.visible = !off || !!(api.isSelected && api.isSelected(it.id));
+        reveal(node, !off || !!(api.isSelected && api.isSelected(it.id)));
       }
     }
     // What stops a person who walks (orange plates on the floor, computed here and not by the game), the pieces outside
@@ -683,6 +701,7 @@
         // the walk begins just inside the entrance, looking where the view goes the furthest (at its middle when the entrance is elsewhere)
         const e = doc.entry || [0, 0], away = Math.hypot(z.x - e[0], z.y - e[1]), k = Math.min(0.8, away) / (away || 1), x = e[0] + (z.x - e[0]) * k, y = e[1] + (z.y - e[1]) * k;
         if (away > 1 && allowed(x, y, state.walk.z)) Object.assign(state.walk, { x, y, yaw: clearest(x, y, state.walk.z, Math.atan2(z.y - e[1], z.x - e[0])) });
+        if (begin && allowed(begin.x, begin.y, state.walk.z)) Object.assign(state.walk, { x: begin.x, y: begin.y, yaw: P.rad(begin.yaw + 90) }, begin.z === undefined ? null : { z: begin.z, eye: begin.z });
         free();
       }
     }
@@ -725,6 +744,7 @@
 
     function allowed(x, y, z) {
       const doc = api.getDoc();
+      if (doc.villa) return doc.zones.some((zn) => P.inside(zn, x, y, zn.zmin, 0));          // its own check says where one stands (climb)
       return doc.zones.length === 0 || doc.zones.some((zn) => P.inside(zn, x, y, z + 1, -0.25) || (zn.kind === 'exterior' && P.inside(zn, x, y, z + 1, 0)));
     }
 
@@ -735,15 +755,18 @@
     }
     // AT REST. A picture is drawn again when the eye moved or when something was changed (wake), and once a second otherwise,
     // for what nobody announced: a home one only looks at does not keep the graphics card at work.
+    // The shadow of the sun is every piece drawn a second time: turning the view does not change it, so it is drawn again only when
+    // something was changed (wake), when a wall comes or goes (put), and once a second.
     const REST = 1000, FEW = 3;
-    let due = FEW, drawn = -REST;
+    let due = FEW, drawn = -REST, shade = true, shaded = -REST;
     const eyeWas = new Float64Array(32);
-    function wake() { due = FEW; }
+    function wake() { due = FEW; shade = true; }
+    function reveal(node, on) { if (node.visible !== on) { node.visible = on; shade = true; } }
     function resting(now, seen) {
       const a = seen.matrixWorld.elements, b = seen.projectionMatrix.elements;
       let moved = false;
       for (let i = 0; i < 16; i++) { if (eyeWas[i] !== a[i] || eyeWas[i + 16] !== b[i]) moved = true; eyeWas[i] = a[i]; eyeWas[i + 16] = b[i]; }
-      if (moved) wake();
+      if (moved) due = FEW;
       if (due <= 0 && now - drawn < REST && now >= drawn) return true;
       if (due > 0) due--;
       drawn = now;
@@ -763,13 +786,16 @@
         if (f || s) {
           const speed = (k.has('ShiftLeft') || k.has('ShiftRight') ? 4.5 : 2.2) * dt;
           const dx = (Math.cos(w.yaw) * f + Math.sin(w.yaw) * s) * speed, dy = (Math.sin(w.yaw) * f - Math.cos(w.yaw) * s) * speed;
-          const step = (x, y) => allowed(x, y, w.z) && (!state.opts.stop || !E || E.canStep(stops, w.x, w.y, x, y, BODY));
+          const climb = api.climb ? api.climb() : null;             // a villa: over the stairs, floor after floor
+          const step = climb ? (x, y) => { const z = climb(x, y, w.z); if (z !== null) w.z = z; return z !== null; } : (x, y) => allowed(x, y, w.z) && (!state.opts.stop || !E || E.canStep(stops, w.x, w.y, x, y, BODY));
           if (step(w.x + dx, w.y)) w.x += dx;
           if (step(w.x, w.y + dy)) w.y += dy;
         }
-        camera.position.set(w.x, w.z + EYE, -w.y);
+        // from step to step the eye rises softly
+        if (w.eye === undefined || Math.abs(w.eye - w.z) > 1.2 || api.still) w.eye = w.z; else w.eye += (w.z - w.eye) * Math.min(1, dt * 10);
+        camera.position.set(w.x, w.eye + EYE, -w.y);
         const cp = Math.cos(w.pitch);
-        camera.lookAt(w.x + Math.cos(w.yaw) * cp, w.z + EYE + Math.sin(w.pitch), -(w.y + Math.sin(w.yaw) * cp));
+        camera.lookAt(w.x + Math.cos(w.yaw) * cp, w.eye + EYE + Math.sin(w.pitch), -(w.y + Math.sin(w.yaw) * cp));
       } else {
         const o = state.orbit;
         if (state.goal) {
@@ -792,6 +818,7 @@
       if (fill.intensity) { fill.position.copy(seen.position); seen.getWorldDirection(fill.target.position).add(seen.position); fill.target.updateMatrixWorld(); }
       placeGizmo();
       nameTags();
+      if (shade || now - shaded >= REST || now < shaded) { renderer.shadowMap.needsUpdate = true; shade = false; shaded = now; }
       renderer.render(scene, seen);
     }
 
@@ -826,7 +853,7 @@
       if (d.still && !cancelled && api.clicked) {
         const at = under(e);
         if (at.swing && !e.shiftKey) doors(at.swing);
-        api.clicked(Object.assign({ item: at.item === undefined ? null : at.item, wall: at.wall === undefined ? null : at.wall, add: e.shiftKey, one: e.ctrlKey || e.metaKey }, at.door === undefined ? {} : { door: at.door }));
+        api.clicked(Object.assign({ item: at.item === undefined ? null : at.item, wall: at.wall === undefined ? null : at.wall, add: e.shiftKey, one: e.ctrlKey || e.metaKey }, at.door === undefined ? {} : { door: at.door }, at.part === undefined ? {} : { part: at.part }));
       }
     };
     canvas.addEventListener('pointerup', (e) => drop(e, false));

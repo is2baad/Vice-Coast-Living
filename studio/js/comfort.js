@@ -31,16 +31,18 @@
   ];
 
   // ---- the hint of the moment ----------------------------------------------------------------------------------------
-  // s: { mode, tool, count, locked, wall, window, items }
+  // s: { mode, tool, count, locked, wall, window, lift, items }
   function hintFor(s) {
     if (s.mode === 'walk') return s.count ? 'A piece is chosen: K locks it, H hides it, Del deletes it, Esc lets go' : 'WASD or arrows to walk, drag to look, click a piece to choose it';
     if (s.count && s.locked === s.count) return (s.count === 1 ? 'This piece is' : 'These pieces are') + ' locked: K unlocks';
     if (s.mode === 'air') return s.count ? 'Pull an arrow to move, the ring to turn; Shift+F brings it in view' : 'Drag to turn, wheel to zoom, click a piece to choose it';
     if (s.window) return 'Drag the window along its wall, or to another one; Del removes it';
+    if (s.lift) return 'Drag the lift along its wall, or to another one; Del removes it';
     if (s.wall) return 'Drag the partition to move it, an end to stretch it; its length can be typed on the right';
     if (s.tool === 'build') return 'Press and drag to draw a partition; V goes back to choosing';
     if (s.tool === 'window') return 'Click on an outer wall to put a window there; V goes back to choosing';
     if (s.tool === 'measure') return 'Press and drag between two points to measure';
+    if (s.tool === 'lift') return 'Click on an outer wall: the Private Lift will open there';
     if (s.tool === 'entry') return 'Click where one comes in';
     if (s.count > 1) return 'X mirrors, Ctrl+G groups, A turns them together; "Same gaps" spreads them';
     if (s.count === 1) return 'Ctrl+arrow puts a copy right beside, A types an angle, W goes against the wall';

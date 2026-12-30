@@ -1,6 +1,6 @@
 # Roadmap
 
-Wishes, without dates or promises. This is a hobby project, and what players report can change the order. Nothing below is in 0.1.3.
+Wishes, without dates or promises. This is a hobby project, and what players report can change the order. Nothing below is in 0.2.0.
 
 ## Next: repairs
 
@@ -15,12 +15,14 @@ Wishes, without dates or promises. This is a hobby project, and what players rep
 
 ## In development
 
-These exist in development builds. They are not finished, and they were tried by the author only.
+These exist in development builds, tried by the author only.
 
-- **Garages**: buy the driveway of a furnished home you own, leave a car there and find it again after a restart, with its colours, rims, plate and fuel. In these builds, three homes have one.
+- **Build and live outdoors** (0.3.0): bigger houses, building plots where you start from nothing, apartments with two floors, and pools. A first pool where your character swims works in a development build: it is not the game's own swimming, and there is no diving.
+- **Garages and villas, what is left to see in the game**: more than 106 cars, real cars of other mods, changing character with a car in a parking, good ground for the two villas of the trial mode.
+- **Grab & Pay** (0.4.0): walk into a store, look at the shelves, take what you want and pay at the counter.
 - **Live Editing**: change a home in the Studio and see it change in the running game.
 - **VCL Runtime**: a dedicated runtime, for greater control over storage, better use of resources, a closer link with the Studio and more ambitious gameplay. It is derived from VISE by letilav0,
-  under its MIT licence and with its credits. VCL 0.1.3 runs on VISE itself.
+  under its MIT licence and with its credits. VCL 0.2.0 runs on VISE itself.
 - **A harder economy**: homes and works cost more, and a difficulty level no longer changes a price.
 
 ## Experimental
@@ -30,7 +32,6 @@ These exist in development builds. They are not finished, and they were tried by
 
 ## Planned
 
-- **Grab & Pay**, the next big thing after the garages: walk into a store, look at the shelves, take what you want and pay at the counter. Not started yet.
 - **Community creations**: a place to find and share homes. Today a `.vcl` file can already be exchanged.
 - **Immersion**: more furniture to use, everyday activities, better gestures, smoother ways in and out.
 - **VCL Desktop improvements**: a signed application.
@@ -42,8 +43,14 @@ These exist in development builds. They are not finished, and they were tried by
 ## Later, if it proves possible
 
 - More than one home standing at a time.
-- A second level in the game. The Studio only previews it today.
+- A Private Lift in a villa, a driveway let with its home, the car of your tenant on the place you let.
 - More languages.
+
+## Looked at, and not possible for now
+
+- **Window tint**: nothing we tried changes the windows of a car.
+- **Real water in a pool**: the game does not let a mod add any. The pools of the villas are ornamental.
+- **The exact dents of a kept car**: its damage is remembered, their shape is not.
 
 ## Not planned
 

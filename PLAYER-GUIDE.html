@@ -23,21 +23,23 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <header><div>
 <h1>Vice Coast <span>Living</span></h1>
 <p><b>The player's guide</b></p>
-<p>Buy, design, furnish, rent out, repair: everything you can do, in plain words.</p>
-<p><small>Version 0.1.3 • GTA VI on PC, story mode only</small></p>
+<p>Buy, park, design, furnish, rent out, repair: everything you can do, in plain words.</p>
+<p><small>Version 0.2.0 • GTA VI on PC, story mode only</small></p>
 <nav aria-label="Pages">
 <a href="#p1">In one minute</a>
 <a href="#p2">Install it</a>
 <a href="#p3">The keys to remember</a>
 <a href="#p4">Your first home</a>
-<a href="#p5">Furnish and decorate</a>
-<a href="#p6">Create your own home</a>
-<a href="#p7">Design in VCL Studio</a>
-<a href="#p8">Send your plan to the game</a>
-<a href="#p9">Rent out and earn money</a>
-<a href="#p10">Breakdowns, works and disputes</a>
-<a href="#p11">Lose nothing</a>
-<a href="#p12">A problem?</a>
+<a href="#p5">Park and keep your cars</a>
+<a href="#p6">Furnish and decorate</a>
+<a href="#p7">Create your own home</a>
+<a href="#p8">Design in VCL Studio</a>
+<a href="#p9">Send your plan to the game</a>
+<a href="#p10">A villa</a>
+<a href="#p11">Rent out and earn money</a>
+<a href="#p12">Breakdowns, works and disputes</a>
+<a href="#p13">Lose nothing</a>
+<a href="#p14">A problem?</a>
 </nav>
 </div></header>
 <main>
@@ -48,6 +50,7 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <li><b>Find</b> a home: twelve are sold already furnished, or create your own behind a door of the city.</li>
 <li><b>Make it yours</b>: furniture, walls, floor, light, windows.</li>
 <li><b>Live in it</b>: sofa, bed, TV, fridge, blinds, lights.</li>
+<li><b>Park your cars</b>: your home has its own place, and the car stays there.</li>
 <li><b>Rent it out</b>: a tenant moves in and pays you.</li>
 <li><b>Look after it</b>: when something breaks, repair it yourself or pay a contractor.</li>
 </ol>
@@ -58,27 +61,30 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <h2><i>2</i>Install it</h2>
 <div class="tip warn"><b>First of all:</b> make a copy of your story mode saves. A mod can damage a save.</div>
 <ol>
-<li>Install <b>VISE</b> (version 0.9.7 or later). It is the free program that lets mods run in the game. Start the game once, then close it.</li>
+<li>Install <b>VISE</b>, version <b>1.0 or later</b> (with an older one, from 0.9.7, everything works except the garages). It is the free program that lets mods run in the game. Start the game once, then close it.</li>
 <li>Download VCL, right-click the archive, then <b>Extract All</b>. Keep that folder: the Studio is inside.</li>
 <li>Open the <kbd>install</kbd> folder. Drag <b>the folder of your game</b> onto the file <kbd>Install-VCL.cmd</kbd>.</li>
 <li>Start the game in story mode, load your save, wait for your character, then press <kbd>M</kbd>.</li>
 </ol>
 <p>If the app opens, you are done.</p>
+<div class="tip"><b>Easier:</b> the program <b>VCL Desktop</b> (<kbd>VCL-Setup.exe</kbd>) does steps 2 and 3 for you, with buttons.</div>
 <h3>The other files in the “install” folder</h3>
 <table>
 <tr><td>Check-VCL</td><td>Checks that everything is in order. Changes nothing.</td></tr>
 <tr><td>Restore-VCL</td><td>Puts the previous version back after an update.</td></tr>
+<tr><td>Backup-Garage</td><td>Copies what your cars look like.</td></tr>
+<tr><td>Restore-Garage</td><td>Gives their look back to cars that lost it.</td></tr>
 <tr><td>Uninstall-VCL</td><td>Removes VCL cleanly.</td></tr>
 </table>
 <p>They all work the same way: game closed, drag the game folder onto them.</p>
-<div class="tip"><b>To update:</b> run the new <kbd>Install-VCL.cmd</kbd> over the old version. Your homes stay.</div>
+<div class="tip"><b>To update:</b> copy your saves, then run the new <kbd>Install-VCL.cmd</kbd> over the old version. In VCL Desktop: <b>Updates</b> &gt; <b>Check now</b> &gt; <b>Update</b>. Your homes stay.</div>
 </section>
 <section id="p3">
 <h2><i>3</i>The keys to remember</h2>
 <div class="keys">
 <div><kbd class="big">M</kbd><span>Opens <b>the VCL app</b>, on a tablet. This is your control centre.</span></div>
 <div><kbd class="big">O</kbd><span>Opens <b>the side menu</b>, with the same pages. The easiest one for furnishing.</span></div>
-<div><kbd class="big">E</kbd><span><b>Act</b>: go in, go out, sit, switch on, repair. Look at the line on the screen.</span></div>
+<div><kbd class="big">E</kbd><span><b>Act</b>: go in, go out, park, call the lift, sit, switch on, repair. Look at the line on the screen.</span></div>
 <div><kbd class="big">G</kbd><span>The <b>second choice</b> of that line: another channel, another colour, the lock of an inner door…</span></div>
 <div><kbd class="big">⌫</kbd><span><b>Backspace</b>: goes back, or stops a job.</span></div>
 </div>
@@ -105,12 +111,48 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 </ol>
 <div class="tip warn"><b>Remember to save your game,</b> as usual. Your homes are stored in it.</div>
 <h3>Not enough money?</h3>
-<p>Nothing is taken, and VCL tells you how much is missing. BuckMe also has a ceiling: a home that costs more than that cannot be bought.</p>
+<p>Nothing is taken, and VCL tells you how much is missing. BuckMe also has a ceiling, 2,000,000 $. A home that costs more is <b>paid in parts</b>: <b>Make a payment</b> on its page, as many times as you need. It is yours with the last one.</p>
 <h3>Selling</h3>
-<p>On the page of the home. You get back about <b>80 % of what you paid</b>, less if it is worn. The furniture goes with it.</p>
+<p>On the page of the home. You get back about <b>80 % of what you paid</b>, less if it is worn. The furniture goes with it. If BuckMe is full, the rest waits for you at the top of the VCL menu: <b>collect</b> it later.</p>
 </section>
 <section id="p5">
-<h2><i>5</i>Furnish and decorate</h2>
+<h2><i>5</i>Park and keep your cars</h2>
+<p>Each of the twelve furnished homes comes with <b>a parking place</b>, two in Bayside Tower Residence and Ocean Drive Penthouse. It is under the building, or in the garage of the house.</p>
+<h3>Park for the first time</h3>
+<ol>
+<li><kbd>M</kbd> &gt; <b>My Garages &amp; Parking</b> &gt; your garage &gt; <b>Locate Garage</b>. The GPS shows the entrance.</li>
+<li>Drive there, stop, and press <kbd>E</kbd>. You are inside, at the wheel.</li>
+<li>“Your place: 1” shows the way. Stop on your place.</li>
+<li>Press <kbd>E</kbd>: “Keep this car here”.</li>
+<li><b>Save your game.</b> The car will be there next time, with its paint, its parts and its damage.</li>
+</ol>
+<h3>Go home, go out</h3>
+<ul>
+<li><b>On foot to your home</b>: walk to the lift, press <kbd>E</kbd>, choose the floor. It stops at a lobby: walk to your own door. In the garage of a house, there is a door in place of the lift.</li>
+<li><b>With a car</b>: drive to the gate. It opens, and <kbd>E</kbd> takes you to the street.</li>
+<li><b>On foot to the street</b>: walk up to the gate, then <kbd>E</kbd>.</li>
+</ul>
+<h3>What you can do with a car</h3>
+<p>On its page, in <b>My Garages &amp; Parking</b>:</p>
+<table>
+<tr><td>Bring it to the gate</td><td>It waits for you, ready to leave.</td></tr>
+<tr><td>Change its place</td><td>Another place, or two cars that swap.</td></tr>
+<tr><td>Transfer</td><td>To another garage of yours.</td></tr>
+<tr><td>Rename Car</td><td>Ten names to choose from.</td></tr>
+<tr><td>Let it go</td><td>The garage no longer keeps it.</td></tr>
+</table>
+<h3>Repair, paint, change the rims</h3>
+<ol>
+<li>On the page of your garage, <b>Purchase Upgrade</b>: a Repair Station, a Paint Station or Customization. You pay once.</li>
+<li>On the page of the car, choose <b>Repair</b>, <b>Paint</b> or <b>Rims</b>. Then go to the car and press <kbd>E</kbd>.</li>
+<li>Try colours and rims for free. <b>Keep it</b> costs 1,500 $. <b>Put it back</b> costs nothing.</li>
+<li>Follow the moves shown on the screen.</li>
+</ol>
+<div class="tip"><b>How many cars?</b> About 20 to 25 the first evening. Save and start the game again: there is room for more each time, up to about 145. VCL tells you when it is full, before it takes the car.</div>
+<div class="tip warn"><b>Cars from other mods</b> were never tried in the game. VCL tells you what may be missing and lets you choose. Do not keep the same car in another garage mod: it could appear twice.</div>
+</section>
+<section id="p6">
+<h2><i>6</i>Furnish and decorate</h2>
 <p>Go inside, then <kbd>O</kbd> &gt; <b>Furnishing</b>.</p>
 <h3>Add a piece: Catalog</h3>
 <ul>
@@ -128,8 +170,8 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <p>On the page of the home: <b>Materials and light</b>. The price is shown first.</p>
 <div class="tip"><b>Tip:</b> start with the large pieces (bed, sofa, table, kitchen), then rugs and lamps, and leave the small objects for last.</div>
 </section>
-<section id="p6">
-<h2><i>6</i>Create your own home</h2>
+<section id="p7">
+<h2><i>7</i>Create your own home</h2>
 <p>You can create a home <b>behind a real door of the city</b>, or on flat open ground.</p>
 <ol>
 <li>Find a door. <kbd>O</kbd> &gt; <b>Buildings</b> lists addresses by district and sets the GPS.</li>
@@ -141,8 +183,8 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <div class="tip"><b>This is normal:</b> the screen may fade for a moment when you go through the door, and a home with windows stands high up, above the roofs.</div>
 <p>The addresses were found by computation and most were never visited. If the door does not exist, take another one.</p>
 </section>
-<section id="p7">
-<h2><i>7</i>Design in VCL Studio</h2>
+<section id="p8">
+<h2><i>8</i>Design in VCL Studio</h2>
 <p>The Studio opens in your browser, <b>without starting the game</b>. In the VCL folder, open <kbd>studio</kbd>, then double-click <kbd>Start-VCL-Studio.cmd</kbd>.</p>
 <figure><img src="docs/images/studio-plan.png" alt="The plan of an apartment in VCL Studio, seen from above"><figcaption>The plan from above: drag furniture in from the catalogue.</figcaption></figure>
 <ul>
@@ -154,8 +196,8 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <figure><img src="docs/images/studio-3d.png" alt="The same Studio in 3D"><figcaption>3D view</figcaption></figure>
 <div class="tip"><b>It is normal</b> for the furniture to look simple: the Studio shows its real size, not its real look. In the game you get the real pieces.</div>
 </section>
-<section id="p8">
-<h2><i>8</i>Send your plan to the game</h2>
+<section id="p9">
+<h2><i>9</i>Send your plan to the game</h2>
 <div class="tip"><b>Only once:</b> to link the Studio with the game, install <b>Python</b>, a free program (python.org). Without it the Studio works, but on its own.</div>
 <ol>
 <li>In the game, <b>go into your home once</b>, save, then <b>close the game</b>.</li>
@@ -168,8 +210,27 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <h3>Share an apartment</h3>
 <p><b>Share as .vcl</b> makes a small file to send to anyone. It holds your plan only, nothing about your computer. To open somebody else's: Project &gt; <b>Open a file</b>.</p>
 </section>
-<section id="p9">
-<h2><i>9</i>Rent out and earn money</h2>
+<section id="p10">
+<h2><i>10</i>A villa</h2>
+<p>A villa is a real house, with several floors, a garden and a garage. You walk in from the street. <b>Leaf Links Coastal Villa</b> is for sale at 4,250,000 $.</p>
+<ol>
+<li>Open its page in <kbd>M</kbd> or <kbd>O</kbd>, then <b>Set GPS</b>. You can visit before you buy.</li>
+<li><b>Make a payment</b>, in as many parts as you need. Before the last one you can cancel and get everything back.</li>
+<li>Your cars go in its garage, as in any other.</li>
+</ol>
+<h3>Change it</h3>
+<ol>
+<li>In the Studio: Project &gt; <b>New villa</b> &gt; <b>Start from this villa</b>. Change the walls, the floors, the garden.</li>
+<li>Close the game, then <b>Send to the game</b>.</li>
+<li>In the game, on the page of your villa: <b>Building works</b>. Read the price, then <b>Order the works</b>.</li>
+<li>Walk away: the works begin when you leave.</li>
+</ol>
+<p>If a plan would take away the floor of your furniture or the place of your car, VCL refuses it and you pay nothing. What the works take down is not paid back.</p>
+<div class="tip"><b>The pool is there to look at.</b> You cannot swim in it.</div>
+<div class="tip warn"><b>New, and not yet tried in the game:</b> changing a villa. Copy your saves before you do it.</div>
+</section>
+<section id="p11">
+<h2><i>11</i>Rent out and earn money</h2>
 <ol>
 <li>Put <b>a bed</b> in the home: it is required.</li>
 <li>On its page, choose <b>Put up for rent</b>. The rent is shown before you confirm.</li>
@@ -179,12 +240,13 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <p>The rent reaches <b>BuckMe by itself</b>, every 20 minutes of play: about 1 % of the price you paid. Works raise it, a worn home lowers it. Nothing happens while the game is closed.</p>
 <ul>
 <li>You cannot sell or refurnish a rented home.</li>
+<li>You can let it <b>with a parking place</b>: the rent is 6 % higher, and you do not park there until the lease ends.</li>
 <li>To go in: <b>Tenants</b> &gt; your tenant &gt; <b>Ask to come over</b>.</li>
 <li>To get it back: <b>End the lease</b>.</li>
 </ul>
 </section>
-<section id="p10">
-<h2><i>10</i>Breakdowns, works and disputes</h2>
+<section id="p12">
+<h2><i>12</i>Breakdowns, works and disputes</h2>
 <p>A tap leaks, something breaks: a message arrives in the <b>Inbox</b>. You choose:</p>
 <ul>
 <li><b>Send a contractor</b>: costs more, repaired in a few minutes.</li>
@@ -196,28 +258,31 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <p>A tenant may ask for a colour or a piece of furniture. Agree, negotiate the rent, or refuse. Ignore them too long and they get angry: they write, warn you, come to see you and, at the worst, it ends in a fight. You are always warned first.</p>
 <div class="tip"><b>Want peace and quiet?</b> <kbd>M</kbd> &gt; <b>Settings</b>: choose the difficulty, or switch off only the breakdowns (<b>Incidents</b>) or the fights (<b>Hostile events</b>).</div>
 </section>
-<section id="p11">
-<h2><i>11</i>Lose nothing</h2>
-<p>Your homes are <b>inside your game save</b>. The ones you created behind a door also need a small file, <kbd>vcl.json</kbd>.</p>
+<section id="p13">
+<h2><i>13</i>Lose nothing</h2>
+<p>Your homes and your cars are <b>inside your game save</b>. The homes you created behind a door also need a small file, <kbd>vcl.json</kbd>. What your cars look like is also in six small files, <kbd>vcl_garage_shelf_1.json</kbd> to <kbd>6</kbd>.</p>
 <h3>Make a copy</h3>
 <ol>
 <li>Save in the game, then close it.</li>
 <li>Copy the folder of your story mode saves.</li>
-<li>Copy <kbd>vcl.json</kbd> too. It is in the game folder, in <kbd>scripts</kbd>, then <kbd>.data</kbd>.</li>
+<li>Copy the folder <kbd>.data</kbd> too. It is in the game folder, in <kbd>scripts</kbd>. All these small files are in it.</li>
 <li>Keep the two together, with the date.</li>
 </ol>
 <p>To go back, restore <b>both copies from the same day</b>.</p>
-<div class="tip warn"><b>Careful:</b> if you remove VCL and then save your game, your homes may be gone from that save for good. Sell them first if you want the money back.</div>
+<div class="tip warn"><b>Careful:</b> if you remove VCL and then save your game, your homes and the cars in your garages may be gone from that save for good. The same goes for a car you did not keep, or a save that gets damaged: only a copy brings them back. Sell your homes first if you want the money back.</div>
+<h3>A car came back plain?</h3>
+<p>Its files are missing. Close the game, then drag the game folder onto <kbd>Restore-Garage.cmd</kbd>, in <kbd>install</kbd>: it looks in your copies and gives the car its look back.</p>
 <h3>Limits</h3>
 <ul>
-<li>400 pieces of furniture at most in one home.</li>
+<li>A home shows <b>266 objects</b> at most, its walls and doors counted. <b>Furnishing</b> shows the number.</li>
+<li>About 145 cars at most, in all your garages together.</li>
 <li>About 900 to 1,500 pieces in all your homes together. <b>Furnishing</b> shows the room left.</li>
 <li>24 homes created or bought furnished at most, a little fewer when all are rented.</li>
 </ul>
 <p>When it is full, VCL tells you <b>before</b> taking your money.</p>
 </section>
-<section id="p12">
-<h2><i>12</i>A problem?</h2>
+<section id="p14">
+<h2><i>14</i>A problem?</h2>
 <table>
 <tr><td>Nothing opens with M</td><td>Try <kbd>O</kbd>. You must be in story mode, on foot, with a save loaded. Otherwise run <b>Check-VCL</b>.</td></tr>
 <tr><td>E does nothing at the door</td><td>Step back, then return on foot. If the home is rented, ask to come over first.</td></tr>
@@ -225,6 +290,10 @@ table{width:100%;border-collapse:collapse}td{padding:10px 8px;border-bottom:1px 
 <tr><td>The floor or the home does not load</td><td>Use the door again. If VCL says to restart the game, do so.</td></tr>
 <tr><td>After a long session, doors no longer answer</td><td>Save and start the game again.</td></tr>
 <tr><td>A home is gone</td><td>Load a save made <b>after</b> you bought it.</td></tr>
+<tr><td>“Garages need VISE 1.0 or newer.”</td><td>Update VISE. Everything else works without it.</td></tr>
+<tr><td>“No room for one more car yet.”</td><td>Save, close the game, start it again.</td></tr>
+<tr><td>“Lose the police first.”</td><td>You cannot go into a parking while you are wanted. You can always leave.</td></tr>
+<tr><td>The door of my villa stays shut</td><td>A car stands where a wall must be. Move it.</td></tr>
 <tr><td>My plan does not show</td><td>Go into <b>that</b> home, then <kbd>O</kbd> &gt; Furnishing &gt; VCL Studio &gt; Import.</td></tr>
 <tr><td>The Studio says “The game is running”</td><td>Close the game to send a plan.</td></tr>
 <tr><td>A payment “to verify”</td><td>The game stopped during a payment. Look in BuckMe, then answer VCL. Nothing is paid twice without your say.</td></tr>

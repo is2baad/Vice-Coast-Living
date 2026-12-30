@@ -66,7 +66,7 @@ public static class SelfUpdate
             if (File.ReadLines(Path.Combine(root, "payload", "mod", "VERSION")).First().Trim() != version) throw new InstallException("The archive holds another version than the one announced. Nothing was changed.");
             return root;
         }
-        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or InvalidOperationException) { throw new InstallException("The new version could not be unpacked: " + e.Message + " Nothing was changed."); }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or InvalidOperationException) { throw new InstallException("The new version could not be unpacked: " + Files.Why(e) + " Nothing was changed."); }
     }
 
     static List<string> Wrong(string folder, Dictionary<string, string> list) => [.. list.Where(x => Path.Combine(folder, x.Key) is var f && (!File.Exists(f) || Files.Hash(f) != x.Value)).Select(x => x.Key)];
@@ -105,7 +105,7 @@ public static class SelfUpdate
             var lost = 0;
             foreach (var n in came) try { Files.Remove(At(to, n)); Files.Remove(At(to, n) + ".vcl-new"); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
             foreach (var n in gone.OrderBy(n => n.Equals(Exe, StringComparison.OrdinalIgnoreCase))) try { Directory.CreateDirectory(Path.GetDirectoryName(At(to, n))!); File.Move(At(aside, n), At(to, n), true); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { lost++; }
-            throw new InstallException(lost == 0 ? "The new version could not take its place: " + e.Message + " Your version was put back." : $"The new version could not take its place: {e.Message} {lost} files of your version are still in {aside}.", lost > 0);
+            throw new InstallException(lost == 0 ? "The new version could not take its place: " + Files.Why(e) + " Your version was put back." : $"The new version could not take its place: {Files.Why(e)} {lost} files of your version are still in the folder \"Updates\\{Path.GetFileName(aside)}\" of the data of VCL Desktop. Unpack VCL-Desktop-Portable.zip again over the folder of VCL.", lost > 0);
         }
         // folders that only the old version had
         foreach (var d in old.Keys.Select(n => Path.GetDirectoryName(At(to, n))!).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(d => d.Length))

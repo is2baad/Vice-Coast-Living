@@ -71,6 +71,7 @@ function Runtime.new(opts)
     self.log = opts.log or function() end
     self.tag = opts.tag or "VCL|INT"
     self.lift = opts.lift or function() return 0 end
+    self.may = opts.may      -- may(id) (optional): false while something has to be loaded before the items of this property are asked for
     self.clock, self.step_in, self.scan_in = 0, 0, 0
     self.active = {}         -- [id] = { version, ents = { [uid] = ent }, order = { uid, ... } }
     self.tracked = {}        -- [handle] = true for every object we hold
@@ -83,10 +84,12 @@ function Runtime.new(opts)
     self.stats = { asked = 0, live = 0, adopted = 0, failed = 0, deleted = 0, late = 0, slow = 0 }
     -- Requests the last run left open (script stopped while objects were on their way): an object arriving at
     -- one of those spots is ours and nobody wants it any more, unless an item adopts it first.
-    self.prefs = opts.prefs
+    self.prefs, self.settle = opts.prefs, 0
     if self.prefs then
         local ok, list = pcall(self.prefs.get, "orphans")
         if ok and type(list) == "table" then
+            -- (what the script before this one took away as it stopped is still there for a moment)
+            if type(list[#list]) == "table" and list[#list].gone then self.settle = Claims.AFTER end
             for i = 1, math.min(#list, Runtime.ORPHANS) do
                 local o = list[i]
                 if type(o) == "table" and type(o.m) == "string" and type(o.x) == "number" and type(o.y) == "number"
@@ -213,7 +216,7 @@ local function wanted(self, model, x, y, z)
     for _, p in pairs(self.active) do
         for _, o in pairs(p.ents) do
             if o.model == model and o.state ~= "live" and o.state ~= "gone" and o.state ~= "invalid" and o.state ~= "rest"
-                and math.abs((o.ask and o.ask.ax or o.x) - x) < 2 * Runtime.FIND and math.abs((o.ask and o.ask.ay or o.y) - y) < 2 * Runtime.FIND
+                and o.state ~= "kept" and math.abs((o.ask and o.ask.ax or o.x) - x) < 2 * Runtime.FIND and math.abs((o.ask and o.ask.ay or o.y) - y) < 2 * Runtime.FIND
                 and math.abs((o.ask and o.ask.az or o.z) - z) < 2 * Runtime.FIND then
                 return true
             end
@@ -294,6 +297,7 @@ local function drop(self, e)
         self.claims:free(e.handle, self)
         if call(self, "exists", e.handle) and not stranger(self, e) then
             call(self, "delete", e.handle)
+            self.claims:leave(e.handle, e.model, e.x, e.y, e.z)
             self.stats.deleted = self.stats.deleted + 1
         end
         e.handle = nil
@@ -468,7 +472,8 @@ local function scan(self, x, y, z)
         end
     end
     for id in pairs(want) do
-        if not self.active[id] then
+        if not self.active[id] and self.may and not self.may(id) then self.scan_in = 0          -- (asked again at the next step)
+        elseif not self.active[id] then
             self.active[id] = { version = -1, ents = {}, order = {}, born = self.clock, todo = self.rest[id] ~= nil }
             self.log(self.tag .. "|LOAD_NEAR|" .. id .. "|items=" .. self.interiors:count(id))
         end
@@ -505,13 +510,73 @@ local function rest(self, id, p)
     p.todo = again
 end
 
+-- self.most(id) (optional, set by the entry script): how many objects of this property may stand for now, or nil for all of them (the
+-- game has a fixed store of objects: vcl_lobby). Over it, those farthest from the player leave the world, as when he goes away ; they
+-- come back when there is room. Returns how many more may be asked for.
+function Runtime:stands(id)
+    local n, p = 0, self.active[id]
+    for _, e in pairs(p and p.ents or {}) do if e.handle or e.state == "asked" then n = n + 1 end end
+    return n
+end
+local function thin(self, p, most)
+    local n, live = 0, {}
+    for i = 1, #p.order do
+        local e = p.ents[p.order[i]]
+        if e and e.handle or e and e.state == "asked" then
+            n = n + 1
+            -- (one that was found standing is left alone, as in rest)
+            if e.state == "live" and not e.preview and not e.adopted then live[#live + 1] = e end
+        end
+    end
+    if n <= most then return most - n end
+    local x, y = call(self, "player")
+    if x then table.sort(live, function(a, b) return (a.x - x) ^ 2 + (a.y - y) ^ 2 > (b.x - x) ^ 2 + (b.y - y) ^ 2 end) end
+    for i = 1, math.min(n - most, #live) do
+        local e = live[i]
+        if self.lit == e then self.lit = nil end
+        drop(self, e)
+        e.state, e.tries = "want", 0
+    end
+    return 0
+end
+
+-- self.cap(id) (optional, set by the entry script): how many items of this property may stand at all (vcl_home_full), or nil: not known
+-- now, nothing more is asked for. The first ones, in the order of the list ; the others keep their place in the save and wait ("kept").
+Runtime.HOLD_STEP = 30
+local function hold_back(self, p, most)
+    local n, left = 0, Runtime.HOLD_STEP
+    p.kept = 0
+    for i = 1, #p.order do
+        local e = p.ents[p.order[i]]
+        if e and e.state ~= "invalid" then
+            n = n + 1
+            if n > most then
+                p.kept = p.kept + 1
+                if e.state ~= "kept" and not e.preview and left > 0 then
+                    if e.handle or e.state == "asked" then left = left - 1 drop(self, e) end
+                    if self.lit == e then self.lit = nil end
+                    e.state, e.slow, e.adopted = "kept", nil, nil
+                end
+            elseif e.state == "kept" then
+                e.state, e.looked, e.tries = "want", false, 0
+            end
+        end
+    end
+end
+-- How many of its items are held back, and whether this one is.
+function Runtime:kept(id, uid)
+    local p = self.active[id]
+    if uid ~= nil then return p ~= nil and p.ents[uid] ~= nil and p.ents[uid].state == "kept" end
+    return p and p.kept or 0
+end
+
 local function work(self)
     local waiting = pending(self)
     local budget, looks = Runtime.PER_STEP, Runtime.LOOKS
     local pv = self.preview
     if pv and not pv.uid then
         if pv.state == "asked" then wait_for(self, pv)
-        elseif pv.state == "want" and waiting < Runtime.MAX_PENDING then
+        elseif pv.state == "want" and waiting < Runtime.MAX_PENDING and (not self.claims.room or self.claims.room() > 0) then
             -- Never adopt for a preview: an object already standing there is not ours to take (and to delete
             -- on cancel).
             pv.looked = true
@@ -521,6 +586,14 @@ local function work(self)
     for id, p in pairs(self.active) do
         if p.version ~= self.interiors:version(id) then reconcile(self, id, p) end
         if p.todo then rest(self, id, p) end
+        local cap = self.cap and self.cap(id)
+        if cap then hold_back(self, p, cap) end
+        local most = self.most and self.most(id)
+        local free = most and thin(self, p, most) or math.huge
+        if self.cap and not cap then free = 0 end
+        if budget > 0 and self.claims.room then free = math.min(free, self.claims.room()) end
+        -- (nothing comes before what stood until now is gone: an import, another home)
+        if budget > 0 and p.loading ~= false and (self.clock < self.settle or not self.claims:clear(self.world)) then free = 0 end
         local loading = false
         -- A few standing objects are checked each step: the game may have removed them (a story save loaded,
         -- the area streamed out). A lost one is asked for again; its old handle is never used again.
@@ -544,11 +617,11 @@ local function work(self)
                     if e.state == "asked" and not e.slow then loading = true end
                 elseif e.state == "want" or (e.state == "failed" and e.tries < Runtime.MAX_TRIES and self.clock >= e.retry_at) then
                     if not e.looked then
-                        if looks > 0 then
+                        if looks > 0 and self.clock >= self.settle then     -- (nor is one on its way out taken over)
                             looks = looks - adopt(self, e)
                         end
-                    elseif budget > 0 and waiting < Runtime.MAX_PENDING then
-                        budget = budget - 1
+                    elseif budget > 0 and free > 0 and waiting < Runtime.MAX_PENDING then
+                        budget, free = budget - 1, free - 1
                         if ask(self, e) then waiting = waiting + 1 end
                     end
                     if e.state == "want" or e.state == "asked" then loading = true end
@@ -571,6 +644,7 @@ local function work(self)
         end
         if h then
             call(self, "delete", h)
+            self.claims:leave(h, w.model, w.x, w.y, w.z)
             self.stats.late = self.stats.late + 1
             table.remove(self.watch, i) self.claims:done(w)
         elseif self.clock > w.until_ then
@@ -760,7 +834,6 @@ function Runtime:unload()
         end
     end
     for _, w in ipairs(self.watch) do note(w.model, w.x, w.y, w.z) end
-    if self.prefs and #open > 0 then pcall(self.prefs.set, "orphans", open) end
     if self.preview and not self.preview.uid then
         drop(self, self.preview)
         n = n + 1
@@ -775,6 +848,8 @@ function Runtime:unload()
     end
     for _, w in ipairs(self.watch) do self.claims:done(w) end
     self.watch = {}
+    if n > Claims.FEW then open[#open + 1] = { gone = n } end
+    if self.prefs and #open > 0 then pcall(self.prefs.set, "orphans", open) end
     self.log(self.tag .. "|UNLOAD_ALL|objects=" .. n)
     return n
 end

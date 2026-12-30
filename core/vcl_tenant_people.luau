@@ -119,4 +119,4 @@ function People.person(seed, name_index, rent)
     return who
 end
 
-return People
+return require("vcl_memory").page("vcl_tenant_people", People)

@@ -8,8 +8,9 @@
 -- Player-facing strings are in English.
 
 local Lights = require("vcl_lights")
-local Direct = require("vcl_direct")
-local Placement = require("vcl_placement")
+local Direct = require("vcl_memory").spare("vcl_direct")
+local Placement = require("vcl_memory").spare("vcl_placement")
+local Full = require("vcl_home_full")
 
 local FM = {}
 
@@ -23,38 +24,39 @@ local REFUSALS = {
     not_ready = "The furniture is not read yet. Try again in a moment.",
     readonly = "This furniture was saved by a newer version of Vice Coast Living. Update it to change it.",
     corrupt = "The saved furniture cannot be read. Nothing was erased.",
-    not_owned = "This home is not yours.",
+    not_owned = "This home is not yours. Buy it first, then furnish it.",
     unknown_property = "This home cannot be furnished.",
     unknown_item = "This piece is no longer there.",
     storage_full = "No room left in the save for furniture: remove a piece first.",
     plan_full = "No room left in the save for this plan. Nothing was imported: remove some furniture first, here or in another home.",
     same_spot = "The same piece is already exactly here.",
-    limit = "This home is full: remove a piece first.",
-    out_of_range = "Too far from the home.",
+    limit = "This home is full. Remove something first.",
+    kept = "This piece is kept but not shown: this home is full. Remove something first.",
+    out_of_range = "Too far from the home. Go inside, then try again.",
     not_loaded = "This piece is still appearing. Get closer and try again.",
     nothing = "Nothing to undo.",
-    write_failed = "This home could not be exported. Nothing changed.",
+    write_failed = "This home could not be exported. Nothing changed. Try again in a moment.",
     outside = "This layout does not fit here: it would stick out of the home. Nothing was placed.",
     empty = "There is no furniture to keep.",
     full = "No room for another layout: forget one first.",
     other_property = "The plan from VCL Studio is for another home.",
-    not_a_project = "What is waiting is not a plan from VCL Studio.",
+    not_a_project = "What is waiting is not a plan from VCL Studio. Send it again from the Studio.",
     newer = "This plan was made with a newer VCL Studio. Update VCL first.",
-    damaged = "The plan from VCL Studio is damaged. Nothing was imported.",
-    bad_model = "The plan holds a piece that cannot be placed. Nothing was imported.",
-    no_property = "The plan does not say which home it is for.",
-    bad_wall = "The plan holds a partition that cannot be built. Nothing was imported.",
-    walls = "The partitions could not be saved right now. Nothing was imported.",
+    damaged = "The plan from VCL Studio is damaged. Nothing was imported. Send it again.",
+    bad_model = "The plan holds a piece that cannot be placed. Nothing was imported. Use Check in the Studio.",
+    no_property = "The plan does not say which home it is for. Choose the home in the Studio, then send it again.",
+    bad_wall = "The plan holds a partition that cannot be built. Nothing was imported. Use Check in the Studio.",
+    walls = "The partitions could not be saved. Nothing was imported. Try again in a moment.",
     no_player = "Your position is unknown right now. Try again in a moment.",
     no_camera = "The view is not available right now. Try again in a moment.",
-    at_work = "The doors are being fitted already.",
-    unavailable = "Not available right now.",
-    too_large = "No room left in the save for partitions. Nothing changed.",
+    at_work = "The doors are being fitted already. Wait a moment.",
+    unavailable = "Not available right now. Try again in a moment.",
+    too_large = "No room left in the save for partitions. Nothing changed. Remove some first.",
 }
 
 function FM.message(code)
     if string.find(tostring(code), "^partitions") then return "The partitions of this home cannot be read. Nothing was exported." end
-    return REFUSALS[code] or "This did not work. Nothing changed."
+    return REFUSALS[code] or "This did not work. Nothing changed. Try again in a moment."
 end
 
 -- A sub-menu whose rows are built when it opens.
@@ -108,7 +110,7 @@ end
 function FM.build(ctx, UI, only, word)
     local int, cat = ctx.interiors, ctx.catalog
     local rows = {}
-    local function refuse(code) ctx.notify(FM.message(code)) end
+    local function refuse(code) ctx.notify(code == "limit" and Full.text(ctx.interiors:count(ctx.id)) or FM.message(code)) end
 
     local why = int:blocked(ctx.id)
     if why == "corrupt" then
@@ -210,7 +212,7 @@ function FM.build(ctx, UI, only, word)
                 end))
             end
             return out
-        end, "All of it is free. Up to " .. FM.MOST .. " pieces in each home.")
+        end, "All of it is free. " .. (ctx.most and ctx.most() and "This home holds " .. math.min(ctx.most(), FM.MOST) .. " pieces." or ""))
     end
     if only == "catalog" then return catalog_menu() end
 
@@ -237,7 +239,8 @@ function FM.build(ctx, UI, only, word)
     local n = int:count(ctx.id)
     local st = ctx.runtime:status(ctx.id)
     rows[#rows + 1] = UI.info("Home", ctx.name)
-    rows[#rows + 1] = UI.info("Furniture", n .. " of " .. FM.MOST .. (st.loading > 0 and ("  (" .. st.loading .. " loading)") or "")
+    local most, kept = math.min(ctx.most and ctx.most() or FM.MOST, FM.MOST), ctx.runtime.kept and ctx.runtime:kept(ctx.id) or 0
+    rows[#rows + 1] = UI.info("Pieces", n .. " / " .. most .. (kept > 0 and "  (" .. kept .. " kept, not shown)" or "") .. (st.loading > 0 and ("  (" .. st.loading .. " loading)") or "")
         .. ((st.slow or 0) > 0 and ("  (" .. st.slow .. " slow to appear)") or "")
         .. (st.invalid > 0 and ("  (" .. st.invalid .. " not in this version of the game)") or ""))
     -- Small decor put to rest when the game runs slow in this home (vcl_performance)
@@ -335,7 +338,7 @@ function FM.build(ctx, UI, only, word)
         end, "It shines from the top of the piece. The eight nearest lights are on at once."))
         out[#out + 1] = UI.toggle("Favourite", cat:is_favorite(it.model), function(on)
             local now = int:get(ctx.id, uid) or it
-            if not cat:favorite(now.model, on) then ctx.notify("The favourites list is full.") end
+            if not cat:favorite(now.model, on) then ctx.notify("The favourites list is full. Take one off first.") end
         end)
         out[#out + 1] = UI.action("Delete", function()
             local ok, code = int:remove(ctx.id, uid)
@@ -422,6 +425,19 @@ function FM.build(ctx, UI, only, word)
                     ctx.notify("Home exported. Open VCL Studio and click From the game.")
                 end),
             }
+            -- A Private Lift in the plan: the home has it once it is paid for, and keeps the lobby until then.
+            local lift = ctx.studio.lift and ctx.studio.lift() or nil
+            if lift then
+                local price = require("vcl_memory").spare("vcl_menu").money(lift.price)
+                out[#out + 1] = UI.action("Buy the Private Lift of the plan  (" .. price .. ")", function()
+                    UI.confirm("Buy the Private Lift?", price .. " from BuckMe, not refunded.\nIt opens in this home, where the plan puts it.", function(yes)
+                        if not yes then return end
+                        local ok, why = lift.buy()
+                        ctx.notify(ok and "The Private Lift is yours: it opens in this home now." or why .. " This home keeps the lobby.")
+                        ctx.reopen()
+                    end)
+                end)
+            end
             local p, code = ctx.studio.waiting()
             if p then
                 local function take(mode)
@@ -432,7 +448,9 @@ function FM.build(ctx, UI, only, word)
                     -- What does not stand in the home, or stands twice on the same spot, is left out.
                     local left = res.outside + (res.same_spot or 0) + (res.walls and res.walls_outside or 0)
                     if left > 0 then text = text .. ", " .. left .. " left out (outside the home, or there twice)" end
-                    ctx.notify(text .. ". Not as you like? Undo.")
+                    if res.lift == "placed" then text = text .. ". Your Private Lift moved" end
+                    ctx.notify(text .. ". Not as you like? Undo." .. (res.lift_why and " " .. res.lift_why .. " It stays as it was." or "")
+                        .. (res.lift == "wanted" and " The Private Lift is not paid yet: Furnishing, VCL Studio, Buy." or ""))
                     ctx.reopen()
                 end
                 out[#out + 1] = UI.info("Plan waiting", #p.items .. " pieces" .. (p.walls and (", " .. #p.walls .. " partitions") or ""))
@@ -613,7 +631,7 @@ function FM.options(ctx, UI)
         UI.toggle("Solid", not s.ghost, function() ed:act("ghost") end, { detail = "Off: you walk through it." }),
     }
     rows[#rows + 1] = UI.toggle("Favourite", ctx.catalog:is_favorite(s.model), function(on)
-        if not ctx.catalog:favorite(s.model, on) then ctx.notify("The favourites list is full.") end
+        if not ctx.catalog:favorite(s.model, on) then ctx.notify("The favourites list is full. Take one off first.") end
     end, { detail = "Favourites are on the first page of the catalog." })
     local e = ctx.catalog:def(s.model)
     if e and #e.models > 1 and not s.editing then
@@ -748,7 +766,7 @@ function FM.direct_panel(d, property_name, device, names)
     hint(pad and "Y" or K.options, "Menu")
     hint(pad and "B" or d.locked and K.cancel or "RMB", "Close")
     if pad then of_pad(hints, names) end
-    local stats = { { "Pieces", d.count .. (d.most and " of " .. d.most or "") },
+    local stats = { { "Pieces", d.count .. (d.most and " / " .. d.most or "") },
         { "Selected", sel and sel.name or "-" },
         { "Pointer", d.hot and ("Arrow " .. string.upper(d.hot)) or (aim and (string.format("%.1f", aim.distance) .. " m") or "-") } }
     if (d.used or 0) >= 80 then stats[4] = { "Save", d.used .. " % full" } end
@@ -760,4 +778,4 @@ function FM.direct_panel(d, property_name, device, names)
     }
 end
 
-return FM
+return require("vcl_memory").page("vcl_furniture_menu", FM)

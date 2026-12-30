@@ -1,12 +1,12 @@
 # What VCL Desktop is made of
 
-Everything below is an official release. Nothing is downloaded by the program or by its installer.
+Everything below is an official release. The installer downloads nothing. The program downloads two things, only when you press the button: a new version of VCL, and VISE.
 
 ## Inside the program
 
 | What | Version | From | Licence |
 |---|---|---|---|
-| VCL: the mod, and VCL Studio | 0.1.3 | this project, copied unchanged into `payload` | GPL-3.0-or-later, see `payload/licences` |
+| VCL: the mod, and VCL Studio | 0.2.0 | this project, copied unchanged into `payload` | GPL-3.0-or-later, see `payload/licences` |
 | three.js, inside VCL Studio | r160 | threejs.org | MIT |
 | .NET runtime (`microsoft.netcore.app.runtime.win-x64`) | 10.0.16 | nuget.org, Microsoft | MIT |
 | WPF (`microsoft.windowsdesktop.app.runtime.win-x64`) | 10.0.16 | nuget.org, Microsoft | MIT; a few native files of Microsoft (`D3DCompiler_47_cor3.dll`, `vcruntime140_cor3.dll`, `wpfgfx_cor3.dll`, `PresentationNative_cor3.dll`, `PenImc_cor3.dll`) are redistributed under Microsoft's own terms |
@@ -19,7 +19,7 @@ The texts are in `payload/licences/third-party`, and behind "About and credits" 
 | What | Version | From |
 |---|---|---|
 | WebView2 Evergreen Runtime, part of Windows 11 and of most Windows 10 | the one of the computer | Microsoft |
-| VISE, for the mod only | 0.9.7 or later | the player installs it |
+| VISE, by letilav0, for the mod only | 0.9.7 or later | github.com/letilav0/VISE, MIT. The player installs it, or asks VCL Desktop to download the official release 1.2.0 (SHA-256 `52838d2a19b1d103f64c2664189b682c08ffa82b38c23d4b4d8aa0f9e6d97ee6`) and to copy its files. Its licences are in `VISE-LICENSES.txt` |
 
 ## To build
 

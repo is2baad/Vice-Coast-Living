@@ -12,8 +12,8 @@ const P = require(path.join(root, 'studio', 'js', 'vcl-project.js'));
 // The home sold -> the plan it is made from, with how many small objects.
 const HOMES = {
   starter: ['starter', 'detailed'], motel: ['hotel', 'standard'], minimal: ['minimal', 'detailed'], havana: ['havana', 'detailed'],
-  suburban: ['two_bed', 'standard'], family: ['family', 'detailed'], ocean: ['ocean', 'detailed'], loft: ['downtown_loft', 'detailed'],
-  tower: ['signature2', 'standard'], sunset: ['sunset', 'detailed'], villa: ['coral_villa', 'detailed'], penthouse: ['ocean_penthouse', 'detailed'],
+  suburban: ['two_bed', 'standard'], family: ['family', 'standard'], ocean: ['ocean', 'detailed'], loft: ['downtown_loft', 'standard'],
+  tower: ['signature2', 'standard'], sunset: ['sunset', 'standard'], villa: ['coral_villa', 'standard'], penthouse: ['ocean_penthouse', 'standard'],
 };
 const rows = (list) => list.map((r) => r.join(',')).join(';');
 // The lists of a project as vcl_pack.luau writes them, one "key=value" a line; what stands in every plan is left to the game.

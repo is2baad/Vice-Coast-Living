@@ -738,4 +738,4 @@ function Tablet.new(port, opts)
     return self
 end
 
-return Tablet
+return require("vcl_memory").page("vcl_tablet", Tablet)

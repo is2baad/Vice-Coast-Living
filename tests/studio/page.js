@@ -22,6 +22,7 @@ function fakeEl(tag) {
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 900, height: 600 }),
     replaceChildren: (...c) => { store.children = c.filter(Boolean); },
     appendChild: (c) => { store.children.push(c); return c; },
+    click: () => { if (store.listeners.click) store.listeners.click({ stopPropagation: noop, preventDefault: noop }); },
     removeChild: (c) => { store.children = store.children.filter((x) => x !== c); return c; },
     close: () => { store.open = false; }, showModal: () => { store.open = true; },
   };

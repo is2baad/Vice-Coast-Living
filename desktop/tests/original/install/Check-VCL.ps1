@@ -37,7 +37,7 @@ if ($files.Count) {
     if (Test-Path -LiteralPath $here) { $mine = ([IO.File]::ReadAllText($here)).Trim(); if ($mine -ne [string]$record.version) { Note "This folder holds VCL $mine, the game has $($record.version)." } }
 } elseif (Test-Path -LiteralPath "$scripts\vcl.luau") { Note 'VCL is there, but not from the installer: its files cannot be compared.' }
 else { Bad 'VCL is not installed here. Run Install-VCL.cmd.' }
-$wrong = @(Get-ChildItem -LiteralPath $scripts -File -Filter 'vcl_*.luau' | Where-Object { $_.Name -ne 'vcl.luau' } | ForEach-Object { $_.Name })
+$wrong = @(Get-ChildItem -LiteralPath $scripts -File -Filter 'vcl_*.luau' | Where-Object { $_.Name -notmatch '^(vcl|vcl_garage_shelf_[1-9])\.luau$' } | ForEach-Object { $_.Name })
 if ($wrong.Count) { Bad ('In the wrong folder: ' + ((Few $wrong) -join ' ') + '. These files belong in scripts\lib, not directly in scripts.') }
 
 Write-Host ''; Write-Host 'What VCL keeps (scripts\.data\vcl.json: settings, homes made at doors, exchange with the Studio)'
@@ -61,6 +61,14 @@ else {
         if ($box -is [Collections.IDictionary] -and $box['inbox'] -is [Collections.IDictionary] -and $box['inbox'].Count) { Note "$($box['inbox'].Count) plan(s) of the Studio wait to be imported in the game." }
     }
 }
+
+$looks = 0; $size = 0
+foreach ($f in @(Find-Kept $game | Where-Object { $_ -ne $data })) {
+    $name = Split-Path $f -Leaf; $of = Read-Json $f
+    if ($null -eq $of) { Bad "$name (looks of the cars in your garages) is damaged. Its other copy is used. Close the game, then run Restore-Garage.cmd." }
+    else { $size += (Get-Item -LiteralPath $f -Force).Length; $looks += @($of.PSObject.Properties | Where-Object { $_.Name -cmatch '^c1\.' }).Count }
+}
+if ($size) { Good ('The looks of the cars in your garages: {0} copies, {1} KB of {2}.' -f $looks, [Math]::Ceiling($size / 1024), (64 * @($files.Keys | Where-Object { $_ -like 'vcl_garage_shelf_*' }).Count)) }
 
 Write-Host ''; Write-Host 'The last start of the game (vise.log)'
 $log = "$game\vise.log"

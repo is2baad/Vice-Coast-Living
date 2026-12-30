@@ -19,8 +19,8 @@
 -- person sitting on it has the heading of the furniture plus half a turn.
 -- Common subset of Luau and Lua 5.1. Tested outside the game; what the game alone can tell is written at WAYS.
 
+local Near = require("vcl_memory").spare("vcl_living_near")        -- (for where he is: loaded when used)
 local G = require("vcl_geometry")
-local Lights = require("vcl_lights")
 
 local L = {}
 
@@ -67,32 +67,8 @@ L.TEXT = {
     light_on = "E   Turn on the light", light_dim = "E   Dim the light", light_off = "E   Turn off the light",
 }
 
-local floor, abs, sqrt, max, min = math.floor, math.abs, math.sqrt, math.max, math.min
+local abs, sqrt, min = math.abs, math.sqrt, math.min
 local function flat(ax, ay, bx, by) return sqrt((ax - bx) ^ 2 + (ay - by) ^ 2) end
-
--- Which model is what --------------------------------------------------------------------------------------------
--- By name, first match wins; false = never. Names come from the catalogue (vcl_furniture_data_*).
-local KINDS = {
-    { "workbench", false }, { "benchpress", false }, { "weight_bench", false }, { "upright_bench", false },
-    { "statue", false }, { "_crib", false }, { "animal", false }, { "dog_bed", false }, { "homeless", false },
-    { "bunker", false }, { "medical", false }, { "barber", false }, { "tattoo", false }, { "lifeguard", false },
-    { "stad_", false }, { "stadium", false }, { "lounger", false }, { "bedpillow", false }, { "bedroom", false },
-    { "_street", false }, { "ceiling", false }, { "pendant", false },
-    { "_bed_", "bed" },
-    { "chair_arm_", "armchair" }, { "chair_club", "armchair" }, { "ball_chair", "armchair" },
-    { "sofa_.*_1s$", "armchair" }, { "_sofa_", "sofa" }, { "_couch", "sofa" },
-    { "chair_office", "office" }, { "chair_stool", "stool" }, { "makeup_stool", "stool" },
-    { "_bench_", "bench" }, { "_chair_", "chair" },
-    { "light_floor", "lamp" }, { "floorlight", "lamp" }, { "light_table", "lamp" }, { "light_desk", "lamp" },
-    { "_lamp_", "lamp" },
-}
-function L.classify(model)
-    if type(model) ~= "string" then return nil end
-    for _, k in ipairs(KINDS) do
-        if model:find(k[1]) then return k[2] or nil end
-    end
-    return nil
-end
 
 -- Exact values per model -------------------------------------------------------------------------------------------
 -- Measured on the shapes of the game's models (local files, read only): name = seat height : x1,x2,front,back of the
@@ -202,128 +178,13 @@ chair_office_08a=45:-26,27,-28,22 chair_office_09a=45:-25,25,-33,17 chair_office
 chair_office_sn42_01a=44:-22,23,-28,12]]
 -- (kept as this text, a model is read when it is asked: as tables, they took 130 KiB)
 MEASURED = " " .. MEASURED:gsub("\n", " ") .. " "
-local function measured(value)
-    local q, rest = value:match("^q(%d)@(.+)$")
-    local height, list = (rest or value):match("^(%d+):(.+)$")
-    local e = { q = tonumber(q) or 0, z = tonumber(height) / 100, flats = {} }
-    for a, b, c, d in list:gmatch("(-?%d+),(-?%d+),(-?%d+),(-?%d+)") do
-        e.flats[#e.flats + 1] = { a / 100, b / 100, c / 100, d / 100 }
-    end
-    return e
-end
+local function measured(...) return Near.measured(...) end
 -- Whole points written by hand for a model (as L.points returns them), for the day one needs it.
 L.POINTS = {}
 
 function L.exact(model)
     local _, at = MEASURED:find(" " .. model:gsub("^prop_am_", "") .. "=", 1, true)
     return at and measured(MEASURED:sub(at + 1, MEASURED:find(" ", at, true) - 1)) or nil
-end
-
--- A point of a piece whose front is turned by q quarter turns, back in the piece's own axes.
-local function unturn(q, x, y)
-    if q == 1 then return -y, x end
-    if q == 2 then return -x, -y end
-    if q == 3 then return y, -x end
-    return x, y
-end
-
--- The default of a class, from the box of the model: { q, z, flats }, or nil when nobody can sit there.
-local HEIGHT = { chair = 0.45, armchair = 0.44, sofa = 0.44, office = 0.45, bench = 0.45, bed = 0.60 }
-function L.default(class, lo, hi)
-    local w, d, top = hi[1] - lo[1], hi[2] - lo[2], hi[3]
-    if class == "bed" then
-        -- The head is at the end next to the origin (seen on every bed of the game that is not centred).
-        local q, a, b, c, e = 0, lo[1], hi[1], lo[2], hi[2]
-        if w > d * 1.1 then
-            q = abs(lo[1]) < abs(hi[1]) - 0.5 and 1 or 3
-            if q == 1 then a, b, c, e = lo[2], hi[2], -hi[1], -lo[1] else a, b, c, e = -hi[2], -lo[2], lo[1], hi[1] end
-        elseif abs(lo[2]) < abs(hi[2]) - 0.5 then
-            q, a, b, c, e = 2, -hi[1], -lo[1], -hi[2], -lo[2]
-        end
-        if b - a < 0.7 or e - c < 1.6 or top < 0.15 or top > 2.5 then return nil end
-        return { q = q, z = min(top, HEIGHT.bed), flats = { { a + 0.05, b - 0.05, c + 0.05, e - 0.05 } } }
-    end
-    if w < 0.25 or d < 0.25 or top < 0.3 then return nil end
-    if class == "stool" then
-        -- A bar stool with a back is taller than its seat; the others are sat on their top.
-        local z = top > 0.85 and 0.75 or top
-        return { q = 0, z = z, flats = { { lo[1], hi[1], lo[2], hi[2] } } }
-    end
-    local side = (class == "sofa" and 0.18) or (class == "armchair" and w > 0.75 and 0.12) or 0.02
-    local back = (class == "sofa" and 0.28) or (class == "armchair" and 0.25) or (class == "bench" and 0) or 0.1
-    if d - back < 0.3 then back = max(0, d - 0.3) end
-    if class == "bench" and d > w * 1.3 then       -- a bench along Y: sat on from its +X side
-        return { q = 1, z = min(top, HEIGHT.bench), flats = { { lo[2], hi[2], -hi[1], -lo[1] } } }
-    end
-    return { q = 0, z = min(top, HEIGHT[class]), flats = { { lo[1] + side, hi[1] - side, lo[2], hi[2] - back } } }
-end
-
-local SEAT = 0.62       -- metres of sofa for one person
-local function seats(model, class, flats, width)
-    if class ~= "sofa" and class ~= "bench" then return width > 1.3 and floor(width / 0.75) or 1 end
-    local named = #flats == 1 and tonumber(model:match("_(%d)s$") or "") or nil
-    if named and named > 0 and width / named >= 0.5 and width / named <= 1.1 then return named end
-    return max(1, min(5, floor(width / SEAT + 0.05)))
-end
-
--- Where a body goes on a model, in the model's own axes: a list of
---   { kind = "sit" | "lie" | "lamp", class, slot, x, y, z (height of the seat), h (added to the piece's heading),
---     exits = { { x, y }, ... } (the best first) }
--- slot: single, or left / middle / right of the person who sits there.
-function L.points(model, def)
-    local class = L.classify(model)
-    if not class or not def or not def.bb_min or not def.bb_max then return {} end
-    if L.POINTS[model] then return L.POINTS[model] end
-    local lo, hi = def.bb_min, def.bb_max
-    if class == "lamp" then
-        return { { kind = "lamp", class = class, slot = "single", x = 0, y = 0, z = min(hi[3], 1.2), h = 0, exits = {} } }
-    end
-    local e = L.exact(model) or L.default(class, lo, hi)
-    if not e then return {} end
-    local out, turn = {}, G.norm(math.pi + e.q * math.pi / 2)
-    local function put(kind, slot, x, y, exits)
-        local wx, wy = unturn(e.q, x, y)
-        local list = {}
-        for i, s in ipairs(exits) do
-            local sx, sy = unturn(e.q, s[1], s[2])
-            list[i] = { sx, sy }
-        end
-        local c = class
-        if c == "armchair" and #e.flats == 1 and e.flats[1][2] - e.flats[1][1] > 1.3 then c = "sofa" end
-        if (c == "stool" or c == "chair") and e.z > 0.6 then c = "barstool" end
-        out[#out + 1] = { kind = kind, class = c, slot = slot, x = wx, y = wy, z = e.z, h = turn, exits = list }
-    end
-    if class == "bed" then
-        local f = e.flats[1]
-        local x1, x2, feet, head = f[1], f[2], f[3], f[4]
-        local y, w = head - 0.95, x2 - x1
-        local left, right, foot = { x2 + 0.5, y }, { x1 - 0.5, y }, { (x1 + x2) / 2, feet - 0.5 }
-        if w >= 1.2 then
-            put("lie", "left", x2 - w / 4, y, { left, foot, right })
-            put("lie", "right", x1 + w / 4, y, { right, foot, left })
-        else
-            put("lie", "single", (x1 + x2) / 2, y, { left, right, foot })
-        end
-        return out
-    end
-    for _, f in ipairs(e.flats) do
-        local x1, x2, front, back = f[1], f[2], f[3], f[4]
-        local n = seats(model, class, e.flats, x2 - x1)
-        local y = back - front < 0.45 and (front + back) / 2 or min(back - 0.22, front + 0.5)
-        for i = 1, n do
-            local x = x1 + (i - 0.5) * (x2 - x1) / n
-            -- The person looks along -Y here: their left hand is on the +X side.
-            local slot = (n == 1 and "single") or (i == 1 and "right") or (i == n and "left") or "middle"
-            local exits = { { x, front - 0.45 }, { x - 0.35, front - 0.55 }, { x + 0.35, front - 0.55 },
-                { x2 + 0.7, y }, { x1 - 0.7, y }, { x, front - 0.9 } }
-            -- Between a table and its neighbours, only the way behind is left (12 seats of the ready-made plans).
-            if class == "chair" or class == "office" or class == "stool" then
-                exits[7], exits[8] = { x, back + 0.55 }, { x, back + 0.85 }
-            end
-            put("sit", slot, x, y, exits)
-        end
-    end
-    return out
 end
 
 -- The ways to take a pose, best first --------------------------------------------------------------------------------
@@ -371,12 +232,6 @@ L.VARIED = {
     ["sofa/right"] = { "sit_sofa_rightside_watchtv", "sit_sofa_rightside_bored" }, ["sofa/single"] = { "sit_sofa_middle_watchtv", "sit_sofa_middle_bored" },
 }
 L.VARY = true
-function L.ways(point)
-    if point.class == "armchair" and point.z and point.z < 0.425 then return L.WAYS["armchair/low"], "armchair/low" end
-    local key = point.class .. "/" .. point.slot
-    if L.WAYS[key] then return L.WAYS[key], key end
-    return L.WAYS[point.class], point.class
-end
 
 -- The interaction ----------------------------------------------------------------------------------------------------
 -- o.port      the game (see L.game)
@@ -393,17 +248,6 @@ function L.new(o)
         job = nil, best = nil, owing = nil, scan_at = 0, errors = 0, fails = 0, calm = 0, pause_until = 0,
         choice = {}, sat = {}, dull = {}, refused = {}, said = {}, quiet_until = 0, chairs = {}, loose = {} }
     return setmetatable(self, { __index = L })
-end
-
--- The chairs of somebody else (vcl_people): _draw(job) and _slide() for him. where() -> his x, y, z, or nil once he is gone.
-function L.keeper(where, ray, def, log)
-    return setmetatable({ port = { where = where, ray = ray }, o = { def = def }, log = log, clock = 0, said = {}, chairs = {}, loose = {} }, { __index = L })
-end
-
-function L:_say(key, line)
-    if self.said[key] == line then return end
-    self.said[key] = line
-    pcall(self.log, "VCL|LIVING|" .. line)
 end
 
 function L:_hint(text)
@@ -425,19 +269,10 @@ end
 -- An interaction is in progress (or the player is still being given back).
 function L:active() return self.job ~= nil or self.owing ~= nil end
 
-function L:_points(model)
-    local list = self.points[model]
-    if not list then
-        local def = self.o.def(model)
-        if not def then return {} end
-        list = L.points(model, def)
-        self.points[model] = list
-    end
-    return list
-end
-
+local spot = {}
 local function world(piece, x, y)
-    local wx, wy = G.to_world({ x = piece.x, y = piece.y, z = piece.z, heading = piece.h }, x, y, 0, 0)
+    spot.x, spot.y, spot.z, spot.heading = piece.x, piece.y, piece.z, piece.h
+    local wx, wy = G.to_world(spot, x, y, 0, 0)
     return wx, wy
 end
 
@@ -450,29 +285,18 @@ local function ahead(piece, pt, x, y, px, py)
     return (py - y) * math.cos(h) - (px - x) * math.sin(h)
 end
 
--- Nothing solid between the player and what he would use (a partition). The last stretch is left out: it may be
--- the thing itself.
-function L:_sees(px, py, base, x, y)
-    if not self.port.ray then return true end
-    local d = flat(px, py, x, y)
-    if d < 0.5 then return true end
-    local k, z = (d - 0.4) / d, base + 1.35
-    return self.port.ray(px, py, z, px + (x - px) * k, py + (y - py) * k, z) == nil
-end
-
 -- What the player could use from where he stands: the nearest, what he looks at first.
 function L:_look(px, py, pz, ph)
     local base, list, more = pz - L.STAND, {}, {}
-    local function offer(d, reach, x, y, row)
+    local function offer(d, reach, x, y, kind, piece, point, switch)
         if d > reach then
-            if d < L.DOTS then more[#more + 1] = { x, y, (row.piece or row.switch).z + (L.UP[row.kind] or 0.5), d = d } end
+            if d < L.DOTS then more[#more + 1] = { x, y, (piece or switch).z + (L.UP[kind] or 0.5), d = d } end
             return
         end
         local dx, dy = x - px, y - py
         local off = (dx * dx + dy * dy < 0.01) and 0 or abs(G.delta(math.atan2(-dx, dy), ph))
         if off > L.CONE and d > L.CLOSE then return end
-        row.cost, row.x, row.y = d + 0.5 * off, x, y
-        list[#list + 1] = row
+        list[#list + 1] = { kind = kind, piece = piece, point = point, switch = switch, cost = d + 0.5 * off, x = x, y = y }
     end
     for _, p in ipairs(self.o.pieces() or {}) do
         if abs(p.z - base) <= L.LEVEL and flat(px, py, p.x, p.y) < 5 then
@@ -483,7 +307,7 @@ function L:_look(px, py, pz, ph)
                 -- Somebody of ours sits there (vcl_people).
                 if self.o.occupied and self.o.occupied(sx, sy) then seat = math.huge end
                 if not (self.refused[key] and self.clock < self.refused[key]) and not (seat and self.clock < seat) then
-                    local x, y = world(p, pt.x, pt.y)
+                    local x, y = sx, sy
                     local d = flat(px, py, x, y)
                     -- A bed is reached from its side: the way there counts, not the middle of the mattress.
                     if pt.kind == "lie" and pt.exits[1] then
@@ -491,7 +315,7 @@ function L:_look(px, py, pz, ph)
                         d = min(d, flat(px, py, ex, ey))
                     end
                     if not (pt.kind == "sit" and L.CLOSED[pt.class]) or ahead(p, pt, x, y, px, py) >= L.FRONT then
-                        offer(d, L.REACH, x, y, { kind = pt.kind, piece = p, point = pt })
+                        offer(d, L.REACH, x, y, pt.kind, p, pt)
                     end
                 end
             end
@@ -499,7 +323,7 @@ function L:_look(px, py, pz, ph)
     end
     for _, s in ipairs(self.o.switches and self.o.switches() or {}) do
         if abs(s.z - base) <= L.LEVEL then
-            offer(flat(px, py, s.x, s.y), L.SWITCH_REACH, s.x, s.y, { kind = "switch", switch = s })
+            offer(flat(px, py, s.x, s.y), L.SWITCH_REACH, s.x, s.y, "switch", nil, nil, s)
         end
     end
     table.sort(more, function(a, b) return a.d < b.d end)
@@ -526,22 +350,10 @@ function L:switch_ahead()
     return false
 end
 
-local function text_of(best)
-    if best.kind == "lamp" then return Lights.read(best.piece.flags) and L.TEXT.lamp_off or L.TEXT.lamp_on end
-    if best.kind == "switch" then
-        local sw = best.switch
-        return sw.on and (sw.level == 1 and L.TEXT.light_dim or L.TEXT.light_off) or L.TEXT.light_on
-    end
-    return L.TEXT[best.kind]
-end
+local function text_of(...) return Near.text_of(...) end
 
 -- Where the thing its line speaks of is, for the prompt (vcl_prompt): x, y, z, or nil.
 L.UP = { sit = 0.55, lie = 0.6, switch = 1.2, lamp = 0.5 }      -- metres above the thing's own place
-function L:spot()
-    local b = self.best
-    if self.job or not b then return nil end
-    return b.x, b.y, (b.piece or b.switch).z + (L.UP[b.kind] or 0.5)
-end
 -- What he sees near by and cannot use yet: { { x, y, z }, ... }, or nil.
 function L:around()
     if self.job or self.clock > self.scan_at + 0.3 then return nil end
@@ -566,237 +378,7 @@ function L:step(dt)
     return false
 end
 
-function L:_tick()
-    if self.job then return self:_run() end
-    local o, port = self.o, self.port
-    if (o.busy and o.busy()) or (o.taken and o.taken()) then
-        self.best = nil
-        self:_state("idle")
-        return self:_hint(nil)
-    end
-    -- Read every tick: a press must not wait for the next look around.
-    local pressed = port.pressed()
-    if pressed or self.clock >= self.scan_at then
-        self.scan_at = self.clock + L.SCAN
-        local x, y, z, h = port.where()
-        self.best = x and self:_look(x, y, z, h or 0) or nil
-    end
-    if not self.best then
-        self:_state("idle")
-        return self:_hint(self.clock < (self.notice or 0) and L.TEXT.no_room or nil)
-    end
-    self:_state("prompt")
-    self:_hint(text_of(self.best))
-    if pressed and self.clock >= self.quiet_until then self:_use(self.best) end
-end
-
-function L:_use(best)
-    self.quiet_until, self.scan_at = self.clock + 0.3, 0
-    if best.kind == "lamp" then
-        local on, colour, strong = Lights.read(best.piece.flags)
-        local ok, code = self.o.lamp(best.piece, Lights.write(best.piece.flags, not on, colour, strong))
-        return self.log("VCL|LIVING|LAMP|" .. best.piece.id .. "|" .. best.piece.model .. "|"
-            .. (ok and (on and "off" or "on") or "refused " .. tostring(code)))
-    end
-    if best.kind == "switch" then return self.o.toggle(best.switch) end
-    if not self.port.well() then return end
-    self:start(best.piece, best.point)
-end
-
--- Starts a pose. One at a time: refused while another is in progress.
-function L:start(piece, point)
-    if self.job or self.owing then return false, "busy" end
-    local x, y, z, h, who = self.port.where()
-    if not x then return false, "no_player" end
-    local list, key = L.ways(point)
-    if not list then return false, "no_way" end
-    local wx, wy = world(piece, point.x, point.y)
-    local order, first = {}, self.choice[key]
-    if first then order[1] = first end
-    for i = 1, #list do if i ~= first then order[#order + 1] = i end end
-    self.job = { piece = { id = piece.id, uid = piece.uid, model = piece.model, x = piece.x, y = piece.y, z = piece.z, h = piece.h },
-        point = point, key = key, ways = list, order = order, n = 0, x = wx, y = wy, floor = piece.z,
-        h = G.norm(piece.h + point.h), from = { x, y, z, h or 0 }, who = who, t0 = self.clock }
-    local more = L.VARY and self.choice[key] and L.VARIED[key]
-    if more and #more > 0 then
-        local k = (self.sat[key] or 0) % (#more + 1)
-        local name = more[k]
-        if name and not self.dull[name] then self.job.extra = { scenario = name, how = "at", base = "seat", lift = 0, turn = 0, extra = true } end
-    end
-    self:_state("entering")
-    self:_hint(nil)
-    self.job.prop = piece.prop
-    if point.kind == "sit" and piece.prop and (L.LOOSE[point.class] or self.loose[piece.model]) then
-        self:_draw(self.job)
-    else
-        self:_next()
-    end
-    return true
-end
-
--- The chair he sits on -------------------------------------------------------------------------------------------------
--- piece.prop (see L.source) moves the object of a piece without touching what is saved. A record of self.chairs lives from
--- the moment a chair is taken until it stands at its place again, solid: longer than the pose, whatever ended it.
-
--- How far ahead of a point the nearest of these boxes begins, looking along h: metres (negative when the point is under it),
--- or nil. boxes: G.footprint. Looked at across the width of a body.
-function L.edge(boxes, x, y, h, floor_z)
-    local best = nil
-    local c, s = math.cos(h), math.sin(h)
-    for _, b in ipairs(boxes) do
-        if b.zmax - floor_z >= L.TABLE[1] and b.zmin - floor_z <= L.TABLE[2] then
-            for side = -0.2, 0.21, 0.2 do
-                -- From 0.6 m behind to 1 m ahead, in the axes of the box.
-                local ox, oy = x + side * c + 0.6 * s, y + side * s - 0.6 * c
-                local lx, ly, _, turned = G.to_local({ x = b.x, y = b.y, z = 0, heading = b.heading }, ox, oy, 0, h)
-                local dx, dy = -math.sin(turned), math.cos(turned)
-                local near, far = 0, 1.6
-                for _, a in ipairs({ { lx, dx, b.hx }, { ly, dy, b.hy } }) do
-                    if abs(a[2]) < 1e-6 then
-                        if abs(a[1]) > a[3] then far = -1 end
-                    else
-                        local t1, t2 = (-a[3] - a[1]) / a[2], (a[3] - a[1]) / a[2]
-                        near, far = max(near, min(t1, t2)), min(far, max(t1, t2))
-                    end
-                end
-                -- What already stands round his back is not a table he sits at.
-                if near <= far and near > 0.01 and (not best or near - 0.6 < best) then best = near - 0.6 end
-            end
-        end
-    end
-    return best
-end
-
--- Takes the chair of this job: no collision, and far enough from the table. The pose is asked once that is done.
-function L:_draw(job)
-    local p, prop = job.piece, job.prop
-    local rec = nil
-    for _, c in ipairs(self.chairs) do if c.id == p.id and c.uid == p.uid then rec = c end end
-    if not rec then
-        rec = { id = p.id, uid = p.uid, model = p.model, x = p.x, y = p.y, z = p.z, h = p.h, off = 0, prop = prop, solid = true }
-        self.chairs[#self.chairs + 1] = rec
-    end
-    job.sx, job.sy = job.sx or job.x, job.sy or job.y
-    local bx, by = math.sin(job.h), -math.cos(job.h)        -- behind him
-    local edge = L.edge(prop.boxes(p.id, p.uid) or {}, job.sx, job.sy, job.h, job.floor)
-    local pull = edge and max(0, min(L.PULL, L.KNEES - edge)) or 0
-    if pull < 0.03 then pull = 0 end
-    local def = self.o.def(p.model)
-    if pull > 0 and def and self.port.ray then
-        -- Not into what stands behind it.
-        local back = 0
-        for _, a in ipairs({ def.bb_min[1], def.bb_max[1] }) do
-            for _, b in ipairs({ def.bb_min[2], def.bb_max[2] }) do
-                local wx, wy = world(p, a, b)
-                back = max(back, (wx - job.sx) * bx + (wy - job.sy) * by)
-            end
-        end
-        local x, y = job.sx + bx * (back + 0.02), job.sy + by * (back + 0.02)
-        for _, up in ipairs({ 0.25, 0.8 }) do
-            local hx, hy = self.port.ray(x, y, job.floor + up, x + bx * (pull + 0.05), y + by * (pull + 0.05), job.floor + up)
-            if hx then pull = max(0, min(pull, flat(x, y, hx, hy) - 0.03)) end
-        end
-    end
-    rec.dx, rec.dy, rec.from, rec.to, rec.t0, rec.want = bx, by, rec.off, pull, self.clock, "out"
-    job.x, job.y = job.sx + bx * pull, job.sy + by * pull
-    job.chair, job.wait, job.drawn = rec, true, self.clock
-    self.log(string.format("VCL|LIVING|CHAIR|%s|drawn=%.2f|edge=%s", p.model, pull, edge and string.format("%.2f", edge) or "none"))
-end
-
--- Is he out of the way of this chair, where it stands and where it goes?
-function L:_clear(c)
-    local x, y, z = self.port.where()
-    if not x or abs(z - c.z - L.STAND) > 1.5 then return true end
-    local def = self.o.def(c.model)
-    if not def then return flat(x, y, c.x, c.y) > 1 end
-    for _, off in ipairs({ 0, c.off }) do
-        local lx, ly = G.to_local({ x = c.x + c.dx * off, y = c.y + c.dy * off, z = 0, heading = c.h }, x, y, 0, 0)
-        if lx > def.bb_min[1] - L.CLEAR and lx < def.bb_max[1] + L.CLEAR and ly > def.bb_min[2] - L.CLEAR and ly < def.bb_max[2] + L.CLEAR then
-            return false
-        end
-    end
-    return true
-end
-
--- One tick of one chair. True when it stands at its place again and stops people: nothing left to do.
-function L:_slide_one(c, now)
-    local at = c.prop.at(c.id, c.uid)
-    if not at or at.model ~= c.model then return true end       -- gone with its home, sold, changed
-    if G.distance(at.x, at.y, at.z, c.x, c.y, c.z) > 0.002 or abs(G.delta(at.h, c.h)) > 0.002 then
-        -- Moved by the player meanwhile: whoever moved it has placed it.
-        c.x, c.y, c.z, c.h, c.off, c.from, c.to = at.x, at.y, at.z, at.h, 0, 0, 0
-    end
-    if c.want == "out" and not now then
-        if c.solid then
-            c.prop.solid(c.id, c.uid, false)
-            c.solid = false
-        end
-    elseif not now then
-        if c.off ~= 0 and self.o.busy and self.o.busy() then
-            -- The edit mode shows things where they are saved.
-            c.prop.place(c.id, c.uid, c.x, c.y, c.z, c.h)
-            c.off, c.from, c.to = 0, 0, 0
-        end
-        if c.want == "wait" then
-            if not self:_clear(c) then return false end
-            c.want, c.from, c.to, c.t0 = "back", c.off, 0, self.clock
-        end
-    end
-    if now then c.from, c.to = 0, 0 end
-    local k = now and 1 or min(1, (self.clock - c.t0) / L.SLIDE)
-    local off = c.from + (c.to - c.from) * k * k * (3 - 2 * k)
-    if off ~= c.off or now then
-        c.prop.place(c.id, c.uid, c.x + c.dx * off, c.y + c.dy * off, c.z, c.h)
-        c.off = off
-    end
-    if not now and (c.want == "out" or k < 1) then return false end
-    c.prop.solid(c.id, c.uid, true)
-    c.solid = true
-    return true
-end
--- now: at once, wherever he is (the script stops).
-function L:_slide(now)
-    for i = #self.chairs, 1, -1 do
-        local c = self.chairs[i]
-        if now or self.clock >= (c.again or 0) then
-            local ok, done = pcall(self._slide_one, self, c, now)
-            if ok and done then
-                table.remove(self.chairs, i)
-                pcall(self.log, "VCL|LIVING|CHAIR|" .. tostring(c.model) .. "|back")
-            elseif not ok then
-                c.again = self.clock + L.OWED
-                self:_say("chair", "CHAIR|error|" .. tostring(done))
-            end
-        end
-    end
-end
-
--- The next way the game may accept; false when there is none left.
-function L:_next()
-    local job = self.job
-    local way, port = job.extra, self.port
-    job.extra = nil
-    if not way then
-        job.n = job.n + 1
-        way = job.ways[job.order[job.n]]
-    end
-    if not way then return false end
-    if job.way then port.stop(true) end
-    job.way, job.tried, job.posed = way, self.clock, nil
-    local z = job.floor + (way.base == "seat" and job.point.z or 0) + way.lift
-    job.z = z
-    if way.how == "place" then
-        -- Marked before the calls: if one of them fails half way, both are given back.
-        job.held, job.ghost = true, true
-        port.collide(false)
-        port.hold(true)
-        port.move(job.x, job.y, z + L.STAND, G.norm(job.h + way.turn))
-    end
-    job.asked = port.start(way, job.x, job.y, z, G.norm(job.h + way.turn)) ~= false
-    return true
-end
-
--- Has the furniture gone, moved or turned? A word, or nil.
+-- He sits, lies, comes or goes: every tick. (_changed: what he uses is no longer what or where it was.)
 function L:_changed()
     local job = self.job
     local a, b = job.piece, self.o.piece(job.piece.id, job.piece.uid)
@@ -900,62 +482,33 @@ function L:_run()
     if t > L.LEAVE_MAX then return self:release("left") end
 end
 
-function L:_refuse(why)
-    local key = self.job.key
-    -- On his feet although the game took the pose: something is in the way of THIS seat (seen in game with a coffee
-    -- table where the feet go), the others stay offered. Otherwise the game does not know the pose: the whole kind.
-    if why == "standing" then
-        self.refused[seat_of(self.job.piece, self.job.point)] = self.clock + L.REFUSED
-        self.notice = self.clock + L.NOTICE
-    else
-        self.refused[key] = self.clock + L.REFUSED
+function L:_tick()
+    if self.job then return self:_run() end
+    local o, port = self.o, self.port
+    if (o.busy and o.busy()) or (o.taken and o.taken()) then
+        self.best = nil
+        self:_state("idle")
+        return self:_hint(nil)
     end
-    self.choice[key] = nil
-    self.log("VCL|LIVING|NO_WAY|" .. key .. "|" .. why)
-    return self:release(why)
+    -- Read every tick: a press must not wait for the next look around.
+    local pressed = port.pressed()
+    if pressed or self.clock >= self.scan_at then
+        self.scan_at = self.clock + L.SCAN
+        local x, y, z, h = port.where()
+        self.best = x and self:_look(x, y, z, h or 0) or nil
+    end
+    if not self.best then
+        self:_state("idle")
+        return self:_hint(self.clock < (self.notice or 0) and L.TEXT.no_room or nil)
+    end
+    self:_state("prompt")
+    self:_hint(text_of(self.best))
+    if pressed and self.clock >= self.quiet_until then self:_use(self.best) end
 end
 
--- Giving the player back ----------------------------------------------------------------------------------------------
--- Is this a place to stand: a floor at the right height, nothing across a body, nothing between the seat and it.
-function L:_free(x, y, base, sx, sy)
-    local ray = self.port.ray
-    local _, _, z = ray(x, y, base + 1.2, x, y, base - 0.6)
-    if not z or abs(z - base) > 0.3 then return nil end
-    if ray(sx, sy, base + 1.35, x, y, base + 1.35) then return nil end
-    for _, up in ipairs({ 0.4, 1.0 }) do
-        if ray(x - 0.27, y, base + up, x + 0.27, y, base + up) then return nil end
-        if ray(x, y - 0.27, base + up, x, y + 0.27, base + up) then return nil end
-    end
-    return z
-end
-
--- Where the player gets up: beside the furniture when there is room, else where he stood before (he was there).
-function L:_spot(job)
-    if self.port.ray then
-        for _, s in ipairs(job.point.exits) do
-            local x, y = world(job.piece, s[1], s[2])
-            local z = self:_free(x, y, job.floor, job.x, job.y)
-            if z then return { x, y, z + L.STAND, job.h } end
-        end
-    end
-    return job.from
-end
-
--- Does he have to be put somewhere? Not when he already stands clear of the furniture, nor when something else took
--- him over (a car, a fall, another place).
-function L:_must_place(job, why)
-    if why == "unwell" or why == "no_player" or why == "other" then return false end
-    local x, y, z = self.port.where()
-    if not x then return false end
-    if flat(x, y, job.x, job.y) > L.AWAY + 0.9 then return false end
-    if job.held or job.ghost then return true end
-    if abs(z - job.floor - L.STAND) > 0.3 then return true end
-    if job.chair then return false end          -- it stops nobody: it waits until he has walked off
-    local def = self.o.def(job.piece.model)
-    if not def then return true end
-    local lx, ly = G.to_local({ x = job.piece.x, y = job.piece.y, z = 0, heading = job.piece.h }, x, y, 0, 0)
-    return lx > def.bb_min[1] - 0.2 and lx < def.bb_max[1] + 0.2 and ly > def.bb_min[2] - 0.2 and ly < def.bb_max[2] + 0.2
-end
+-- The chair he sits on -------------------------------------------------------------------------------------------------
+-- piece.prop (see L.source) moves the object of a piece without touching what is saved. A record of self.chairs lives from
+-- the moment a chair is taken until it stands at its place again, solid: longer than the pose, whatever ended it.
 
 -- Ends whatever is in progress, now. Safe to call at any time, never raises. why: a word for the log.
 function L:release(why)
@@ -1023,80 +576,12 @@ end
 L.LIGHT_KEY = "lights"          -- name of the value in the home's own data (Core:set_data)
 L.LIGHT_SAVE = 2                -- seconds after the last press before it is written
 
-function L.pack_dark(list)
-    if #list == 0 then return nil end
-    local out = { "1" }
-    for i, p in ipairs(list) do
-        if i > 24 then break end
-        out[#out + 1] = string.format("%d,%d", floor(p[1] * 10 + 0.5), floor(p[2] * 10 + 0.5))
-            .. ((p[3] or 0) > 0 and "," .. floor(p[3] * 10 + 0.5) or "")
-    end
-    return table.concat(out, " ")
-end
--- Anything that is not understood is lit: a damaged value never leaves a home in the dark.
-function L.unpack_dark(text)
-    local out = {}
-    if type(text) ~= "string" or not text:find("^1 ") then return out end
-    for x, y, l in text:sub(2):gmatch(" (-?%d+),(-?%d+),?(%d*)") do
-        if #out < 24 then out[#out + 1] = { tonumber(x) / 10, tonumber(y) / 10, min(1, (tonumber(l) or 0) / 10) } end
-    end
-    return out
-end
-
-local function crosses(ax, ay, bx, by, w)
-    local function side(px, py, qx, qy, rx, ry) return (qx - px) * (ry - py) - (qy - py) * (rx - px) end
-    local a, b = side(w.x1, w.y1, w.x2, w.y2, ax, ay), side(w.x1, w.y1, w.x2, w.y2, bx, by)
-    local c, d = side(ax, ay, bx, by, w.x1, w.y1), side(ax, ay, bx, by, w.x2, w.y2)
-    return a * b <= 0 and c * d <= 0 and (a ~= 0 or b ~= 0)
-end
-
--- The room of a point: the one whose lamp it sees (a doorway parts two rooms, as in vcl_room_lamps), the nearest lamp
--- when it sees none (round a corner). lamps: vcl_room_lamps' list; walls: the partitions. 0 = a home of one room.
-function L.room_of(lamps, walls, x, y)
-    if not walls or #walls == 0 or not lamps or not lamps[1] or lamps[1].room == nil then return 0 end
-    local best, cost
-    for _, s in ipairs(lamps) do
-        local blocked = 0
-        for _, w in ipairs(walls) do
-            if crosses(x, y, s[1], s[2], w) then blocked = blocked + 1 end
-        end
-        local c = flat(x, y, s[1], s[2]) + blocked * 100
-        if not cost or c < cost then best, cost = s.room, c end
-    end
-    return best
-end
-
 -- Where the switches are, in the frame of the home: beside every opening of a partition, on both sides, and one
 -- beside the entrance, out of reach of the door's own E. { x, y, room }.
 -- later: the rooms are left out, to be asked one by one (see Rooms:_work).
 L.SWITCH_ASIDE = 0.3            -- metres beside the opening
 L.SWITCH_OFF = 0.3              -- metres in front of the wall
 L.ENTRANCE = 2.0
-function L.switch_places(w, d, walls, lamps, later)
-    local out = {}
-    local function put(x, y)
-        if x < -w / 2 or x > w / 2 or y < 0 or y > d then return end
-        out[#out + 1] = { x = x, y = y, room = not later and L.room_of(lamps, walls, x, y) or nil }
-    end
-    put(min(L.ENTRANCE, w / 2 - 0.3), 0.3)
-    for _, p in ipairs(walls or {}) do
-        local dx, dy = p.x2 - p.x1, p.y2 - p.y1
-        local len = sqrt(dx * dx + dy * dy)
-        if len > 0 then
-            dx, dy = dx / len, dy / len
-            for _, op in ipairs(p.openings or {}) do
-                local at = op.at + op.width + L.SWITCH_ASIDE
-                if at > len then at = op.at - L.SWITCH_ASIDE end
-                if at >= 0 then
-                    local x, y = p.x1 + dx * at, p.y1 + dy * at
-                    put(x - dy * L.SWITCH_OFF, y + dx * L.SWITCH_OFF)
-                    put(x + dy * L.SWITCH_OFF, y - dx * L.SWITCH_OFF)
-                end
-            end
-        end
-    end
-    return out
-end
 
 -- o.home(id) -> { frame = { x, y, z, heading }, w, d, version (changes with the partitions) }, or nil when it does not
 --    stand; asked often, so it must be cheap. o.walls(id) -> its partitions, o.lamps(w, d, walls) -> its lamps: asked
@@ -1161,69 +646,6 @@ function Rooms:_home(id)
 end
 -- How much light there is at this point of the home (its own measures): 1, L.DIM, or 0 when it is off.
 L.DIM = 0.4
--- room (optional): the room of that point when the caller knows it (every ceiling lamp does): nothing to work out then.
-function Rooms:level(id, x, y, room)
-    local s = self:_home(id)
-    if not s or next(s.rooms) == nil then return 1 end
-    if room ~= nil and #s.walls > 0 and s.known[room] then return s.rooms[room] or 1 end
-    if room ~= nil and #s.walls > 0 then return 1 end
-    return s.rooms[L.room_of(s.lamps, s.walls, x, y)] or 1
-end
-function Rooms:dark(id, x, y) return self:level(id, x, y) == 0 end
--- A value that changes whenever a lamp may have to be set again.
-function Rooms:version(id)
-    local s = self:_home(id)
-    return s and s.n or 0
-end
--- The switches of a home in the world, as L.new wants them.
-function Rooms:switches(id)
-    local s, h = self:_home(id)
-    if not s then return {} end
-    -- The same list as long as nothing changed: it is asked several times a second.
-    local f, k = h.frame, s.list
-    if k and k.n == s.n and k.places == s.places and k.x == f.x and k.y == f.y and k.z == f.z and k.heading == f.heading then return k.out end
-    local out = {}
-    for i, p in ipairs(s.places) do
-        local x, y, z = G.to_world(f, p.x, p.y, 0, 0)
-        out[i] = { id = id, x = x, y = y, z = z, room = p.room, on = s.rooms[p.room] ~= 0, level = s.rooms[p.room] or 1 }
-    end
-    s.list = { n = s.n, places = s.places, x = f.x, y = f.y, z = f.z, heading = f.heading, out = out }
-    return out
-end
-function Rooms:toggle(id, room) return self:_set(id, room, function(now) if now == nil then return 0 end return nil end) end
--- One press of a switch: full, dimmed, off, full again.
-function Rooms:press(id, room)
-    return self:_set(id, room, function(now) if now == nil then return L.DIM elseif now > 0 then return 0 end return nil end)
-end
-function Rooms:_set(id, room, next_level)
-    local s = self:_home(id)
-    if not s or s.todo and s.todo.rooms then return nil end         -- the dark rooms are not known yet: not to be lost
-    s.rooms[room] = next_level(s.rooms[room])
-    s.dark, s.n, s.save_at = {}, s.n + 1, self.clock + L.LIGHT_SAVE
-    local seen = {}
-    for _, p in ipairs(s.lamps) do
-        local r = lamp_room(s, p)
-        if s.rooms[r] and not seen[r] then
-            seen[r] = true
-            s.dark[#s.dark + 1] = { p[1], p[2], s.rooms[r] }
-        end
-    end
-    self.log(string.format("VCL|LIVING|ROOM|%s|%s|%s|dark=%d", id, tostring(room), s.rooms[room] and (s.rooms[room] > 0 and "dim" or "off") or "on", #s.dark))
-    if self.o.changed then self.o.changed(id) end
-    return not s.rooms[room]
-end
-function Rooms:_write(id, s)
-    s.save_at = nil
-    local ok, kept = pcall(self.o.save, id, L.pack_dark(s.dark))
-    if ok and kept ~= false then
-        s.refused = nil
-        return
-    end
-    -- The save was busy (a purchase, a sale): asked again, said once.
-    s.save_at = self.clock + L.LIGHT_SAVE
-    if not s.refused then self.log("VCL|LIVING|ROOM|NOT_SAVED|" .. id) end
-    s.refused = true
-end
 function Rooms:tick(dt)
     self.clock, self.left = self.clock + (dt or 0), L.LIGHT_WORK
     for id, s in pairs(self.homes) do
@@ -1291,8 +713,9 @@ function L.source(app)
             return S.list
         end
         local list = {}
-        for _, it in ipairs(app.interiors:list(id)) do
-            if L.classify(it.model) then list[#list + 1] = live(id, it) end
+        local function seat(it) return L.classify(it.model) ~= nil end
+        for _, it in ipairs(app.interiors:list(id, seat)) do
+            if seat(it) then list[#list + 1] = live(id, it) end
         end
         S.id, S.version, S.list, S.left = id, app.interiors:version(id), list, 5
         return list
@@ -1407,7 +830,8 @@ function L.game(ray)
     local function pad(name, button)
         return require("vcl_pad").read(vise.input, name, button)
     end
-    function P.pressed() return any({ 69 }, "just_pressed") or pad("pad_just_pressed", "Y") end
+    local E = { 69 }
+    function P.pressed() return any(E, "just_pressed") or pad("pad_just_pressed", "Y") end
     function P.exit()
         return any(L.EXIT_KEYS, "just_pressed") or pad("pad_just_pressed", "Y") or pad("pad_just_pressed", "B")
     end
@@ -1420,5 +844,19 @@ function L.game(ray)
     end
     return P
 end
+
+-- Seldom asked for: in vcl_living_more, loaded when they are asked for.
+-- (what the functions below share with this module)
+L._own = { flat = flat, seat_of = seat_of, world = world, lamp_room = lamp_room }
+require("vcl_memory").parts(L, "vcl_living_more", { "default", "keeper", "_say", "_use", "start", "edge", "_draw", "_clear", "_slide_one", "_slide",
+    "_next", "_refuse", "_free", "_spot", "_must_place", "pack_dark" })
+require("vcl_memory").parts(Rooms, "vcl_living_more", { "dark", "toggle", "press", "_set", "_write" })
+
+-- For where he is: in vcl_living_near, loaded when they are asked for.
+-- (what the functions below share with this module)
+L._near = { flat = flat }
+require("vcl_memory").parts(L, "vcl_living_near", { "classify", "points", "ways", "_points", "_sees", "spot", "unpack_dark", "room_of",
+    "switch_places" })
+require("vcl_memory").parts(Rooms, "vcl_living_near", { "level", "version", "switches" })
 
 return L

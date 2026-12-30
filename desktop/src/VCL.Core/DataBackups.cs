@@ -10,13 +10,14 @@ namespace Vcl.Core;
 public sealed record DataBackup(string Id, string At, string Reason, string Vcl, string Vise, bool HasData, int Saves, long Bytes);
 
 /// <summary>
-/// Copies of vcl.json and of the story saves, kept in the folder of VCL Desktop, away from the game. A copy counts only once it is
+/// Copies of vcl.json, of the looks of the cars (vcl_garage_shelf_N.json) and of the story saves, kept in the folder of VCL Desktop, away from the game. A copy counts only once it is
 /// complete; it is compared with its own hashes before it is put back; and what it replaces is copied first.
 /// </summary>
 public sealed partial class DataBackups(string folder, Action<string>? log = null)
 {
     [GeneratedRegex(@"\A[0-9]{8}-[0-9]{6}(-[0-9]+)?\z")] private static partial Regex IdText();
     [GeneratedRegex(@"\Avcl\.json\.before-[0-9]{8}-[0-9]{6}(-[0-9]+)?\z")] private static partial Regex ExchangeCopy();
+    [GeneratedRegex(@"\Avcl_garage_shelf_[1-9]\.json\z")] private static partial Regex ShelfName();
     const string Index = "backup.json";
     public string Folder => folder;
 
@@ -27,7 +28,7 @@ public sealed partial class DataBackups(string folder, Action<string>? log = nul
         foreach (var (name, hash) in all)
         {
             // a name of the list never leads out of the copy
-            if (hash is not string h || name.Split('/') is not { Length: > 0 } parts || parts.Any(p => p.Length == 0 || p.Trim('.').Length == 0 || p.IndexOfAny([':', '\\']) >= 0) || !(name == "vcl.json" || parts[0] == "saves" && parts.Length > 1)) return null;
+            if (hash is not string h || name.Split('/') is not { Length: > 0 } parts || parts.Any(p => p.Length == 0 || p.Trim('.').Length == 0 || p.IndexOfAny([':', '\\']) >= 0) || !(name == "vcl.json" || ShelfName().IsMatch(name) || parts[0] == "saves" && parts.Length > 1)) return null;
             o[name] = h;
         }
         return o;
@@ -37,7 +38,7 @@ public sealed partial class DataBackups(string folder, Action<string>? log = nul
     public DataBackup? Read(string id)
     {
         if (!IdText().IsMatch(id) || GameFolder.ReadObject(Path.Combine(folder, id, Index)) is not { } i || i.Get("format") is not "vcl-desktop-backup" || ReadFiles(i) is not { } files) return null;
-        return new DataBackup(id, i.Get("at") as string ?? "", i.Get("reason") as string ?? "manual", i.Get("vcl") as string ?? "", i.Get("vise") as string ?? "", files.ContainsKey("vcl.json"), files.Count(f => f.Key != "vcl.json"), i.Get("bytes") as long? ?? 0);
+        return new DataBackup(id, i.Get("at") as string ?? "", i.Get("reason") as string ?? "manual", i.Get("vcl") as string ?? "", i.Get("vise") as string ?? "", files.ContainsKey("vcl.json"), files.Count(f => f.Key.StartsWith("saves/", StringComparison.Ordinal)), i.Get("bytes") as long? ?? 0);
     }
     public List<DataBackup> List() => !Directory.Exists(folder) ? [] : Directory.EnumerateDirectories(folder).Select(d => Path.GetFileName(d)!).OrderDescending(StringComparer.Ordinal).Select(Read).OfType<DataBackup>().ToList();
 
@@ -65,6 +66,7 @@ public sealed partial class DataBackups(string folder, Action<string>? log = nul
                 files[name] = hash; bytes += new FileInfo(to).Length;
             }
             if (has) Add(data, "vcl.json");
+            foreach (var f in GameFolder.Shelves(game)) Add(f, Path.GetFileName(f));
             foreach (var f in saves?.Files ?? []) Add(Path.Combine(saves!.Path, f), "saves/" + f.Replace('\\', '/'));
             Files.WriteWhole(Path.Combine(part, Index), new JObj
             {
@@ -76,7 +78,7 @@ public sealed partial class DataBackups(string folder, Action<string>? log = nul
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             try { Directory.Delete(part, true); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
-            throw new InstallException("The copy could not be made: " + e.Message);
+            throw new InstallException("The copy could not be made: " + Files.Why(e) + "\nPut that right, then try again. Nothing was changed.");
         }
         log?.Invoke($"copy {id} made ({reason})");
         if (reason != "manual")
@@ -105,8 +107,10 @@ public sealed partial class DataBackups(string folder, Action<string>? log = nul
         if (!withData && !withSaves) throw new InstallException("Nothing was chosen to put back.");
         if (withSaves && saves is null) throw new InstallException("Say first where the folder of your story saves is. Nothing was changed.");
         var files = ReadFiles(GameFolder.ReadObject(Path.Combine(PathOf(id), Index))!)!;
-        var work = files.Where(f => f.Key == "vcl.json" ? withData : withSaves).Select(f => (From: Path.Combine(PathOf(id), f.Key.Replace('/', '\\')), Hash: f.Value,
-            To: f.Key == "vcl.json" ? GameFolder.Storage(game) : Path.Combine(saves!.Path, f.Key["saves/".Length..].Replace('/', '\\')))).ToList();
+        // A look never changes and the save names it: the files of now are at least as good, unless one is gone or cannot be read.
+        string Kept(string name) => Path.Combine(Path.GetDirectoryName(GameFolder.Storage(game))!, name);
+        var work = files.Where(f => f.Key == "vcl.json" ? withData : ShelfName().IsMatch(f.Key) ? GameFolder.ReadObject(Kept(f.Key)) is null : withSaves).Select(f => (From: Path.Combine(PathOf(id), f.Key.Replace('/', '\\')), Hash: f.Value,
+            To: f.Key == "vcl.json" || ShelfName().IsMatch(f.Key) ? Kept(f.Key) : Path.Combine(saves!.Path, f.Key["saves/".Length..].Replace('/', '\\')))).ToList();
         if (withData && !Directory.Exists(Path.GetDirectoryName(GameFolder.Storage(game)))) throw new InstallException("The game has not made the folder of vcl.json yet. Start it once with VCL, close it, then try again. Nothing was changed.");
         // the state of now, whole: it is also what comes back if a copy fails half way
         DataBackup? safety = File.Exists(GameFolder.Storage(game)) || saves is not null ? Create(game, saves, "before-restore") : null;
@@ -126,13 +130,13 @@ public sealed partial class DataBackups(string folder, Action<string>? log = nul
                 foreach (var to in done)
                 {
                     Files.Remove(to + ".vcl-new");
-                    var was = safety is null ? null : to == GameFolder.Storage(game) ? Path.Combine(safety, "vcl.json") : Path.Combine(safety, "saves", Path.GetRelativePath(saves!.Path, to));
+                    var was = safety is null ? null : Path.GetDirectoryName(to) == Path.GetDirectoryName(GameFolder.Storage(game)) ? Path.Combine(safety, Path.GetFileName(to)) : Path.Combine(safety, "saves", Path.GetRelativePath(saves!.Path, to));
                     if (was is not null && File.Exists(was)) { if (!File.Exists(to) || Files.Hash(to) != Files.Hash(was)) Files.CopyChecked(was, to, Files.Hash(was)); } else Files.Remove(to);
                 }
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException)
-            { throw new InstallException($"The copy could not be put back: {e.Message}\nWhat was there is kept in the copy \"{Path.GetFileName(safety)}\": restore it before you play.", true); }
-            throw new InstallException($"The copy could not be put back: {e.Message}\nWhat was there is back as it was.");
+            { throw new InstallException($"The copy could not be put back: {Files.Why(e)}\nWhat was there is kept in the copy \"{Path.GetFileName(safety)}\": restore it before you play.", true); }
+            throw new InstallException($"The copy could not be put back: {Files.Why(e)}\nWhat was there is back as it was. Put that right, then try again.");
         }
     }
 
@@ -142,7 +146,7 @@ public sealed partial class DataBackups(string folder, Action<string>? log = nul
         if (Verify(id) is { Count: > 0 } wrong) throw new InstallException($"This copy is damaged ({wrong[0]}).");
         var part = zip + ".part";
         try { Files.Remove(part); ZipFile.CreateFromDirectory(PathOf(id), part, CompressionLevel.Optimal, false); Files.MoveOver(part, zip); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InstallException("The file could not be written: " + e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InstallException("The file could not be written: " + Files.Why(e) + " Put that right, or choose another folder, then try again."); }
     }
 
     /// <summary>To the recycle bin of Windows, so that a mistake can be undone.</summary>

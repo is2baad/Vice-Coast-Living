@@ -133,4 +133,4 @@ function Fixtures.count(items)
     return out
 end
 
-return Fixtures
+return require("vcl_memory").page("vcl_fixtures", Fixtures)

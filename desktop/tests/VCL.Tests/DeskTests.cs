@@ -40,8 +40,8 @@ static partial class DeskTests
 {
     static string Payload => Path.Combine(Path.GetDirectoryName(Program.Here)!, "payload");
     const string Releases = """
-        [{"tag_name":"v0.2.0-rc1","name":"0.2.0 preview","body":"try","draft":false,"prerelease":true,"published_at":"2027-02-01T10:00:00Z","html_url":"https://github.com/is2baad/Vice-Coast-Living/releases/tag/v0.2.0-rc1","assets":[]},
-         {"tag_name":"v0.1.5","name":"","body":"fixes","draft":false,"prerelease":false,"published_at":"2027-01-10T10:00:00Z","html_url":"https://evil.example/x","assets":[{"name":"VCL-Setup.exe","size":5,"digest":"sha256:2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824"}]},
+        [{"tag_name":"v0.3.0-rc1","name":"0.3.0 preview","body":"try","draft":false,"prerelease":true,"published_at":"2027-02-01T10:00:00Z","html_url":"https://github.com/is2baad/Vice-Coast-Living/releases/tag/v0.3.0-rc1","assets":[]},
+         {"tag_name":"v0.2.5","name":"","body":"fixes","draft":false,"prerelease":false,"published_at":"2027-01-10T10:00:00Z","html_url":"https://evil.example/x","assets":[{"name":"VCL-Setup.exe","size":5,"digest":"sha256:2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824"}]},
          {"tag_name":"v0.0.9","draft":false,"prerelease":false,"assets":null},{"tag_name":"v9.9.9","draft":true},{"tag_name":"nightly"},7]
         """;
 
@@ -59,7 +59,7 @@ static partial class DeskTests
             Game = InstallTests.NewGame(D);
             Data = new AppData(D.At("data"));
             Studio = new StudioService(Path.Combine(Payload, "studio"), D.At("pages"), "https://studio.vcl.example") { Running = _ => GameRun.Closed };
-            Desk = new Desk(D.At("program"), Payload, Data, Studio, Shell, "0.1.3", updates ?? new Updates(null, new FakeNetwork(HttpStatusCode.NotFound, "")), () => Running, [D.Path]);
+            Desk = new Desk(D.At("program"), Payload, Data, Studio, Shell, "0.2.0", updates ?? new Updates(null, new FakeNetwork(HttpStatusCode.NotFound, "")), () => Running, [D.Path]);
         }
         public JObj Ask(string name, params (string, object?)[] args)
         {
@@ -84,7 +84,7 @@ static partial class DeskTests
         s = O(b.Do("game.use", ("path", b.Game)));
         Check.That(O(s["game"])["path"] as string == b.Game && O(s["mod"])["state"] is "notinstalled" && b.Studio.Storage == GameFolder.Storage(b.Game), "chosen, and the Studio is linked");
         var r = O(b.Do("mod.install"));
-        Check.That(r["version"] is "0.1.3" && b.Shell.Did.Contains("tell progress"), "installed, with real progress");
+        Check.That(r["version"] is "0.2.0" && b.Shell.Did.Contains("tell progress"), "installed, with real progress");
         Check.That(O(b.Do("mod.check"))["state"] is "installed" && O(b.Do("backups.list"))["data"] is JArr { Count: 0 }, "a first installation has nothing to keep");
         File.WriteAllText(Path.Combine(b.Game, @"scripts\lib\vcl_core.luau"), "x");
         b.Do("mod.install");
@@ -154,6 +154,21 @@ static partial class DeskTests
         var index = Path.Combine(b.Desk.GameBackups.Folder, safety, "backup.json");
         File.WriteAllText(index, File.ReadAllText(index).Replace("\"vcl.json\":", "\"saves/../../../a.sav\":"));
         Check.That(b.Desk.GameBackups.Read(safety) is null, "a name that leads outside");
+    }
+
+    [Test] static void The_looks_of_the_cars_are_copied_and_only_put_back_where_they_are_missing()
+    {
+        using var b = new Bench();
+        b.Do("game.use", ("path", b.Game));
+        string At(int i) => Path.Combine(Path.GetDirectoryName(GameFolder.Storage(b.Game))!, $"vcl_garage_shelf_{i}.json");
+        for (int i = 1; i <= 3; i++) File.WriteAllText(At(i), "{\"shelf\":1,\"n\":" + i + "}");
+        var made = b.Desk.GameBackups.Create(b.Game, null, "manual");
+        Check.That(made is { HasData: true, Saves: 0 } && b.Desk.GameBackups.Verify(made.Id).Count == 0, "they are no saves");
+        File.Delete(At(1)); File.WriteAllText(At(2), "{\"shelf\":1,"); File.WriteAllText(At(3), "{\"shelf\":1,\"n\":33}");
+        var safety = b.Desk.GameBackups.Restore(made.Id, b.Game, null, true, false, () => []);
+        Check.That(File.ReadAllText(At(1)).Contains(":1}") && File.ReadAllText(At(2)).Contains(":2}"), "the one that was gone and the one that was damaged are back");
+        Check.That(File.ReadAllText(At(3)).Contains("33"), "one that is good stays: newer cars are in it");
+        Check.That(File.ReadAllText(Path.Combine(b.Desk.GameBackups.Folder, safety!.Id, "vcl_garage_shelf_2.json")) == "{\"shelf\":1,", "what was replaced is kept");
     }
 
     [Test] static void Automatic_copies_are_limited_and_the_players_own_stay()
@@ -270,7 +285,7 @@ static partial class DeskTests
 
     [Test] static void Versions_are_ordered()
     {
-        string[] order = ["0.0.9", "0.1.0-alpha", "0.1.0-alpha.1", "0.1.0-rc.2", "0.1.0-rc.10", "0.1.0", "v0.1.1", "0.2.0", "0.10.0", "1.0.0"];
+        string[] order = ["0.0.9", "0.1.0-alpha", "0.1.0-alpha.1", "0.1.0-rc.2", "0.1.0-rc.10", "0.1.0", "v0.1.1", "0.3.0", "0.10.0", "1.0.0"];
         for (int i = 0; i < order.Length; i++) for (int j = 0; j < order.Length; j++) Check.That(Math.Sign(Updates.Compare(order[i], order[j])) == Math.Sign(i.CompareTo(j)), $"{order[i]} and {order[j]}");
         Check.That(!Updates.IsVersion("1.2") && !Updates.IsVersion("1.2.3 x") && Updates.IsVersion("v1.2.3-rc1"), "what a version is");
     }
@@ -282,12 +297,12 @@ static partial class DeskTests
         {
             b.Refused("updates.verify");
             var s = O(b.Do("updates.check"));
-            Check.That(s["newer"] is "0.1.5" && s["releases"] is JArr { Count: 2 } && s["test"] is false, "the stable channel");
+            Check.That(s["newer"] is "0.2.5" && s["releases"] is JArr { Count: 2 } && s["test"] is false, "the stable channel");
             Check.That(net.Asked!.StartsWith(Updates.Address, StringComparison.Ordinal) && net.Asked.Contains("User-Agent=VCL-Desktop") && !net.Asked.Contains(Environment.UserName, StringComparison.OrdinalIgnoreCase), "what is sent: " + net.Asked);
             b.Do("settings.set", ("key", "updates.channel"), ("value", "preview"));
-            Check.That(O(b.Do("updates.state"))["newer"] is "0.2.0-rc1", "the preview channel");
+            Check.That(O(b.Do("updates.state"))["newer"] is "0.3.0-rc1", "the preview channel");
             b.Shell.Picked = [b.D.Write("VCL-Setup.exe", "hello")];
-            Check.That(O(b.Do("updates.verify"))["release"] is "0.1.5", "a file that is what was published");
+            Check.That(O(b.Do("updates.verify"))["release"] is "0.2.5", "a file that is what was published");
             b.Shell.Picked = [b.D.Write(@"x\VCL-Setup.exe", "hello!")];
             var v = O(b.Do("updates.verify"));
             Check.That(v["release"] is null && v["named"] is true, "the same name, another content");
@@ -297,7 +312,7 @@ static partial class DeskTests
             using (var b = new Bench(new Updates(null, new FakeNetwork(code, "")))) Check.That(b.Refused("updates.check").Contains(word), word);
         using (var b = new Bench(new Updates(null, new FakeNetwork(HttpStatusCode.OK, "<html>")))) Check.That(b.Refused("updates.check").Contains("could not be read"), "not a list");
         using (var b = new Bench()) Check.That(O(b.Do("updates.check")) is var s && s["checked"] is true && s["published"] is 0L && s["newer"] is null, "the project is not public yet");
-        Check.Same(Updates.Pages + "releases", Updates.Read(Encoding.UTF8.GetBytes(Releases)).First(r => r.Version == "0.1.5").Page, "a page elsewhere is never offered");
+        Check.Same(Updates.Pages + "releases", Updates.Read(Encoding.UTF8.GetBytes(Releases)).First(r => r.Version == "0.2.5").Page, "a page elsewhere is never offered");
     }
 
     [Test] static void The_report_names_nobody()

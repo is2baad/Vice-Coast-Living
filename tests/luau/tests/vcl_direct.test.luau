@@ -316,6 +316,28 @@ T.test("another variant on the spot keeps place, turn and height; up and down ar
     T.equal(s.ed:swap_model("prop_sofa"), false)
 end)
 
+T.test("taken elsewhere with a piece in hand: the locked view and his body are given back ; the view free, the leash alone decides", function()
+    T.wait(1)
+    for _, locked in ipairs({ true, false }) do
+        local s = setup({ locked = locked })
+        s.dir:start("flat", s.down)
+        T.truthy(s.ed:begin_new("flat", "prop_sofa"))
+        s.run(0.3)
+        local n = s.int:count("flat")
+        s.here = nil                                        -- (his body: the camera of the locked view stays where it was)
+        s.run(1.0)
+        T.equal(s.ed:active(), true)
+        s.run(1.0)
+        T.equal(s.ed:active(), not locked)
+        T.equal(s.dir:active(), not locked)
+        T.equal(s.int:count("flat"), n)
+        if locked then
+            T.equal(s.w.locked, nil)
+            T.truthy(string.find(s.notes[#s.notes], "left the home", 1, true) ~= nil)
+        end
+    end
+end)
+
 -- ---------------------------------------------------------------- the locked view and its pointer
 
 T.test("locked view: the view stands still, the mouse moves a pointer, and the pointer picks what it is on", function()

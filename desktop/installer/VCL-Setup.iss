@@ -180,7 +180,7 @@ begin
   if GetSpaceOnDisk64(ExpandConstant('{localappdata}'), Free, Total) and (Free < Int64(700) * 1024 * 1024) then Text := Text + #13#10 + '    Room on the disk: LOW. VCL Desktop needs about 150 MB, and your copies some more.';
   Text := Text + #13#10#13#10 + 'To play with VCL in the game' + #13#10 + '    Your own copy of the game.' + #13#10;
   if Found <> '' then Text := Text + '    VISE 0.9.7 or later: VISE found in ' + Found + '.'
-  else Text := Text + '    VISE 0.9.7 or later: NOT FOUND in the usual places. Its page: github.com/letilav0/VISE/releases';
+  else Text := Text + '    VISE 0.9.7 or later: NOT FOUND in the usual places. VCL Desktop can install it for you, from its official page.';
   Text := Text + #13#10#13#10 + '.NET is inside VCL Desktop, and Python is not needed.' + #13#10#13#10 + 'You can go on if something is missing: the page "Requirements" of VCL Desktop has the links.';
   ChecksPage.MsgLabel.Caption := Text;
   ChecksPage.MsgLabel.AutoSize := True;
@@ -207,7 +207,7 @@ function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
   if (CurPageID = GamePage.ID) and not WizardSilent and not HasVise(GameFolder) then begin   { silent: VCL.exe refuses the folder, and the exit code says it }
-    SuppressibleMsgBox('VISE was not found in this folder. Choose the folder that holds the "scripts" folder of VISE. If VISE is not installed yet, install it first, or go back and choose the Studio only.', mbError, MB_OK, IDOK);
+    SuppressibleMsgBox('VISE was not found in this folder. Choose the folder that holds the "scripts" folder of VISE. If VISE is not installed yet, go back and choose "VCL Desktop and the Studio only": VCL Desktop can then install the official VISE, and VCL after it.', mbError, MB_OK, IDOK);
     Result := False;
   end;
 end;

@@ -432,6 +432,17 @@ T.test("the page of the buildings: the nearest, then the districts, made only wh
     kit:on_open()
     kit:on_open()
     T.equal(#kit.rows, 1)
+    -- rows that were not ready are asked again at the next opening, and take the place of what stood there
+    kit = { rows = {}, add = function(self, r) self.rows[#self.rows + 1] = r end }
+    local asked = 0
+    Menu.lazy(UI, "x", function()
+        asked = asked + 1
+        if asked == 1 then return { UI.info("Reading", "") }, true end
+        return { UI.info("a", "b"), UI.info("c", "d") }
+    end)
+    kit:on_open() T.equal(#kit.rows, 1)
+    kit:on_open() T.equal(#kit.rows, 2) T.equal(kit.rows[1].label, "a")
+    kit:on_open() T.equal(asked, 2)
 end)
 
 T.test("every surveyed site is sound: unverified, no apartment by default, and at least one room can be built", function()

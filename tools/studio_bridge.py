@@ -72,6 +72,7 @@ def kept_key(data, key):
 
 COPIES = 20              # dated copies of the storage file kept next to it
 CAP = 64 * 1024          # VISE: bytes per script
+SPARE = 2 * 1024         # bytes left free when copies go: the game writes there too
 MAX_ITEMS = 400
 KEEP = 10                # kept projects per home
 BACKUP_FORMAT = "vcl-backup"
@@ -115,6 +116,8 @@ def _shape(p):
         return "damaged (frame)"
     if finish not in (None, [], {}) and not (isinstance(finish, dict) and all(_text(k, 40) and _text(v, 2000) for k, v in finish.items())):
         return "damaged (finish)"
+    if p.get("lift") is not None and not _text(p["lift"], 10):
+        return "damaged (lift)"
     rows = lambda key, most: p.get(key) in (None, {}) or isinstance(p[key], list) and len(p[key]) <= most
     if not rows("zones", 16) or not all(isinstance(z, dict) and all(_num(z.get(k)) for k in ("x", "y", "hx", "hy", "zmin", "zmax")) and _num(z.get("angle") or 0)
                                         and _text(z.get("kind") or "", 20) for z in p.get("zones") or []):
@@ -790,11 +793,38 @@ def unreadable(data):
     return None
 
 
+def _written(data):
+    return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def make_room(data):
+    """The file is full: the copies the game made of the homes it was not in lately go, one by one, until it fits. The game makes each
+    again at the next visit (core/vcl_studio_link.luau does the same). A home with a plan on its way keeps its copy. Changes data."""
+    gone = []
+    for key in (KEY, KEY + "_trial"):
+        b = data.get(key)
+        if not isinstance(b, dict) or not isinstance(b.get("outbox"), dict):
+            continue
+        out, inbox = dict(b["outbox"]), b.get("inbox") if isinstance(b.get("inbox"), dict) else {}
+        recent = [x for x in b.get("recent") or [] if x in out] if isinstance(b.get("recent"), list) else []
+        for pid in sorted(x for x in out if x not in recent) + recent[:0:-1]:
+            if len(_written(data).encode("utf-8")) <= CAP - SPARE:
+                break
+            if pid in inbox:
+                continue
+            del out[pid]
+            gone.append(pid)
+            data[key] = dict(b, outbox=out, **({"recent": [x for x in recent if x in out]} if recent else {}))
+    return gone
+
+
 def save(path, data):
     data = _each(data, close_project)
-    text = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    text = _written(data)
+    if len(text.encode("utf-8")) > CAP and make_room(data):
+        text = _written(data)
     if len(text.encode("utf-8")) > CAP:
-        raise SystemExit("The storage file would pass VISE's %d-byte limit: nothing was written." % CAP)
+        raise SystemExit("The file the game shares with the Studio has reached its limit (%d KB): nothing was written." % (CAP // 1024))
     why = unreadable(data)
     if why:
         raise SystemExit("The game could not read the file back (%s): nothing was written." % why)
@@ -858,7 +888,204 @@ def _one_at_a_time(change):
     return run
 
 
-put, set_layout, set_remote_order, set_remote_plan = map(_one_at_a_time, (put, set_layout, set_remote_order, set_remote_plan))
+# Parkings and private garages -------------------------------------------------------------------------------------
+# The game tells what it has ("vcl_parkings"), the Studio leaves plans ("vcl_parking_plans"), the game says what it did with
+# them ("vcl_parking_plans_status"). A plan is one line of text (core/vcl_parking_plan.luau, Plan.encode): only its shape is
+# looked at here, the page and the game check what it says. A plan holds no price, no car and no right.
+PARKINGS_KEY = "vcl_parkings"
+PARKING_PLANS_KEY = "vcl_parking_plans"
+PARKING_STATUS_KEY = "vcl_parking_plans_status"
+PARKING_TARGET = re.compile(r"pk_[a-z0-9][a-z0-9_.-]{0,39}|garage\.[1-9][0-9]{0,2}", re.ASCII)
+PARKING_TEXT = re.compile(r"([01])\|([0-9]{1,3})\|([a-z]{1,16})\|([\x20-\x7b\x7d\x7e]{0,40})", re.ASCII)
+PARKING_STATUS_TEXT = re.compile(r"(applied|waiting|refused)\|[\x20-\x7e]{0,80}", re.ASCII)
+PARKING_PLAN = re.compile(r"VP[0-9]{1,3}\|[\x20-\x7e]{1,4090}", re.ASCII)
+MOST_PARKINGS, MOST_PLANS = 40, 24
+
+
+def parking_target(target):
+    return isinstance(target, str) and PARKING_TARGET.fullmatch(target) is not None
+
+
+def parking_plan(text):
+    return isinstance(text, str) and PARKING_PLAN.fullmatch(text) is not None
+
+
+def _parking_rows(value, name, fits):
+    rows = value.get(name) if isinstance(value, dict) else None
+    return {k: v for k, v in (rows.items() if isinstance(rows, dict) else []) if parking_target(k) and fits(v)}
+
+
+def _parking_mode(data):
+    told = data.get(kept_key(data, PARKINGS_KEY))
+    return told, told.get("mode") if isinstance(told, dict) and told.get("mode") in REMOTE_MODES else None
+
+
+def _plans_waiting(data, mode):
+    left = data.get(kept_key(data, PARKING_PLANS_KEY))
+    return _parking_rows(left, "plans", parking_plan) if mode and isinstance(left, dict) and left.get("mode") == mode else {}
+
+
+def get_parkings(storage):
+    """{ "mode": "real" | "trial" | None (the game has not said yet), "parkings": { target: { "owned", "places", "kind", "name" } },
+    "plans": { target: the plan it has now }, "waiting": { target: plan left for it }, "status": { target: text } }.
+    Damaged entries are left out."""
+    data = load(storage)
+    told, mode = _parking_mode(data)
+    parkings = {}
+    for k, v in sorted(_parking_rows(told, "parkings", lambda v: isinstance(v, str) and PARKING_TEXT.fullmatch(v)).items())[:MOST_PARKINGS]:
+        m = PARKING_TEXT.fullmatch(v)
+        parkings[k] = {"owned": m.group(1) == "1", "places": int(m.group(2)), "kind": m.group(3), "name": m.group(4)}
+    said = data.get(kept_key(data, PARKING_STATUS_KEY))
+    status = _parking_rows({"said": said}, "said", lambda v: isinstance(v, str) and PARKING_STATUS_TEXT.fullmatch(v))
+    return {"mode": mode, "parkings": parkings, "plans": {k: v for k, v in _parking_rows(told, "plans", parking_plan).items() if k in parkings},
+            "waiting": _plans_waiting(data, mode), "status": status}
+
+
+def set_parking_plan(storage, target, text):
+    """Leaves one plan for the game, or takes it back (text None). Written for the game that told its parkings (real or trial);
+    plans left for the other one are dropped. Every other key is kept, the file is copied first (see save). Returns (None, info)
+    with info = { target, changed, mode }, or (code, {}): "bad_target", "bad_plan", "no_report", "unknown_parking", "not_owned",
+    "too_many". Whether the game runs is the caller's business."""
+    if not parking_target(target):
+        return "bad_target", {}
+    if text is not None and not parking_plan(text):
+        return "bad_plan", {}
+    data = load(storage)
+    told, mode = _parking_mode(data)
+    if not mode:
+        return "no_report", {}
+    if text is not None:
+        row = _parking_rows(told, "parkings", lambda v: isinstance(v, str) and PARKING_TEXT.fullmatch(v)).get(target)
+        if row is None:
+            return "unknown_parking", {}
+        if not row.startswith("1"):
+            return "not_owned", {}
+    plans = _plans_waiting(data, mode)
+    info = {"target": target, "changed": plans.get(target) != text, "mode": mode}
+    if not info["changed"]:
+        return None, info
+    if text is None:
+        plans.pop(target, None)
+    else:
+        plans[target] = text
+        if len(plans) > MOST_PLANS:
+            return "too_many", {}
+    if plans:
+        data[kept_key(data, PARKING_PLANS_KEY)] = {"mode": mode, "plans": plans}
+    else:
+        data.pop(kept_key(data, PARKING_PLANS_KEY), None)
+    save(storage, data)
+    return None, info
+
+
+# Villas of several storeys ----------------------------------------------------------------------------------------
+# The same three-way talk as for the parkings: "vcl_villas" (what the game has), "vcl_villa_plans" (what the Studio leaves),
+# "vcl_villa_plans_status". A game that does not know villas never writes the first one: nothing can be left for it then.
+# A plan is one line of text (core/vcl_villa_plan.luau, Plan.encode): only its shape is looked at here.
+VILLAS_KEY = "vcl_villas"
+VILLA_PLANS_KEY = "vcl_villa_plans"
+VILLA_STATUS_KEY = "vcl_villa_plans_status"
+VILLA_KEPT_KEY = "vcl_villa_layouts"        # the plans the game keeps for each villa, "+" before one that was built: only read here
+VILLA_STATUS_TEXT = re.compile(r"(applied|waiting|refused)\|[\x20-\x7e]{0,250}", re.ASCII)
+VILLA_TARGET = re.compile(r"villa\.[a-z0-9][a-z0-9_.-]{0,41}", re.ASCII)
+VILLA_TEXT = re.compile(r"([01])\|([1-9])\|([0-9]{1,3})x([0-9]{1,3})\|([\x20-\x7b\x7d\x7e]{0,40})", re.ASCII)
+VILLA_PLAN = re.compile(r"VV[0-9]{1,3}\|[\x20-\x7e]{1,4796}", re.ASCII)
+MOST_VILLAS = 24
+
+
+def villa_target(target):
+    return isinstance(target, str) and VILLA_TARGET.fullmatch(target) is not None
+
+
+def villa_plan(text):
+    return isinstance(text, str) and VILLA_PLAN.fullmatch(text) is not None
+
+
+def _villa_rows(value, name, fits):
+    rows = value.get(name) if isinstance(value, dict) else None
+    return {k: v for k, v in (rows.items() if isinstance(rows, dict) else []) if villa_target(k) and fits(v)}
+
+
+def _villas_told(data):
+    told = data.get(kept_key(data, VILLAS_KEY))
+    mode = told.get("mode") if isinstance(told, dict) and told.get("mode") in REMOTE_MODES else None
+    left = data.get(kept_key(data, VILLA_PLANS_KEY))
+    waiting = _villa_rows(left, "plans", villa_plan) if mode and isinstance(left, dict) and left.get("mode") == mode else {}
+    return told, mode, _villa_rows(told, "villas", lambda v: isinstance(v, str) and VILLA_TEXT.fullmatch(v)), waiting
+
+
+def _villas_kept(data):
+    """{ target: [ the plans the game keeps for it ] }. One text alone is how it was written at first."""
+    kept, out = data.get(kept_key(data, VILLA_KEPT_KEY)), {}
+    for k, v in (kept.items() if isinstance(kept, dict) else []):
+        texts = [t[1:] if isinstance(t, str) and t.startswith("+") else t for t in (v if isinstance(v, list) else [v])]
+        texts = [t for t in texts if villa_plan(t)]
+        if villa_target(k) and texts:
+            out[k] = texts
+    return out
+
+
+def get_villas(storage):
+    """{ "mode": "real" | "trial" | None (this game does not know villas, or has not said yet), "villas": { target: { "owned", "levels",
+    "w", "d", "name" } }, "plans": { target: the plan it has now }, "designs": { target: all the plans kept for it }, "worth": { target:
+    what its building work was paid }, "waiting", "status" }. Damaged entries are left out."""
+    data = load(storage)
+    told, mode, rows, waiting = _villas_told(data)
+    villas = {}
+    for k, v in sorted(rows.items())[:MOST_VILLAS]:
+        m = VILLA_TEXT.fullmatch(v)
+        villas[k] = {"owned": m.group(1) == "1", "levels": int(m.group(2)), "w": int(m.group(3)), "d": int(m.group(4)), "name": m.group(5)}
+    status = _villa_rows({"said": data.get(kept_key(data, VILLA_STATUS_KEY))}, "said", lambda v: isinstance(v, str) and VILLA_STATUS_TEXT.fullmatch(v))
+    kept = _villas_kept(data) if mode else {}
+    plans = _villa_rows(told, "plans", lambda v: isinstance(v, str))
+    for k, v in plans.items():                                      # "@" and the number at the end of one of those kept
+        if v.startswith("@"):
+            plans[k] = next((t for t in kept.get(k, []) if t.rsplit("|", 1)[-1] == v[1:]), None)
+    worth = _villa_rows(told, "worth", lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e10)
+    return {"mode": mode, "villas": villas, "plans": {k: v for k, v in plans.items() if k in villas and villa_plan(v)}, "designs": {k: v for k, v in kept.items() if k in villas},
+            "worth": {k: int(v) for k, v in worth.items() if k in villas}, "waiting": waiting, "status": status}
+
+
+ANY = object()
+
+
+def set_villa_plan(storage, target, text, over=ANY):
+    """Leaves the plan of one villa for the game, or takes it back (text None), as set_parking_plan does. Returns (None, info) or
+    (code, {}): "bad_target", "bad_plan", "no_report", "unknown_villa", "not_owned", "too_many". over: the only plan that waits which may be
+    replaced (None: none) ; else "waits", with it."""
+    if not villa_target(target):
+        return "bad_target", {}
+    if text is not None and not villa_plan(text):
+        return "bad_plan", {}
+    data = load(storage)
+    _, mode, rows, plans = _villas_told(data)
+    if not mode:
+        return "no_report", {}
+    if text is not None:
+        if target not in rows:
+            return "unknown_villa", {}
+        if not rows[target].startswith("1"):
+            return "not_owned", {}
+    info = {"target": target, "changed": plans.get(target) != text, "mode": mode}
+    if not info["changed"]:
+        return None, info
+    if over is not ANY and text is not None and plans.get(target) not in (None, over):
+        return "waits", {"waiting": plans[target]}
+    if text is None:
+        plans.pop(target, None)
+    else:
+        plans[target] = text
+        if len(plans) > MOST_PLANS:
+            return "too_many", {}
+    if plans:
+        data[kept_key(data, VILLA_PLANS_KEY)] = {"mode": mode, "plans": plans}
+    else:
+        data.pop(kept_key(data, VILLA_PLANS_KEY), None)
+    save(storage, data)
+    return None, info
+
+
+put, set_layout, set_remote_order, set_remote_plan, set_parking_plan, set_villa_plan = map(_one_at_a_time, (put, set_layout, set_remote_order, set_remote_plan, set_parking_plan, set_villa_plan))
 
 
 def box(data):

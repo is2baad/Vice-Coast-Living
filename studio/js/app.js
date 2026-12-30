@@ -13,9 +13,23 @@
       if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v;
       else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== undefined && v !== null) n.setAttribute(k, v);
     }
+    if (tag === 'a' && attrs && attrs.onclick && !attrs.href) press(n);
     for (const c of [].concat(children || [])) if (c) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
     return n;
   };
+  // A line that shows something when it is clicked ("Check"): reached with Tab, used with Enter or Space. Its box is often written again
+  // by what it did: the line in its place has the keyboard then.
+  function press(n) {
+    n.setAttribute('role', 'button'); n.setAttribute('tabindex', '0');
+    n.addEventListener('keydown', (e) => {
+      if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault(); e.stopPropagation();
+      const all = (box) => [...((box && box.querySelectorAll && box.querySelectorAll('a[role=button]')) || [])], box = n.closest && n.closest('#audit'), i = all(box).indexOf(n);
+      n.click();
+      const next = n.isConnected === false && !$('dialog').open ? all(box)[i] : null;
+      if (next) next.focus();
+    });
+  }
   // a small drawing in lines (null where the page cannot draw: the word takes its place)
   const icon = (d) => {
     if (!document.createElementNS) return null;
@@ -58,7 +72,7 @@
   };
 
   const catalog = P.Catalog(root.VCL_CATALOG || { categories: [] });
-  const defOf = (model) => catalog.def(model);
+  const defOf = (model) => catalog.def(model) || root.VCLGaragePlan.piece(model);
   // The homes: the fixed ones, and for each building the apartments of the layout chosen for it (Buildings).
   // A layout is one of the ready-made ones of the data (js/buildings-data.js, when it is there), or one composed here with the
   // game's own computation (P.Layouts); a surveyed site has no apartment until a layout is composed for it.
@@ -154,13 +168,17 @@
   const movable = () => selected().filter((i) => !i.locked);
   const isHidden = (id) => S.hidden.has(id);
   const LOCKED = 'This piece is locked: press K, or "Unlock", to change it.';
+  // A garage and a villa are projects like any other (js/garage-doc.js, js/villa-doc.js); Garage: the tools of the one that is open.
+  const VD = root.VCLVillaDoc, GD = Object.assign({}, root.VCLGarageDoc, {
+    open: (p) => VD.open(p) || root.VCLGarageDoc.open(p), pack: (d) => (d.villa ? VD.pack(d) : root.VCLGarageDoc.pack(d)), rescue: (p) => VD.rescue(p) || root.VCLGarageDoc.rescue(p),
+    isGarage: (p) => VD.isVilla(p) || root.VCLGarageDoc.isGarage(p), words: (p) => (VD.isVilla(p) ? VD.words(p) : root.VCLGarageDoc.words(p)), preset: (id) => VD.preset(id) || root.VCLGarageDoc.preset(id), start: (id) => VD.start(id) || root.VCLGarageDoc.start(id) });
   const homeAngle = () => { const z = S.doc.zones.find((q) => q.kind !== 'exterior') || S.doc.zones[0]; return z ? z.angle || 0 : 0; };
   function freshId() { return (S.doc.items.reduce((m, i) => Math.max(m, i.id), 0) || 0) + 1; }
 
   // o.groups: the groups kept with that project (lists of item positions); o.name: the name it is saved under.
   // o.dirty: it was not saved in "My projects" yet (a working copy, or the page opened again).
   function load(project, keepView, o) {
-    const next = E.open(project), lost = P.Windows.parse(project.finish && project.finish.windows).dropped.length + P.Doors.read(project.doors, (Array.isArray(project.walls) ? project.walls : []).map(P.wallFromRow));
+    const next = GD.open(project), lost = P.Windows.parse(project.finish && project.finish.windows).dropped.length + P.Doors.read(project.doors, (Array.isArray(project.walls) ? project.walls : []).map(P.wallFromRow));
     keepDraft(project);
     S.doc = next;
     S.groups = P.Groups.fromIndexes(o && o.groups, S.doc.items); S.name = (o && o.name) || null;
@@ -181,9 +199,10 @@
     }
     if (lost) note += (note ? ' ' : '') + (lost === 1 ? 'One window or inner door of this project could not be read: it was left out.' : lost + ' windows or inner doors of this project could not be read: they were left out.');
     if (note) { toast(note, true); carry = note; Promise.resolve().then(() => { carry = ''; }); }
-    S.sel.clear(); S.wsel = null; S.hidden.clear(); S.again = null; S.win = null; S.history.clear(); S.floor = 0; S.dirty = !!(o && o.dirty); S.measure = null;
+    S.sel.clear(); S.wsel = null; S.hidden.clear(); S.again = null; S.win = null; S.history.clear(); S.floor = 0; S.dirty = !!(o && o.dirty); S.measure = null; Garage.clear();
     if (!keepView) fit();
     changed(true);
+    Garage.entered();
     renderPropertySelect();
   }
   // Gives the open document the room of `unit` (an apartment of a layout) when it has another one. Returns what
@@ -197,7 +216,7 @@
   function fitDoc(unit) {
     if (P.sameRoom(P.pack(S.doc), unit.project)) return null;
     const now = P.expand(unit.project);
-    S.doc.entry = null;
+    S.doc.entry = null; S.doc.lift = null;
     S.doc.zones = now.zones; S.doc.floors = now.floors; S.doc.frame = now.frame; S.doc.property.name = now.property.name;
     const note = unit.project.meta && unit.project.meta.note;
     S.doc.meta = Object.assign({}, S.doc.meta); if (note) S.doc.meta.note = note; else delete S.doc.meta.note;
@@ -209,37 +228,38 @@
     return parts.join(' and ') + (o.items + o.walls === 1 ? ' is' : ' are') + ' now outside the room (nothing was removed: see "Check").';
   }
   // Call BEFORE changing items: remembers the state for undo.
-  const snapshot = () => ({ items: S.doc.items, walls: S.doc.walls, groups: S.groups, finish: S.doc.finish, entry: S.doc.entry, names: S.doc.names, lighter: S.doc.lighter });
+  const snapshot = () => ({ items: S.doc.items, walls: S.doc.walls, groups: S.groups, finish: S.doc.finish, entry: S.doc.entry, lift: S.doc.lift, names: S.doc.names, lighter: S.doc.lighter, parking: S.doc.parking, villa: S.doc.villa });
   function remember() { S.history.push(snapshot()); }
-  function restore(s) { if (!s) return; S.doc.items = s.items; S.doc.walls = s.walls || []; S.groups = s.groups || []; S.doc.finish = s.finish || {}; S.doc.entry = s.entry || null; S.doc.names = s.names || []; S.doc.lighter = !!s.lighter; S.win = null; S.sel.clear(); S.wsel = null; changed(); }
-  function groupIndexes() { return P.Groups.toIndexes(S.groups, S.doc.items); }
+  function restore(s) { if (!s) return; if (s.parking) { S.doc.parking = s.parking; Garage.sync(); } if (s.villa) { S.doc.villa = s.villa; Garage.sync(); } S.doc.items = s.items; S.doc.walls = s.walls || []; S.groups = s.groups || []; S.doc.finish = s.finish || {}; S.doc.entry = s.entry || null; S.doc.lift = s.lift || null; S.doc.names = s.names || []; S.doc.lighter = !!s.lighter; S.win = null; S.sel.clear(); S.wsel = null; changed(); }
+  // The groups that go with a project are those of the home when the parking under it is shown.
+  function groupIndexes() { const home = S.doc.above; return home ? P.Groups.toIndexes(home.kept ? home.kept.groups : [], home.items) : P.Groups.toIndexes(S.groups, S.doc.items); }
   let fullSaid = false;
   function changed(silent) {
-    S.audit = P.audit(S.doc, defOf);
+    S.audit = P.audit(S.doc, defOf); if (Garage.on()) Garage.check();
     S.roomsKey = null; S.rooms = P.rooms(S.doc, currentFloor());
     if (!silent) S.dirty = true;
     S.groups = P.Groups.prune(S.groups, S.doc.items);
-    if (!store.set(KEY.current, E.pack(S.doc)) && !fullSaid) { fullSaid = true; toast('The browser has no room left: the open plan is no longer copied. Export it, or delete older projects in "My projects".', true); }
-    store.set(KEY.groups, { id: S.doc.property.id, n: S.doc.items.length, name: S.name, groups: groupIndexes() });
+    if (!store.set(KEY.current, GD.pack(S.doc)) && !fullSaid) { fullSaid = true; toast('The browser has no room left: the open plan is no longer copied. Export it, or delete older projects in "My projects".', true); }
+    store.set(KEY.groups, { id: S.doc.property.id, n: (S.doc.above || S.doc).items.length, name: S.name, groups: groupIndexes() });
     keepWork();
     renderInspector(); renderAudit(); renderWeight(); renderHome(); renderStatus(); renderFloors(); renderHidden(); draw();
     if (view3d && view3d.active()) view3d.refresh();
     tellEmpty();
     $('btn-undo').disabled = !S.history.canUndo(); $('btn-redo').disabled = !S.history.canRedo();
   }
-  function tellEmpty() { if (welcome && S.doc) welcome.empty({ empty: !S.doc.items.length && !S.doc.walls.length, mode: S.mode, tool: S.tool, home: S.doc.property.id }); }
+  function tellEmpty() { if (welcome && S.doc) welcome.empty({ empty: !Garage.on() && !S.doc.items.length && !S.doc.walls.length, mode: S.mode, tool: S.tool, home: S.doc.property.id }); }
   // Each home has its own working copy in this browser, so going from one apartment to another loses nothing.
   function workCopies() { const v = store.get(KEY.work, {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
   function keepWork() {
     const all = workCopies();
-    all[S.doc.property.id] = { project: E.pack(S.doc), groups: groupIndexes(), name: S.name, dirty: S.dirty };
+    all[S.doc.property.id] = { project: GD.pack(S.doc), groups: groupIndexes(), name: S.name, dirty: S.dirty };
     store.set(KEY.work, all);
   }
   // Before the working copy of a home (or the one free plan) is replaced by another project: when it was never
   // saved, it is put aside, where "My projects" offers it.
   function keepDraft(project) {
     const w = workCopies()[project.property.id];
-    if (w && w.dirty === true && w.project && JSON.stringify(w.project) !== JSON.stringify(E.pack(E.open(project)))) putAside(w.project, w.groups, w.name, 'replaced');
+    if (w && w.dirty === true && w.project && JSON.stringify(w.project) !== JSON.stringify(GD.pack(GD.open(project)))) putAside(w.project, w.groups, w.name, 'replaced');
   }
   function putAside(project, groups, name, why) {
     store.set(KEY.aside, Library.putAside(store.get(KEY.aside, []), { at: new Date().toISOString(), name: name || project.property.name, why, project, groups: groups || [] }));
@@ -701,6 +721,99 @@
     return out;
   }
 
+  // ---- the private lift ---------------------------------------------------------------------------------------------
+  // Where it opens in this home (doc.lift, P.Lift). Picked on the plan, it takes the place of a window in S.win.
+  const PL = P.Lift, LIFT = 'lift', NO_LIFT = 'A Private Lift goes in a home that is one rectangular room of its own: this one is not.', LIFT_PRICE = '$' + PL.PRICE.toLocaleString('en-US');
+  const LIFT_TEXT = 'Without one, the lift of the building stops at the lobby and you walk to your front door. With one, it opens in this home. Price: ' + LIFT_PRICE + ', paid once in the game. Until it is paid, the home keeps the lobby. Once yours, you may move it for free, and it stays when the plan has none.';
+  const liftNow = () => PL.parse(S.doc.lift), liftPicked = () => S.win === LIFT && !S.sel.size && S.wsel === null && !!liftNow();
+  // What stands in its way: [room, windows, partitions, furniture], as P.Lift wants them.
+  const liftAmong = (o) => [o.room, S.doc.finish.windows, S.doc.walls.map((w) => ({ x1: w.x1, y1: w.y1 - o.y0, x2: w.x2, y2: w.y2 - o.y0 })), PL.boxes(S.doc, defOf, o.y0)];
+  function pickLift() { S.sel.clear(); S.wsel = null; S.win = LIFT; renderInspector(); draw(); }
+  function setLift(p, quiet) { if (!quiet) remember(); S.doc.lift = p ? PL.format(p) : null; if (!p && S.win === LIFT) S.win = null; if (!quiet) changed(); }
+  // Why it cannot be there, with the names of the furniture to move.
+  function liftWhy(p, among) {
+    const why = PL.problem(p, ...among), text = PL.MESSAGES[why];
+    if (why !== 'furniture') return text;
+    const names = [...new Set(PL.inWay(p, among[0], among[3]).map((q) => { const i = S.doc.items.find((one) => one.id === q.id), d = i && defOf(i.model); return d ? d.name : null; }).filter(Boolean))];
+    return names.length ? text + ': ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '') : text;
+  }
+  function placeLift(want, exact) {
+    const o = outer();
+    if (!o) { toast(NO_LIFT, true); return false; }
+    const among = liftAmong(o), at = PL.nearest(want, ...among);
+    if (at === null || (exact && Math.abs(at - want.at) > 0.005)) { toast((exact ? 'It cannot be there: ' : 'There is no room for it on this wall: ') + liftWhy(want, among) + '.', true); renderInspector(); return false; }
+    setLift({ wall: want.wall, at }); return true;
+  }
+  function addLift(x, y, e) {
+    const o = outer(), near = o && wallNear(o, x, y);
+    if (near && near.far > Math.max(1, 14 / S.view.s)) { toast('Click on an outer wall of the home.', true); return; }
+    const want = { wall: near ? near.wall : 'b', at: near ? gridSnap(near.at, e) : 0 };
+    if (!placeLift(want)) {
+      // Only furniture is in the way: it is picked, ready to be moved or deleted (a picture on a wall is hard to click).
+      const among = o ? liftAmong(o) : null, some = among && PL.problem(want, ...among) === 'furniture' ? PL.inWay(want, among[0], among[3]) : [];
+      if (!some.length) return;
+      const said = 'In the way: ' + liftWhy(want, among).split(': ').pop() + '. ' + (some.length > 1 ? 'They are' : 'It is') + ' selected: move ' + (some.length > 1 ? 'them' : 'it') + ' or press Delete, then place the lift again.';
+      setTool('select'); S.sel.clear(); S.win = null; for (const q of some) S.sel.add(q.id); renderInspector(); draw(); toast(said, true);
+      return;
+    }
+    setTool('select'); pickLift();
+  }
+  function hitLift(x, y) {
+    const o = outer(), p = liftNow();
+    if (!o || !p || S.floor !== 0) return false;
+    const near = { f: y - o.y0, b: o.y1 - y, l: x - o.x0, r: o.x1 - x }[p.wall], along = p.wall === 'f' || p.wall === 'b' ? x : y;
+    return Math.abs(along - p.at) <= PL.HALF && near >= -Math.max(0.12, 8 / S.view.s) && near <= Math.max(0.3, 8 / S.view.s);
+  }
+  function dragLift(d, x, y, e) {
+    const o = outer(), now = liftNow();
+    if (!o || !now || (!d.pushed && Math.hypot(x - d.x0, y - d.y0) * S.view.s < 3)) return;
+    const near = wallNear(o, x, y), want = { wall: near.wall, at: gridSnap(near.at, e) }, at = PL.nearest(want, ...liftAmong(o));
+    if (at === null || (at === now.at && want.wall === now.wall)) return;
+    if (!d.pushed) { remember(); d.pushed = true; }
+    setLift({ wall: want.wall, at }, true); renderInspector(); draw();
+  }
+  function drawLift() {
+    const o = outer(), p = o && S.floor === 0 ? liftNow() : null;
+    if (!p) return;
+    const on = liftPicked(), colour = PL.problem(p, ...liftAmong(o)) ? C.bad : on ? C.teal : C.orange, at = (v, n) => winPoint(o, p.wall, p.at + v, n), t = Math.max(0.09, 4 / S.view.s);
+    const line = (a, b) => { ctx.beginPath(); ctx.moveTo(sx(a[0]), sy(a[1])); ctx.lineTo(sx(b[0]), sy(b[1])); ctx.stroke(); };
+    poly([at(-PL.HALF, -t), at(PL.HALF, -t), at(PL.HALF, t), at(-PL.HALF, t)], '#180c2c', colour, on ? 2 : 1);
+    ctx.strokeStyle = colour; ctx.lineWidth = 1; line(at(0, -t), at(0, t));
+    ctx.setLineDash([4, 4]); line(at(-PL.HALF, t), at(-PL.HALF, PL.CLEAR)); line(at(-PL.HALF, PL.CLEAR), at(PL.HALF, PL.CLEAR)); line(at(PL.HALF, PL.CLEAR), at(PL.HALF, t)); ctx.setLineDash([]);
+    const m = at(0, PL.CLEAR / 2); if (S.view.s > 25) label('Private lift', sx(m[0]), sy(m[1]), colour, 11);
+  }
+  function renderLift() {
+    const p = liftPicked() ? liftNow() : null, o = outer(), box = $('inspector');
+    if (p && o) {
+      const why = PL.problem(p, ...liftAmong(o)), [lo, hi] = W.span(p.wall, o.room), flat = p.wall === 'f' || p.wall === 'b';
+      fill(box, el('div', { class: 'item-title', text: 'Private Lift' }), el('div', { class: 'hint', text: W.WALLS[p.wall] + ' · ' + LIFT_PRICE + ', paid in the game' }),
+        numberRow(flat ? 'From the left' : 'From the entrance side', P.r2(p.at - PL.HALF - lo), 0.05, (v) => placeLift({ wall: p.wall, at: P.r2(lo + v + PL.HALF) }, true), 'm'),
+        numberRow(flat ? 'From the right' : 'From the far side', P.r2(hi - p.at - PL.HALF), 0.05, (v) => placeLift({ wall: p.wall, at: P.r2(hi - v - PL.HALF) }, true), 'm'),
+        why ? el('div', { class: 'audit-line bad', text: 'The game will refuse it: ' + liftWhy(p, liftAmong(o)) + '.' }) : null,
+        el('div', { class: 'buttons' }, [el('button', { type: 'button', class: 'tiny danger', text: 'Delete', onclick: () => setLift(null) })]), el('div', { class: 'hint', text: 'Drag it along its wall, or to another one. ' + LIFT_TEXT }));
+      return true;
+    }
+    if (S.tool !== 'lift') return false;
+    fill(box, el('div', { class: 'item-title', text: 'Private Lift' }), el('div', { class: 'hint', text: o ? 'Click on an outer wall: it will open there.' : NO_LIFT }), el('div', { class: 'hint', text: LIFT_TEXT }));
+    return true;
+  }
+  // Its rows in the panel of the home.
+  function liftRows() {
+    const p = liftNow();
+    if (!p && !outer()) return [];
+    return [el('div', { class: 'row' }, [el('label', { text: 'Private Lift' }), el('span', { class: 'muted', text: p ? W.WALLS[p.wall].toLowerCase() + ', ' + LIFT_PRICE + ' in the game' : 'none: by the lobby' })]),
+      el('div', { class: 'buttons' }, [
+        p ? el('button', { type: 'button', class: 'tiny', text: 'Show the lift', onclick: () => { if (S.mode !== '2d') setMode('2d'); S.floor = 0; pickLift(); } })
+          : el('button', { type: 'button', class: 'tiny' + (S.tool === 'lift' ? ' accent' : ''), text: S.tool === 'lift' ? 'Click on an outer wall…' : 'Place a Private Lift', title: LIFT_TEXT, onclick: () => { if (S.tool === 'lift') return setTool('select'); if (S.mode !== '2d') setMode('2d'); setTool('lift'); } }),
+        p ? el('button', { type: 'button', class: 'tiny', text: 'Remove the lift', onclick: () => setLift(null) }) : null])];
+  }
+  function liftLine() {
+    const p = liftNow(), o = outer(), why = p ? (o ? PL.problem(p, ...liftAmong(o)) : 'unreadable') : null;
+    if (!p) return null;
+    return el('div', { class: 'audit-line ' + (why ? 'bad' : 'ok'), title: why ? (o ? 'The game will refuse it: ' + liftWhy(p, liftAmong(o)) + '.' : NO_LIFT) : LIFT_TEXT }, [el('span', { text: 'Private Lift' }),
+      why ? el('a', { text: (o ? 'refused' : 'not possible here') + ' (show)', onclick: () => { if (!o) return toast(NO_LIFT, true); S.floor = 0; pickLift(); } }) : el('span', { text: LIFT_PRICE })]);
+  }
+
   function renderWallInspector(w) {
     const box = $('inspector'), L = P.wallLength(w), room = P.roomOf(S.doc), panels = P.wallPanels(w, room), built = P.wallBuilt(w, room);
     const angle = P.angle360(Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180 / Math.PI);
@@ -752,7 +865,8 @@
   }
 
   function addItems(list, select) {
-    if (S.doc.items.length + list.length > P.MAX_ITEMS) { toast('Limit of ' + P.MAX_ITEMS + ' items per home reached.', true); return []; }
+    if (S.doc.villa) { toast('A villa takes the parts of its own list, on the left.', true); return []; }
+    if (S.doc.items.length + list.length > (Garage.on() ? P.MAX_ITEMS : P.roomFor(S.doc))) { toast(P.fullText(S.doc.items.length), true); return []; }
     remember();
     const made = list.map((i) => Object.assign({ id: 0, model: i.model, x: P.r2(i.x), y: P.r2(i.y), z: P.r2(i.z), angle: P.angle360(i.angle || 0), flags: i.flags || 0 }, i.second ? { second: true } : {}, i.more ? { more: clone(i.more) } : {}));
     // on the very spot of the same pieces (a set placed twice), the lot goes aside together; the game would leave it out
@@ -911,6 +1025,7 @@
   function fit() {
     const pts = [];
     for (const z of S.doc.zones) pts.push(...P.corners({ x: z.x, y: z.y, hx: z.hx, hy: z.hy, a: P.rad(z.angle || 0) }));
+    if (S.doc.parking) pts.push(...Garage.extent());
     if (!pts.length) pts.push([-4, 0], [4, 6]);
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
@@ -999,9 +1114,7 @@
     ctx.strokeStyle = C.pink; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(sx(0) - 7, sy(0)); ctx.lineTo(sx(0) + 7, sy(0)); ctx.moveTo(sx(0), sy(0) - 7); ctx.lineTo(sx(0), sy(0) + 7); ctx.stroke();
     if (s > 30 && S.doc.entry && Math.hypot(S.doc.entry[0], S.doc.entry[1]) * s > 40) label('0, 0', sx(0) + 12, sy(0) - 9, C.pink, 10, 'left');       // where X and Y are counted from
-    drawWindows();
-    drawFront();
-    drawEntrance();
+    if (Garage.on()) Garage.draw(); else { drawWindows(); drawLift(); drawFront(); drawEntrance(); }
     // the game's own objects seen in the home: grey, not selectable (size unknown: a 50 cm mark)
     for (const n of (S.doc.natives || [])) {
       if (!onFloor(n, f)) continue;
@@ -1172,10 +1285,13 @@
     const [px, py] = pos(e), x = wx(px), y = wy(py);
     canvas.setPointerCapture(e.pointerId);
     if (e.button === 1 || e.button === 2 || e.buttons === 4) { S.drag = { kind: 'pan', px, py, cx: S.view.cx, cy: S.view.cy }; return; }
+    if (Garage.on() && Garage.down(x, y, e, px, py)) return;
     if (S.tool === 'entry') { setEntry([gridSnap(x, e), gridSnap(y, e)]); return; }
     // a window: picked and dragged with the window tool, or when it is already picked; the tool puts a new one elsewhere
     const wi = hitWindow(x, y), before = S.win;
     S.win = null;
+    if (S.tool === 'lift') { addLift(x, y, e); return; }
+    if (S.tool === 'select' && hitLift(x, y) && (before === LIFT || !hit(x, y))) { pickLift(); S.drag = { kind: 'lift', x0: x, y0: y, pushed: false }; return; }
     if (wi >= 0 && (S.tool === 'window' || (S.tool === 'select' && (before === wi || !hit(x, y))))) { pickWindow(wi); S.drag = { kind: 'window', i: wi, x0: x, y0: y, at0: windowsNow()[wi].at, pushed: false }; return; }
     if (S.tool === 'window') { S.sel.clear(); S.wsel = null; if (!addWindow(x, y, e)) { renderInspector(); draw(); } return; }
     if (S.tool === 'measure') { S.measure = { a: [gridSnap(x, e), gridSnap(y, e)], b: null, live: true }; draw(); return; }
@@ -1226,11 +1342,13 @@
     const [px, py] = pos(e), x = wx(px), y = wy(py), d = S.drag;
     $('st-cursor').textContent = 'x ' + fr(x) + ' m · y ' + fr(y) + ' m';
     if (S.measure && S.measure.live) { S.measure.b = [gridSnap(x, e), gridSnap(y, e)]; draw(); return; }
+    if (Garage.on()) { if (!d) return Garage.hover(x, y, e); if (d.kind.startsWith('g-')) return Garage.move(d, x, y, e); }
     if (!d) { const tip = doorTip(x, y); if (tip !== S.tip) { S.tip = tip; canvas.title = tip; } return; }
     if (S.tip) { S.tip = ''; canvas.title = ''; }
     if (d.kind === 'pan') { S.view.cx = d.cx - (px - d.px) / S.view.s; S.view.cy = d.cy + (py - d.py) / S.view.s; draw(); }
     else if (d.kind === 'marquee') { d.x1 = x; d.y1 = y; draw(); }
     else if (d.kind === 'window') dragWindow(d, x, y, e);
+    else if (d.kind === 'lift') dragLift(d, x, y, e);
     else if (d.kind === 'wall') { d.b = buildPoint(x, y, e, d.a); draw(); }
     else if (d.kind === 'wallend') {
       const w = wallOf(d.id);
@@ -1296,19 +1414,20 @@
     const d = S.drag;
     S.drag = null;
     if (S.measure && S.measure.live) { S.measure.live = false; if (!S.measure.b) S.measure = null; draw(); return; }
-    if (!d) return;
+    if (!d || Garage.up(d)) return;
     if (d.kind === 'marquee') {
       const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1), f = currentFloor();
       if (!d.add) S.sel.clear();
       if ((x1 - x0) * S.view.s > 3 || (y1 - y0) * S.view.s > 3) {
         for (const it of S.doc.items) { if (!onFloor(it, f) || isHidden(it.id)) continue; const b = P.footprint(defOf(it.model), it); if (b.x >= x0 && b.x <= x1 && b.y >= y0 && b.y <= y1) S.sel.add(it.id); }
         S.sel = P.Groups.grow(S.groups, S.sel);
+        if (Garage.on()) return Garage.boxed(x0, y0, x1, y1, d.add);
       }
       renderInspector(); draw();
     } else if (d.kind === 'wall') {
       if (d.b && Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]) * S.view.s > 4) addWall({ x1: d.a[0], y1: d.a[1], x2: d.b[0], y2: d.b[1], z: currentFloor().z });
       else draw();
-    } else if ((d.kind === 'move' || d.kind === 'rotate' || d.kind === 'wallend' || d.kind === 'wallmove' || d.kind === 'opening') && d.pushed) changed();
+    } else if ((d.kind === 'move' || d.kind === 'rotate' || d.kind === 'wallend' || d.kind === 'wallmove' || d.kind === 'opening' || d.kind === 'window' || d.kind === 'lift') && d.pushed) changed();
   }
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
@@ -1320,7 +1439,7 @@
     S.view.cx = x - (px - canvas._w / 2) / S.view.s; S.view.cy = y + (py - canvas._h / 2) / S.view.s;
     draw();
   }, { passive: false });
-  canvas.addEventListener('dblclick', (e) => { const [px, py] = pos(e); const it = hit(wx(px), wy(py)); if (it && !it.locked) { applyChanges({ [it.id]: turned(it, 90) }); } });
+  canvas.addEventListener('dblclick', (e) => { const [px, py] = pos(e); const it = hit(wx(px), wy(py)); if (it && !it.locked) { applyChanges({ [it.id]: turned(it, 90) }); } else if (Garage.on() && S.tool === 'select') Garage.rotate(90); });
   // drop from the catalogue
   canvas.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
   canvas.addEventListener('drop', (e) => {
@@ -1592,9 +1711,9 @@
   function renderInspector() { inspect(); afterSelection(); }
   function inspect() {
     const box = $('inspector'), list = selected();
-    if (!S.doc) return;
+    if (!S.doc || (Garage.on() && Garage.inspect())) return;
     if (list.length === 0 && S.wsel !== null && wallOf(S.wsel)) return renderWallInspector(wallOf(S.wsel));
-    if (list.length === 0 && renderWindow()) return;
+    if (list.length === 0 && (renderLift() || renderWindow())) return;
     if (list.length === 0 && S.tool === 'build') {
       fill(box, el('div', { class: 'item-title', text: 'Build' }),
         el('div', { class: 'hint', text: 'Press and drag on the plan to draw a partition between two points. It follows the grid, squares itself with the home, and sticks to the ends of the other partitions and to the limits of the home (Alt: free, Shift: right angle).' }),
@@ -1614,7 +1733,7 @@
       const flag = (bit, on) => set({ flags: on ? (it.flags | bit) : (it.flags & ~bit) });
       fill(box, 
         el('div', { class: 'item-title', text: e ? e.name : it.model }),
-        el('div', { class: 'item-sub', text: it.model + (e ? ' · ' + e.catName + ' · ' + e.subName : ' · model not in the catalogue') }),
+        el('div', { class: 'item-sub', text: it.model + (e ? [e.catName, e.subName].filter(Boolean).map((t) => ' · ' + t).join('') : ' · model not in the catalogue') }),
         e ? el('div', { class: 'item-sub', text: 'Size: ' + fr(e.max[0] - e.min[0]) + ' × ' + fr(e.max[1] - e.min[1]) + ' × ' + fr(e.max[2] - e.min[2]) + ' m' + (Cat.model(it.model, e).seen ? ' · seen in game' : ' · to check in game') }) : null,
         root.VCLCatalogue.useOf(it.model, e) ? el('div', { class: 'item-sub', text: root.VCLCatalogue.useText(root.VCLCatalogue.useOf(it.model, e)) + '.' }) : null,
         Cat.model(it.model, e).hidden ? el('div', { class: 'item-sub why', text: 'Not recommended: ' + Cat.model(it.model, e).hidden }) : null,
@@ -1775,9 +1894,9 @@
       el('div', { class: 'buttons' }, [
         el('button', { type: 'button', class: 'tiny' + (S.tool === 'entry' ? ' accent' : ''), text: S.tool === 'entry' ? 'Click on the plan…' : 'Set the entrance', title: 'Then click on the plan. "Circulation" and the walk start from there; the door of the game does not move.', onclick: () => { if (S.tool === 'entry') { setTool('select'); return; } if (S.mode !== '2d') setMode('2d'); setTool('entry'); } }),
         S.doc.entry ? el('button', { type: 'button', class: 'tiny', text: 'Back to the origin', onclick: () => setEntry(null) }) : null]),
-      el('div', { class: 'hint', text: 'Names and entrance are for the Studio: the game does not show them.' }));
+      el('div', { class: 'hint', text: 'Names and entrance are for the Studio: the game does not show them.' }), ...liftRows());
   }
-  function renderHome() { renderFinishes(); renderRooms(); }
+  function renderHome() { if (Garage.on()) return Garage.looks(); renderFinishes(); renderRooms(); }
 
   // ---- audit, floors, status -------------------------------------------------------------------------
   // Circulation on the level shown: can a person walk from the origin of the home (its entrance) to all of the
@@ -1825,11 +1944,13 @@
     [el('span', { text: 'No room to sit' }), el('a', { text: list.length + ' (show)', onclick: () => { S.sel = new Set(list.map((t) => t.item.id)); renderInspector(); draw(); } })]);
   }
   function renderAudit() {
-    const a = S.audit, n = S.doc.items.length, box = $('audit');
+    if (Garage.on()) return Garage.audit();
+    const a = S.audit, n = S.doc.items.length, most = P.roomFor(S.doc), box = $('audit');
     const pick = (set) => () => { S.sel = new Set(set); renderInspector(); draw(); };
     const unknown = S.doc.items.filter((i) => !defOf(i.model)).map((i) => i.id);
     fill(box, 
-      el('div', { class: 'audit-line ' + (n > P.MAX_ITEMS ? 'bad' : 'ok') }, [el('span', { text: 'Items' }), el('span', { text: n + ' / ' + P.MAX_ITEMS })]),
+      el('div', { class: 'audit-line ' + (n > most ? 'bad' : 'ok'), id: 'audit-pieces', title: 'What this home holds in the game, where a home has ' + P.HOME_MOST + ' objects at most, all counted: its room, partitions, doors and furniture. The game shows the first pieces and keeps the others.' }, [el('span', { text: 'Pieces' }), el('span', { text: n + ' / ' + most })]),
+      n > most ? el('div', { class: 'hint bad', text: P.keptText(n - most) }) : null,
       el('div', { class: 'audit-line ' + (P.weight(S.doc) > P.WEIGHT_SEEN ? 'warn' : 'ok'), id: 'audit-weight',
         title: 'Furniture, partitions, doors, walls, windows, floor, ceiling and lamps, counted as the game builds them: what it has to hold at once. The small vestibule behind a street door adds about 20 more. Homes of up to ' + P.WEIGHT_SEEN + ' objects were seen working in the game; heavier ones have not been tried.' },
       [el('span', { text: 'Weight in game' }), el('span', { text: P.weight(S.doc) + (P.weight(S.doc) > P.WEIGHT_SEEN ? ' (not tried)' : '') })]),
@@ -1843,6 +1964,7 @@
       crossLine(),
       ...doorLines(),
       ...windowLines(),
+      liftLine(),
       unknown.length ? el('div', { class: 'audit-line warn' }, [el('span', { text: 'Models not in the catalogue' }), el('a', { text: unknown.length + ' (show)', onclick: pick(unknown) })]) : null,
       S.doc.walls.length ? el('div', { class: 'audit-line ' + (S.doc.walls.some((w) => !P.wallInside(S.doc.zones, w)) ? 'bad' : 'ok') }, [el('span', { text: 'Partitions' }),
         el('span', { text: S.doc.walls.length + ' / ' + P.WALL.MAX_WALLS + (S.doc.walls.some((w) => !P.wallInside(S.doc.zones, w)) ? ' (some outside)' : '') })]) : null,
@@ -1856,6 +1978,7 @@
   const SHELL_PARTS = [['wall', 'Walls'], ['cladding', 'Stone and wood on the walls'], ['trim', 'Skirting boards and cornices'], ['window', 'Windows and glass'], ['curtain', 'Curtains and blinds'], ['solid', 'Slabs behind the walls', 'Solid: nobody walks through a wall'], ['hidden', 'Slabs not drawn', 'Behind a wall with openings'],
     ['floor', 'Floor slabs'], ['tile', 'Floor tiles'], ['ceiling', 'Ceiling'], ['lamp', 'Ceiling lights'], ['door', 'Front door']];
   function renderWeight() {
+    if (Garage.on()) return Garage.weight();
     const w = E.weigh(S.doc, defOf, meshOf), risk = RISK[w.risk], after = RISK[w.riskAfter], ids = E.minor(S.doc, defOf).filter((id) => { const it = S.doc.items.find((i) => i.id === id); return it && !it.second; });
     const line = (name, value, title, cls) => el('div', { class: 'audit-line ' + (cls || ''), title: title || '' }, [el('span', { text: name }), el('span', { text: value })]);
     const scale = Math.max(w.limit * 1.25, w.total), pct = (n) => Math.min(100, n / scale * 100).toFixed(1) + '%';
@@ -1886,7 +2009,7 @@
   function renderFloors() {
     const box = $('floors');
     fill(box, el('div', { class: 'title', text: 'Levels' }),
-      ...S.doc.floors.map((f, i) => ({ f, i })).reverse().map(({ f, i }) => el('button', { class: 'tiny' + (i === S.floor ? ' on' : ''), text: f.name,
+      ...Garage.levels([...S.doc.floors.map((f, i) => ({ f, i })).reverse().map(({ f, i }) => el('button', { class: 'tiny' + (i === S.floor ? ' on' : ''), text: f.name,
         title: 'Floor ' + fr(f.z) + ' m from the origin, height ' + fr(f.height) + ' m', onclick: () => { S.floor = i; S.sel.clear(); renderFloors(); renderInspector(); renderStatus(); draw(); if (view3d && view3d.active()) view3d.show(view3d.mode()); } })),
       el('button', { class: 'tiny', text: '+ level', title: 'Add a level above', onclick: () => {
         const top = S.doc.floors[S.doc.floors.length - 1] || { z: 0, height: 2.8 };
@@ -1894,14 +2017,15 @@
         const z = S.doc.zones.find((q) => q.kind !== 'exterior');
         if (z && z.zmax < top.z + top.height * 2) z.zmax = P.r2(top.z + top.height * 2);
         S.floor = S.doc.floors.length - 1; changed();
-      } }));
+      } })]));
   }
   function renderStatus() {
     $('st-count').textContent = S.doc.items.length + ' item' + (S.doc.items.length === 1 ? '' : 's')
       + (S.doc.walls.length ? ' · ' + S.doc.walls.length + ' partition' + (S.doc.walls.length === 1 ? '' : 's') : '') + ' · ' + S.doc.property.name;
-    $('st-saved').textContent = (S.name ? '"' + S.name + '" · ' : '') + (S.dirty ? 'modified (automatic copy made)' : !S.name && S.doc.items.length ? 'not saved yet' : 'up to date');
+    if (Garage.on()) $('st-count').textContent = Garage.count();
+    $('st-saved').textContent = (S.name ? '"' + S.name + '" · ' : '') + (S.dirty ? 'modified (automatic copy made)' : !S.name && (S.doc.items.length || S.doc.villa) ? 'not saved yet' : 'up to date');
     const top = $('top-state');
-    top.textContent = S.dirty ? 'Modified' : !S.name && S.doc.items.length ? 'Not saved yet' : 'Up to date'; top.setAttribute('data-dirty', S.dirty ? '1' : '0'); top.setAttribute('data-new', !S.dirty && !S.name && S.doc.items.length ? '1' : '0');
+    top.textContent = S.dirty ? 'Modified' : !S.name && (S.doc.items.length || S.doc.villa) ? 'Not saved yet' : 'Up to date'; top.setAttribute('data-dirty', S.dirty ? '1' : '0'); top.setAttribute('data-new', !S.dirty && !S.name && S.doc.items.length ? '1' : '0');
     // the floor area of the home on the level shown (its limits, not a survey)
     const f = currentFloor(), area = S.doc.zones.filter((z) => z.kind !== 'exterior' && f.z >= z.zmin - 0.5 && f.z < z.zmax).reduce((a, z) => a + 4 * z.hx * z.hy, 0);
     $('st-area').textContent = area > 0 ? fr(area, 1) + ' m² on this level' : '';
@@ -1967,7 +2091,9 @@
   // A damaged project: what can still be read of it is counted, then opened as unsaved work when that is wanted (js/library.js).
   // The damaged one is left as it is.
   function offerRepair(data, why, name) {
-    const r = Library.repair(data);
+    const whole = GD.rescue(data);                          // a garage: its plan alone says everything
+    if (whole && P.check(whole).ok) { load(whole, false, { dirty: true }); toast('This ' + (whole.villa ? 'villa' : 'garage') + ' was damaged: it is open again from its plan. Look at it, then save it.', true); return true; }
+    const r = data && data.property && (data.property.id === GD.ID || data.property.id === VD.ID) ? null : Library.repair(data);
     if (!r || !(r.items[0] + r.walls[0])) { toast(why, true); return false; }
     const line = (n, one, many) => n[0] + n[1] ? plural(n[0], one) + (n[1] ? ' (' + n[1] + ' lost)' : '') : '';
     dialog([el('h3', { text: 'This project is damaged' }),
@@ -1986,7 +2112,7 @@
     if (DEMO) { toast('This is a demonstration page: nothing is saved.', true); return false; }
     const all = store.get(KEY.projects, {});
     const name = Library.cleanName((typeof as === 'string' && as.trim()) || S.name || S.doc.property.name) || 'Untitled';
-    const entry = { saved: new Date().toISOString(), project: E.pack(S.doc), groups: groupIndexes() };
+    const entry = { saved: new Date().toISOString(), project: GD.pack(S.doc), groups: groupIndexes() };
     const prev = all[name];
     let versions = (prev && Array.isArray(prev.versions)) ? prev.versions : [];
     if (prev && prev.project && JSON.stringify(prev.project) !== JSON.stringify(entry.project)) {
@@ -2002,10 +2128,10 @@
   // ---- the library: every project of this browser as a card (js/library.js) ------------------------------------
   // a date kept in the world's time, as the clock of this computer shows it
   const when = (t) => { const d = new Date(t || ''), two = (n) => String(n).padStart(2, '0'); return Number.isFinite(d.getTime()) ? d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) : '(no date)'; };
-  const contents = (p) => plural((p.items || []).length, 'item') + ((p.walls || []).length ? ', ' + plural(p.walls.length, 'partition') : '');
+  const contents = (p) => GD.isGarage(p) ? GD.words(p) + ((p.items || []).length ? ', ' + plural(p.items.length, 'item') : '') : (p.parking ? 'with a parking level, ' : '') + plural((p.items || []).length, 'item') + ((p.walls || []).length ? ', ' + plural(p.walls.length, 'partition') : '');
   const projectsKept = () => { const v = store.get(KEY.projects, {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
   const libraryKept = () => { const v = store.get(KEY.library, {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
-  const planImage = (project) => Library.imageUrl(Library.picture(project, { defOf, symbols: Symbols, colourOf: (e) => Shapes.CSS[e ? e.cat : 'other'] || Shapes.CSS.other, wallOf: finishColour, floor: Finishes.look(FIN, project.finish).floor }));
+  const planImage = (project) => GD.isGarage(project) ? Garage.image(project) : Library.imageUrl(Library.picture(project, { defOf, symbols: Symbols, colourOf: (e) => Shapes.CSS[e ? e.cat : 'other'] || Shapes.CSS.other, wallOf: finishColour, floor: Finishes.look(FIN, project.finish).floor }));
   // the picture of a composition: its pieces alone, made once
   const setImages = new Map();
   function setImage(c) {
@@ -2217,6 +2343,7 @@
     } catch (e) { toast(e.message || String(e), true); }
   }
   async function fromGame() {
+    if (Garage.on()) return Garage.send('open');
     let s;
     try { s = await gameState(); } catch (e) { toast(DOWN, true); return; }
     if (!s.ok) { toast('Game file unreadable: ' + (s.error || ''), true); return; }
@@ -2283,6 +2410,7 @@
   // skipLayout (true only from the layout warning): the difference of layout was already shown.
   // into: the plan laid in the home chosen above, in place of the open project.
   async function toGame(skipLayout, into) {
+    if (Garage.on() && !into) return Garage.send();
     if (S.audit.over) return toast('More than ' + P.MAX_ITEMS + ' items: the game will refuse this project.', true);
     let s;
     try { s = await gameState(); } catch (e) { toast(DOWN, true); return; }
@@ -2338,12 +2466,15 @@
     if (!next.items.length && !(next.walls || []).length) body.push(el('div', { class: 'note warn', text: 'This plan is empty: importing it leaves the home without furniture and without partitions.' }));
     const looks = Finishes.describe(FIN, next.finish);
     if (looks.length) body.push(el('div', { class: 'note', text: 'Finishes in this project: ' + looks.join(' · ') + '.' }));
+    if (liftNow()) body.push(el('div', { class: 'note', text: 'Private Lift in this project: ' + LIFT_PRICE + ', to pay in the game after the import (O > Furnishing > VCL Studio), unless it is yours already. Sending costs nothing.' }));
     else if (d && d.finish) body.push(el('div', { class: 'note', text: 'This project asks for the default look: the finishes the game has for this home differ.' }));
     if (home && !home.unit) body.push(el('div', { class: 'note warn', text: 'This apartment is not part of the layout chosen for ' + home.building.name + ' ("Buildings"): a game with that layout has no such apartment.' }));
     if (stale) body.push(el('div', { class: 'note bad', text: 'The game exported this home again after you loaded it. Your project was built on the older version: sending it replaces the newer one on import. Load the newer version first, or send anyway if that is what you want.' }));
     else if (cur && !base) body.push(el('div', { class: 'note warn', text: 'This project was not loaded from the game: on import it replaces the furniture the game has now (see "Removed").' }));
     if ((s.waiting || []).includes(id)) body.push(el('div', { class: 'note', text: 'A project is already waiting for the game for this home: it is replaced by this one, and kept in "Backups".' }));
     if (outside) body.push(el('div', { class: 'note warn', text: outside + ' item(s) outside the home will be ignored by the game.' }));
+    const spare = next.villa || next.parking ? 0 : next.items.length - P.roomFor(P.expand(next));
+    if (spare > 0) body.push(el('div', { class: 'note warn', id: 'send-full', text: P.keptText(spare) }));
     body.push(el('div', { class: 'hint', text: 'Only this home is touched. What is replaced is kept first ("Backups"). In the game the import is one action, which can be undone.' }));
     const send = async () => {
       let r;
@@ -2504,7 +2635,7 @@
   // home of the game. { ok, w, d, size, name, items, walls, problems: [text] } or { ok: false, why }.
   const PLAN_WHY = { not_simple: 'only a one-level rectangular plan can be built at a door', too_small: 'the plan is under 3 m one way', too_large: 'the plan is over 25 m one way' };
   function openPlan() {
-    if (!S.doc || !/^free(\.|$)/.test(S.doc.property.id)) return null;
+    if (!S.doc || S.doc.parking || S.doc.villa || !/^free(\.|$)/.test(S.doc.property.id)) return null;
     const r = P.toRemote(P.pack(S.doc), 'plan', S.doc.property.name);
     if (!r.ok) return { ok: false, why: PLAN_WHY[r.code] || P.MESSAGES[r.code] || r.code };
     const problems = [];
@@ -2737,6 +2868,7 @@
     return { code: made.code || 'damaged' };
   }
   async function showBuildings(id, shown) {
+    if (S.doc.above) Garage.go(S.doc.above);                  // a door gets the home, not the parking under it
     if (!buildings.length) return toast('This Studio has no building data (js/buildings-data.js, when it is there).', true);
     // opened in the first instant of the page: the link with the game is still being looked for
     try { await Game.ready; } catch (e) { /* no link */ }
@@ -3304,7 +3436,7 @@
 
   function exportProject() {
     const a = S.audit;
-    const go = () => { download(E.pack(S.doc), S.doc.property.id.replace(/[^\w.-]+/g, '_') + '.vclproject.json'); toast('Project file downloaded. See Help to send it to the game.'); };
+    const go = () => { download(GD.pack(S.doc), S.doc.property.id.replace(/[^\w.-]+/g, '_') + '.vclproject.json'); toast('Project file downloaded. See Help to send it to the game.'); };
     if (a.over) return toast('More than ' + P.MAX_ITEMS + ' items: the game will refuse this project.', true);
     if (a.outside.size) return ask(a.outside.size + ' item(s) outside the home will be ignored by the game. Export anyway?', 'Export', go);
     go();
@@ -3312,7 +3444,7 @@
   // The plan on paper (js/sheet.js): made when the page is printed, whether from the menu or with the browser's own Ctrl+P.
   function makeSheet() {
     const Sheet = root.VCLSheet, box = $('sheet'), f = currentFloor(), rows = Sheet.list(S.doc, defOf), half = Math.ceil(rows.length / 2);
-    const svg = Sheet.drawing(S.doc, { floor: f, defOf, colourOf: (e) => Shapes.CSS[e ? e.cat : 'other'] || Shapes.CSS.other, rooms: S.rooms });
+    const svg = S.doc.villa ? VD.picture(VD.pack(S.doc), { width: 960, height: 640, paper: true, k: Garage.here() }) : Garage.on() ? GD.picture(GD.make(GD.plan(S.doc), S.doc.property.name, S.doc.meta), { width: 960, height: 640, paper: true }) : Sheet.drawing(S.doc, { floor: f, defOf, colourOf: (e) => Shapes.CSS[e ? e.cat : 'other'] || Shapes.CSS.other, rooms: S.rooms });
     const draw = root.DOMParser ? document.importNode(new root.DOMParser().parseFromString(svg, 'image/svg+xml').documentElement, true) : el('img', { src: Library.imageUrl(svg), alt: '' });
     const table = (list) => el('table', {}, list.map((r) => el('tr', {}, [el('td', { text: r.count + ' ×' }), el('td', { text: r.name }), el('td', { text: r.size ? r.size + ' cm' : '' })])));
     fill(box, el('div', { class: 'sh-head' }, [el('b', { text: S.name || S.doc.property.name }), el('span', { text: [S.name && S.name !== S.doc.property.name ? S.doc.property.name : '', S.doc.floors.length > 1 ? f.name : '', String($('st-area').textContent || '').replace(' on this level', ''), contents(P.pack(S.doc))].filter(Boolean).join(' · ') })]),
@@ -3335,7 +3467,7 @@
     [{ label: 'Cancel' }, { label: 'Download', cls: 'accent', run: () => {
       const now = new Date().toISOString();
       const unit = unitOf(S.doc.property.id);
-      const res = Share.wrap(E.pack(S.doc), { meta: { name: name.value, description: words.value, created: now, modified: now, app: 'VCL Studio' },
+      const res = Share.wrap(GD.pack(S.doc), { meta: { name: name.value, description: words.value, created: now, modified: now, app: 'VCL Studio' },
         method: unit ? 'physical' : templates.some((t) => t.property.id === S.doc.property.id) ? 'native' : 'free', groups: groupsFor(groupIndexes()) });
       if (!res.ok) return toast(Share.MESSAGES.bad_project + '.', true);
       download(res.share, Share.fileName(res.share));
@@ -3348,7 +3480,7 @@
   function openNew(make, then) {
     const go = () => { load(make()); if (then) then(); toast('"' + S.doc.property.name + '" is open. "Save" keeps it in "My projects".'); };
     closeDialog();
-    if (!(S.doc && S.doc.items.length && S.dirty)) return go();
+    if (!(S.doc && (S.doc.items.length || S.doc.villa) && S.dirty)) return go();
     dialog([el('h3', { text: 'The open plan has unsaved changes' }), el('div', { class: 'hint', text: 'It is not lost: a free plan goes under "Put aside" in "My projects", and a home of the game keeps its own copy.' })],
       [{ label: 'Cancel' }, { label: 'Open the new one', cls: 'accent', run: go }]);
   }
@@ -3468,6 +3600,13 @@
     dialog([el('h3', { text: LEVELS_TITLE }), el('div', { class: 'hint', text: 'The open plan with a second level over it, to see whether a stair fits. The game builds one level: nothing here can be sent, and the open project is not changed.' }),
       el('div', { class: 'ad-form' }, [choice('Ground floor', 'down', [['full', 'The open plan'], ['bare', 'Without its furniture']]), choice('Upper level', 'up', [['empty', 'Empty'], ['walls', 'The same partitions, no furniture'], ['same', 'The same plan']]), choice('Stair', 'model', [['', 'The first that fits']].concat((L ? L.STAIRS : []).map((s) => [s.model, s.name + ' (' + fr(s.rise) + ' m)'])))]), out], [{ label: 'Close' }], 'lib');
   }
+  // The two starts, apartments and garages, are two sides of the same page.
+  function newTabs(now) {
+    const tab = (id, text, run) => el('button', { type: 'button', class: 'tiny' + (now === id ? ' on' : ''), id: 'new-' + id, text, onclick: run });
+    return el('div', { class: 'seg newtabs', role: 'group', 'aria-label': 'What to start' }, [tab('home', 'Apartments', () => newProject()), tab('garage', 'Garages & Parking', newGarage), tab('villa', 'Villas', newVilla)]);
+  }
+  function newGarage() { renderPropertySelect(); Garage.startPage((project) => openNew(() => project)); }
+  function newVilla() { renderPropertySelect(); Villa.startPage((project) => openNew(() => project)); }
   function newProject(from) {
     renderPropertySelect();                                   // the list of homes shows the open one again, whatever is chosen next
     const open = openNew;
@@ -3497,7 +3636,7 @@
     const size = (n, least, most, other) => (Number.isFinite(+n.value) && +n.value > 0 ? Math.min(most, Math.max(least, +n.value)) : other);
     const home = templates.find((t) => t.property.id === S.doc.property.id);
     draw2();
-    dialog([el('h3', { text: 'New apartment' }),
+    dialog([el('h3', { text: 'New apartment' }), newTabs('home'),
       el('div', { class: 'ptools' }, [el('span', { class: 'muted', text: 'Click a plan to open it, then change anything.' }), el('span', { class: 'spacer' }),
         density, el('label', { class: 'newswitch' }, [furnished, el('span', { text: 'Furnished' })])]),
       AD ? el('div', { class: 'row wide newroom' }, [el('button', { type: 'button', class: 'accent', id: 'btn-autodesign', text: 'Auto Design', onclick: autoDesign }), el('span', { class: 'hint', text: 'Say the size, the bedrooms and the style: the Studio proposes furnished homes.' })]) : null,
@@ -3541,6 +3680,7 @@
   // and the pieces moved are those of the document itself. One drag is one step of undo.
   const signed = (v, d) => (v < 0 ? '−' : '+') + fr(Math.abs(v), d);
   function gizmoFrame() {
+    if (Villa.on()) return Villa.view.handles();
     const list = S.mode === 'air' ? movable() : [];
     if (!list.length) return null;
     if (S.grip) return { origin: S.grip.origin, angle: S.grip.angle };
@@ -3548,6 +3688,7 @@
     return { origin: b.pivot, angle: S.axes === 'item' ? b.angle : 0 };
   }
   function grab(handle, ray) {
+    if (Villa.on()) return Villa.view.grab(handle, ray);
     const list = movable(), at = gizmoFrame();
     if (!at) return false;
     const st = G.begin(handle, ray, at);
@@ -3558,6 +3699,7 @@
     return true;
   }
   function pull(ray, e) {
+    if (Villa.on()) return Villa.view.pull(ray, e);
     const g = S.grip;
     if (!g) return '';
     const free = !!(e && e.altKey), res = G.drag(g.st, ray, { step: S.grid && !free ? S.step : 0, turn: free ? 0.1 : (e && e.shiftKey ? 1 : S.turn), base: g.base });
@@ -3588,6 +3730,7 @@
     return 'X ' + fr(now.x) + '   Y ' + fr(now.y) + ' m   (' + fr(Math.hypot(d[0], d[1])) + ' m away)';
   }
   function release(cancelled) {
+    if (Villa.on()) return Villa.view.release(cancelled);
     const g = S.grip;
     S.grip = null;
     if (!g) return;
@@ -3599,6 +3742,7 @@
   // A click in the 3D view chooses like a click on the plan: a piece brings its group, Shift adds or takes out,
   // Ctrl takes that piece alone; the level shown becomes the one of the piece.
   function pick3d(o) {
+    if (Garage.on() && (o.part !== undefined || o.item === null)) return Garage.view.clicked(o.part, o.add);
     const it = o.item === null ? null : S.doc.items.find((i) => i.id === o.item);
     if (it) {
       if (!onFloor(it, currentFloor())) {
@@ -3684,7 +3828,8 @@
   function tellHint() {
     if (!comfort) return;
     const list = selected();
-    comfort.hint({ mode: S.mode, tool: S.tool, count: list.length, locked: list.filter((i) => i.locked).length, wall: S.wsel !== null && !list.length, window: !!pickedWindow(), items: S.doc.items.length });
+    comfort.hint({ mode: S.mode, tool: S.tool, count: list.length, locked: list.filter((i) => i.locked).length, wall: S.wsel !== null && !list.length, window: !!pickedWindow(), lift: liftPicked(), items: S.doc.items.length });
+    if (Garage.on() && comfort.pref.hints) $('st-hint').textContent = Garage.hint();
   }
   function afterSelection() {
     renderBar(); tellHint();
@@ -3733,7 +3878,7 @@
         if (!view3d) view3d = root.VCLView3D($('view3d'), { getDoc: () => S.doc, defOf, currentFloor, isSelected: (id) => S.sel.has(id), isWallSelected: (id) => S.wsel === id, isHidden, audit: () => S.audit, framed: (id) => { S.sel = new Set(P.Groups.grow(S.groups, [id])); renderInspector(); draw(); frameSelection(); },
           gizmo: gizmoFrame, grab, pull, release, clicked: pick3d, still: !!DEMO,
           nameOf: (id) => { const it = S.doc.items.find((i) => i.id === id), e = it && defOf(it.model); return it ? (e ? e.name + ' · ' + cm(e, ' × ') + ' cm' : it.model) : ''; },
-      look: () => Finishes.look(FIN, S.doc.finish), wallColour: finishColour });
+      extra: (THREE) => Garage.view.extra(THREE), look: () => Garage.view.look() || Finishes.look(FIN, S.doc.finish), climb: () => Garage.view.climb(), wallColour: finishColour });
         if (view3d.options) view3d.options(View);
         view3d.show(mode); showView();
       } catch (e) { toast('The 3D view is not available in this browser (WebGL).', true); view3d = null; return setMode('2d'); }
@@ -3757,6 +3902,7 @@
     if (ctrl && k === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
     if (ctrl && k === 'y') { e.preventDefault(); return redo(); }
     if (ctrl && k === 's') { e.preventDefault(); saveLocal(); return; }
+    if (Garage.on() && Garage.key(e, ctrl, k)) return;
     if (ctrl && k === 'd') { e.preventDefault(); return e.shiftKey ? duplicateAgain() : duplicateSelected(); }
     if (ctrl && WAY[e.key]) { e.preventDefault(); return duplicateBeside(WAY[e.key]); }
     if (ctrl && k === 'g') { e.preventDefault(); return e.shiftKey ? ungroupSelected() : groupSelected(); }
@@ -3764,7 +3910,7 @@
     if (ctrl && k === 'c') return copySelected();
     if (ctrl && k === 'v') return pasteCopied();
     if (e.key === 'Enter' && e.target === canvas) { e.preventDefault(); return nextPiece(e.shiftKey); }
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (pickedWindow()) return removeWindow(); if (S.wsel !== null && !S.sel.size) return removeWall(S.wsel); return removeSelected(); }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (pickedWindow()) return removeWindow(); if (liftPicked()) return setLift(null); if (S.wsel !== null && !S.sel.size) return removeWall(S.wsel); return removeSelected(); }
     if (e.key === '?') return help();
     if (k === 'b') return setTool('build');
     if (k === 'n' && !ctrl) return setTool('window');
@@ -3774,7 +3920,8 @@
     if (k === 'a') { e.preventDefault(); return askAngle(); }
     if (k === 'x') return mirrorSelected(e.shiftKey ? 'y' : 'x');
     if (e.key === 'Escape') {
-      if (pickedWindow()) { S.win = null; renderInspector(); return draw(); }
+      if (S.tool === LIFT) return setTool('select');
+      if (pickedWindow() || liftPicked()) { S.win = null; renderInspector(); return draw(); }
       if (view3d && view3d.active() && view3d.cancel()) return;                 // the drag in hand is given up, nothing moved
       const some = S.sel.size > 0 || S.wsel !== null;
       S.sel.clear(); S.wsel = null; S.measure = null;
@@ -3811,14 +3958,26 @@
   function setTool(t) {
     S.tool = t;
     for (const name of ['select', 'measure', 'build', 'window']) $('tool-' + name).classList.toggle('on', t === name);
+    $('tool-space').classList.toggle('on', t === 'g:bay');
     canvas.style.cursor = t === 'select' ? 'default' : 'crosshair';
     if (t !== 'measure') S.measure = null;
-    renderInspector(); renderRooms(); tellEmpty(); draw();
+    renderInspector(); renderRooms(); tellEmpty(); Garage.parts(); draw();
   }
+
+  // ---- garages and parkings (js/garage.js) -------------------------------------------------------------
+  const PAGE = { S, P, el, fill, $, C, ctx, toast, dialog, ask, fr, plural, sx, sy, poly, label, draw, fit, remember, changed, gridSnap, place, buildPoint, hit, setTool, api, openNew, newTabs, numberRow, DOWN, OLD, defOf,
+    close: closeDialog, inspect: renderInspector, homes: renderPropertySelect, imageUrl: Library.imageUrl, view: () => View,
+    setMode2d: () => { if (S.mode !== '2d') setMode('2d'); }, refresh: () => { if (view3d && view3d.active()) view3d.refresh(); }, moved: () => { if (view3d) view3d.follow(); }, reshow: () => { if (view3d && view3d.active()) view3d.show(view3d.mode()); }, floors: () => { renderFloors(); renderStatus(); },
+    shape: (THREE, model) => { const e = defOf(model), tint = Shapes.PALETTE[e ? e.cat : 'other'] || Shapes.PALETTE.other; return e ? (root.VCLMeshes && root.VCLMeshes.build(THREE, model, tint)) || Shapes.build(THREE, e, null, { model }) : null; } };
+  // The two answer to the same names: what is called on Garage goes to the one whose project is open.
+  const Parking = root.VCLGarage.start(PAGE), Villa = root.VCLVilla.start(PAGE), Garage = Object.assign({}, Parking);
+  for (const k of Object.keys(Villa)) if (typeof Villa[k] === 'function') Garage[k] = (...a) => (Villa.on() || !Parking[k] ? Villa : Parking)[k](...a);
+  Object.assign(Garage, { on: () => Parking.on() || Villa.on(), entered: () => { Parking.entered(); Villa.entered(); }, parts: () => { Parking.parts(); Villa.parts(); }, image: (project) => (VD.isVilla(project) ? Villa : Parking).image(project),
+    startPage: Parking.startPage, view: { extra: (THREE) => (Villa.on() ? Villa : Parking).view.extra(THREE), look: () => (Villa.on() ? Villa : Parking).view.look(), clicked: (part, add) => (Villa.on() ? Villa : Parking).view.clicked(part, add), climb: () => (Villa.on() ? Villa.view.climb() : null) } });
 
   // ---- wiring ----------------------------------------------------------------------------------------
   $('dialog-form').addEventListener('submit', (e) => e.preventDefault());
-  $('btn-new').onclick = newProject; $('btn-auto').onclick = autoDesign; $('btn-levels').onclick = levelsPreview;
+  $('btn-new').onclick = newProject; $('btn-garage').onclick = newGarage; $('btn-villa').onclick = newVilla; $('btn-auto').onclick = autoDesign; $('btn-levels').onclick = levelsPreview;
   // choosing a home opens its own working copy (nothing is lost: each home keeps its own); "New" empties it
   $('property').onchange = () => { const v = $('property').value; if (v === '__new') newProject(); else if (v !== '__free') openHome(v); };
   $('btn-buildings').onclick = () => showBuildings();
@@ -3836,7 +3995,7 @@
   $('btn-help').onclick = help; $('btn-shortcuts').onclick = help; $('btn-tour').onclick = () => comfort.tour(); $('btn-welcome').onclick = () => welcome.show(false);
   $('btn-cinema').onclick = () => { const C = root.VCLCinema; if (C && C.enter) C.enter({ orbit: true }); else toast('The presentation did not load.', true); };
   $('btn-why').onclick = () => { help(); const h = $('help-shapes'); if (h && h.scrollIntoView) h.scrollIntoView({ block: 'start' }); };
-  $('tool-select').onclick = () => setTool('select'); $('tool-measure').onclick = () => setTool('measure'); $('tool-window').onclick = () => setTool('window'); $('tool-build').onclick = () => setTool('build');
+  $('tool-select').onclick = () => setTool('select'); $('tool-measure').onclick = () => setTool('measure'); $('tool-window').onclick = () => setTool('window'); $('tool-build').onclick = () => setTool('build'); $('tool-space').onclick = () => setTool(S.tool === 'g:bay' ? 'select' : 'g:bay');
   const keep = () => { store.set(KEY.settings, { magnet: S.magnet, grid: S.grid, step: S.step, showGrid: S.showGrid, dims: S.dims, planDims: S.planDims, planLamps: S.planLamps }); renderGridStatus(); };
   // the grid, its step and "Snap" are the same settings on the plan and in the 3D view
   const showOptions = () => {
@@ -3886,17 +4045,17 @@
     example: (first) => { const make = () => P.Plans.make(root.VCLWelcome.EXAMPLE, '', true, 'standard'); if (first) { load(make()); setMode('air'); toast('Drag to turn round it. "2D plan" goes back to the drawing.'); } else openNew(make, () => setMode('air')); },
     draw: () => setTool('build'), place: () => { if (root.VCLShell && root.VCLShell.searchCatalogue) root.VCLShell.searchCatalogue(); else $('search').focus(); } } });
   if (newcomer && !welcome.seen()) setTimeout(() => welcome.show(true), 300);
-  root.addEventListener('beforeunload', () => { if (S.doc) store.set(KEY.current, E.pack(S.doc)); });
+  root.addEventListener('beforeunload', () => { if (S.doc) store.set(KEY.current, GD.pack(S.doc)); });
 
   // start: the last project of this browser, else the first property, else a free plan
-  const last = DEMO ? P.Plans.make(DEMO.get('demo'), '', DEMO.get('empty') !== '1') : store.get(KEY.current, null);
+  const last = DEMO ? GD.preset(DEMO.get('demo')) || GD.start(DEMO.get('demo')) || P.Plans.make(DEMO.get('demo'), '', DEMO.get('empty') !== '1') : store.get(KEY.current, null);
   const first = (last && P.check(last).ok) ? last : (templates[0] ? JSON.parse(JSON.stringify(templates[0])) : P.blank());
   // the groups and the name of that project, when they still match it
-  const g0 = store.get(KEY.groups, null), packed = E.pack(E.open(first));
+  const g0 = store.get(KEY.groups, null), packed = GD.pack(GD.open(first));
   const extras = (last === first && g0 && g0.id === packed.property.id && g0.n === packed.items.length) ? { groups: g0.groups, name: typeof g0.name === 'string' ? g0.name : null } : null;
   // closed before it was saved in "My projects": it is as it was left, and still said to be unsaved
   const w0 = last === first && !DEMO ? workCopies()[packed.property.id] : null, unsaved = !!(w0 && w0.dirty === true && packed.items.length + (packed.walls || []).length);
-  S.doc = E.open(first);
+  S.doc = GD.open(first);
   resize();
   load(first, false, unsaved ? Object.assign({ dirty: true }, extras) : extras);
   if (last && last !== first) {
@@ -3921,6 +4080,8 @@
     const wall = Number(DEMO.get('wall'));                    // wall=<n>: the partition picked, 1 = the first
     if (S.doc.walls[wall - 1]) { S.sel.clear(); S.wsel = S.doc.walls[wall - 1].id; }
     if (DEMO.get('axes') === 'item') setAxes('item');
+    if (Villa.on() && DEMO.get('floor')) Villa.go(Number(DEMO.get('floor')));             // floor=-1 : the garden, 0 the ground floor, 1...
+    if (Garage.on() && DEMO.get('part')) Garage.pick(DEMO.get('part').split(','));       // part=bay:0,bay:1 : parts of a garage or of a villa
     renderInspector(); renderHome(); draw();
     if (DEMO.get('panel') === 'rooms') {
       S.rooms.forEach((r, i) => nameRoom(r, ['Living room', 'Bedroom', 'Study', 'Bathroom'][i] || ''));
@@ -3934,7 +4095,7 @@
     }
     if (DEMO.get('view') === '3d') setMode('air'); else if (DEMO.get('view') === 'walk') setMode('walk');
   }
-  root.VCLStudio = Object.assign(root.VCLStudio || {}, { comfort, welcome, showLink, draw, drawNames, doors: { tip: doorTip, plan: Turning, front: roomFront, wayIn, tryDoors }, openingParts: OPENING_PARTS, openingMarks: OPENING_MARKS, renderWeight, setView, view: View, typeAngle, askArray, duplicateBeside, duplicateAgain, hideOthers, showAll, frameSelection, showCompare, swapModel, thumbs, api, setFinish, setEntry, nameRoom, wallMeasures, library: { importText, recent: () => Library.list(projectsKept(), libraryKept()).filter((c) => c.ok && c.name !== S.name).slice(0, 6).map((c) => c.name), open: (name) => openKept(projectsKept()[name], name) },
+  root.VCLStudio = Object.assign(root.VCLStudio || {}, { garage: Garage, newGarage, newVilla, comfort, welcome, showLink, draw, drawNames, doors: { tip: doorTip, plan: Turning, front: roomFront, wayIn, tryDoors }, openingParts: OPENING_PARTS, openingMarks: OPENING_MARKS, renderWeight, setView, view: View, typeAngle, askArray, duplicateBeside, duplicateAgain, hideOthers, showAll, frameSelection, showCompare, swapModel, thumbs, api, setFinish, setEntry, nameRoom, wallMeasures, library: { importText, recent: () => Library.list(projectsKept(), libraryKept()).filter((c) => c.ok && c.name !== S.name).slice(0, 6).map((c) => c.name), open: (name) => openKept(projectsKept()[name], name) },
      gizmo: { frame: gizmoFrame, grab, pull, release, clicked: pick3d, place: PLACE, axes: setAxes }, state: S, load, place, addItems, placeComposition, undo, redo, setMode, catalog, gameInit, toGame, fromGame, showBackups, saveLocal, showProjects, measuresOf,
     buildings, layoutOf, homes: () => templates, openHome, chooseLayout, showBuildings, renderBuildings, addresses, renderAddresses });
 })(typeof self !== 'undefined' ? self : this);

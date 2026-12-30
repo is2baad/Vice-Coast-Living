@@ -59,63 +59,6 @@ end
 
 function Guide:has(letter) return string.find(self.did, letter, 1, true) ~= nil end
 
-function Guide:_keep()
-    self.first = false
-    pcall(self.o.prefs.set, "g", (self.on and "+" or "-") .. self.did)
-end
-
-function Guide:_mark(letter)
-    if self:has(letter) then return false end
-    self.did = self.did .. letter
-    self:_keep()
-    self.log("VCL|GUIDE|done|" .. letter)
-    return true
-end
-
-function Guide:words(text) return (string.gsub(text, "{APP}", self.key)) end
-
--- The step to do now, or nil when all are done. "Save" does not hold the others back once it was said: whether the
--- player saved is only seen when he loads that game again.
-function Guide:next()
-    for _, s in ipairs(Guide.STEPS) do
-        if not self:has(s.id) and not (s.id == "s" and self:has("t")) then return s end
-    end
-    return nil
-end
-
--- On or off, from the menu.
-function Guide:set(on)
-    self.on = on == true
-    self.card = nil
-    self:_keep()
-    self.log("VCL|GUIDE|" .. (self.on and "on" or "off"))
-end
-
--- What the player has done since the last look. Returns true when a step was done.
-function Guide:_notice(f)
-    local new = false
-    if self.gen ~= f.gen then
-        self.gen, self.where, self.pieces = f.gen, nil, nil
-        self.calm = 0
-        if (f.homes or 0) > 0 then
-            -- The game came with homes: they were saved.
-            self:_mark("b")
-            self:_mark("s")
-        end
-    elseif (f.homes or 0) > 0 then
-        new = self:_mark("b") or new
-    end
-    if f.rented then new = self:_mark("r") or new end
-    if f.inside then
-        new = self:_mark("e") or new
-        -- A furnished home counts for nothing: one piece more than when he came in.
-        if self.where == f.inside and self.pieces and (f.pieces or 0) > self.pieces then new = self:_mark("p") or new end
-        self.pieces = f.pieces or 0
-    end
-    self.where = f.inside
-    return new
-end
-
 -- Every tick. Costs nothing once the guide is off, and one look a second otherwise.
 function Guide:tick(dt)
     if not self.on then return end
@@ -181,16 +124,6 @@ function Guide:tick(dt)
     end
 end
 
--- The card of the first launch, for vcl_hud (Hud.note), or nil. The keys first: that is what has to be remembered.
-function Guide:note()
-    if not self.card or self.o.busy() then return nil end
-    local w = Guide.WELCOME
-    local keys = { { self.key, "Open VCL: start with the Guide" } }
-    if self.key == "M" then keys[2] = { "O", "The same pages, as a side menu" } end
-    keys[#keys + 1] = { "E", "At a door: go in or out" }
-    return { title = w.title, name = w.name, text = w.text, keys = keys, left = Guide.CARD - self.card.age }
-end
-
 -- The Guide beside the rest of VCL, as vcl.luau starts it. o: UI (vcl_ui), core, rentals, prefs, key, log ;
 --    quiet() -> true while nothing of VCL may be drawn (a shot being filmed), optional ; furnish() -> VCL Interiors or nil ; remote() -> vcl_remote_runtime or nil ; app() -> the app that is open, or nil.
 -- Gives the guide, with step(dt) for each tick. The card is drawn by the library's own frame, and only while there is one.
@@ -236,8 +169,11 @@ end
 -- The row of the menus: "Guide", with the next step in its name while it is on. c: see vcl_guide_pages.
 function Guide:row(UI, c)
     local s = self.on and not self.veteran and self:next() or nil
-    local menu = c.lazy(UI, "Guide", function() return require("vcl_guide_pages").root(self, UI, c) end)
+    local menu = c.lazy(UI, "Guide", function() return require("vcl_memory").spare("vcl_guide_pages").root(self, UI, c) end)
     return c.tag(UI.submenu("Guide" .. (s and (": " .. s.name) or ""), menu), "guide", { key = "guide", next = s and s.name or nil })
 end
+
+-- Seldom asked for: in vcl_guide_more, loaded when they are asked for.
+require("vcl_memory").parts(Guide, "vcl_guide_more", { "_keep", "_mark", "words", "next", "set", "_notice", "note" })
 
 return Guide

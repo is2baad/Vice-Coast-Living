@@ -12,6 +12,8 @@ namespace Vcl.Tests;
 sealed class FakeGitHub(string list, byte[] file) : HttpMessageHandler
 {
     public string List = list;
+    public byte[] File = file;
+    public readonly byte[] Whole = file;
     public List<string> Asked = [];
     public HttpStatusCode Code = HttpStatusCode.OK;
     public Stream? Slow;
@@ -19,7 +21,7 @@ sealed class FakeGitHub(string list, byte[] file) : HttpMessageHandler
     {
         Asked.Add(request.RequestUri!.ToString());
         if (request.RequestUri.Host == "api.github.com") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(List) });
-        return Task.FromResult(new HttpResponseMessage(Code) { Content = Slow is null ? new ByteArrayContent(file) : new StreamContent(Slow) });
+        return Task.FromResult(new HttpResponseMessage(Code) { Content = Slow is null ? new ByteArrayContent(File) : new StreamContent(Slow) });
     }
 }
 /// <summary>A connection that gives a little, then nothing until it is cancelled.</summary>
@@ -33,7 +35,7 @@ static class UpdateTests
 {
     static JObj O(object? v) => (JObj)v!;
     static string Sha(byte[] b) => Convert.ToHexString(SHA256.HashData(b));
-    static string List(string name, byte[] file, string? hash = null, long? size = null, string version = "0.2.0") => $$"""
+    static string List(string name, byte[] file, string? hash = null, long? size = null, string version = "0.3.0") => $$"""
         [{"tag_name":"v{{version}}","name":"n","body":"b","draft":false,"prerelease":false,"published_at":"2027-01-10T10:00:00Z","html_url":"https://github.com/is2baad/Vice-Coast-Living/releases/tag/v{{version}}","assets":[{"name":"{{name}}","size":{{size ?? file.Length}}{{(hash == "" ? "" : $",\"digest\":\"sha256:{hash ?? Sha(file)}\"")}}}]}]
         """;
 
@@ -81,17 +83,17 @@ static class UpdateTests
         using var b = new Bench(net, true);
         Check.That(b.Refused("updates.start").Contains("Check for updates first") && b.Refused("updates.apply").Contains("not ready") && net.Asked.Count == 0, "nothing without a check, and nothing is asked of the network");
         var s = O(b.Do("updates.check"));
-        Check.That(s["newer"] is "0.2.0" && s["ready"] is "7 bytes", "offered");
+        Check.That(s["newer"] is "0.3.0" && s["ready"] is "7 bytes", "offered");
         Check.That(net.Asked.Count == 1, "a check downloads no program");
         var r = O(b.Do("updates.start"));
-        Check.That(r["version"] is "0.2.0" && r["game"] is false && b.Shell.Planned is null, "ready, and not started");
-        Check.Same("https://github.com/is2baad/Vice-Coast-Living/releases/download/v0.2.0/VCL-Setup.exe", net.Asked[1], "from the page of the project");
+        Check.That(r["version"] is "0.3.0" && r["game"] is false && b.Shell.Planned is null, "ready, and not started");
+        Check.Same("https://github.com/is2baad/Vice-Coast-Living/releases/download/v0.3.0/VCL-Setup.exe", net.Asked[1], "from the page of the project");
         Check.That(b.Shell.Did.Contains("tell updating"), "with its progress");
         b.Do("updates.apply");
-        Check.That(b.Shell.Planned is { Setup: true, Version: "0.2.0", Game: null } p && File.ReadAllText(p.File) == "a setup" && p.File.StartsWith(b.Data.Updates), "started from the folder of the data");
-        Check.Same("0.2.0", b.Data.Text("updates.pending"), "remembered for the next start");
+        Check.That(b.Shell.Planned is { Setup: true, Version: "0.3.0", Game: null } p && File.ReadAllText(p.File) == "a setup" && p.File.StartsWith(b.Data.Updates), "started from the folder of the data");
+        Check.Same("0.3.0", b.Data.Text("updates.pending"), "remembered for the next start");
         var after = O(b.Do("updates.result"));
-        Check.That(after["done"] is false && after["version"] is "0.2.0" && b.Do("updates.result") is null, "an update that did not happen is said once");
+        Check.That(after["done"] is false && after["version"] is "0.3.0" && b.Do("updates.result") is null, "an update that did not happen is said once");
     }
 
     [Test] static void A_new_version_is_still_told_after_a_restart()
@@ -102,21 +104,21 @@ static class UpdateTests
         Check.That(O(b.Do("updates.state"))["checked"] is false, "nothing is known before the first check");
         b.Do("updates.check"); b.Open("0.1.1");
         var s = O(b.Do("updates.state"));
-        Check.That(s["newer"] is "0.2.0" && s["ready"] is "7 bytes" && s["checked"] is true && net.Asked.Count == 1, "told again, and GitHub was not asked");
+        Check.That(s["newer"] is "0.3.0" && s["ready"] is "7 bytes" && s["checked"] is true && net.Asked.Count == 1, "told again, and GitHub was not asked");
         Check.That(b.Refused("updates.verify").Contains("Check for updates first"), "a file is never judged with a list of the disk");
         // the list on the disk chooses nothing: it is asked again when the player presses Update
-        File.WriteAllText(b.Data.Releases, File.ReadAllText(b.Data.Releases).Replace(Sha(file), Sha([1])).Replace("0.2.0", "0.9.0")); b.Open("0.1.1");
+        File.WriteAllText(b.Data.Releases, File.ReadAllText(b.Data.Releases).Replace(Sha(file), Sha([1])).Replace("0.3.0", "0.9.0")); b.Open("0.1.1");
         Check.That(O(b.Do("updates.state"))["newer"] is "0.9.0", "the trial is right");
-        Check.That(O(b.Do("updates.start"))["version"] is "0.2.0" && net.Asked.Count == 3 && net.Asked[1].StartsWith(Updates.Address) && net.Asked[2].Contains("/v0.2.0/"), "the version and the fingerprint are those of GitHub");
-        net.List = List("VCL-Setup.exe", file, version: "0.3.0"); b.Open("0.1.1");
-        Check.That(O(b.Do("updates.start"))["version"] is "0.3.0", "a version published meanwhile is the one that is taken");
+        Check.That(O(b.Do("updates.start"))["version"] is "0.3.0" && net.Asked.Count == 3 && net.Asked[1].StartsWith(Updates.Address) && net.Asked[2].Contains("/v0.3.0/"), "the version and the fingerprint are those of GitHub");
+        net.List = List("VCL-Setup.exe", file, version: "0.4.0"); b.Open("0.1.1");
+        Check.That(O(b.Do("updates.start"))["version"] is "0.4.0", "a version published meanwhile is the one that is taken");
         // up to date: it stays said for a day, then VCL no longer claims to know
-        b.Open("0.3.0");
+        b.Open("0.4.0");
         Check.That(O(b.Do("updates.state")) is { } now && now["newer"] is null && now["checked"] is true, "up to date");
-        foreach (var last in (string[])["2026-01-01 10:00", "2999-01-01 10:00", "?"]) { b.Data.Set("updates.last", last); b.Open("0.3.0"); Check.That(O(b.Do("updates.state"))["checked"] is false, "no longer known: " + last); b.Open("0.1.1"); Check.That(O(b.Do("updates.state"))["newer"] is "0.3.0", "a newer version is still one: " + last); }
+        foreach (var last in (string[])["2026-01-01 10:00", "2999-01-01 10:00", "?"]) { b.Data.Set("updates.last", last); b.Open("0.4.0"); Check.That(O(b.Do("updates.state"))["checked"] is false, "no longer known: " + last); b.Open("0.1.1"); Check.That(O(b.Do("updates.state"))["newer"] is "0.4.0", "a newer version is still one: " + last); }
         foreach (var bad in (string[])["", "{", "{}", "[1]"]) { File.WriteAllText(b.Data.Releases, bad); b.Open("0.1.1"); Check.That(O(b.Do("updates.state"))["newer"] is null, "a damaged list is nothing: " + bad); }
         b.Do("updates.check"); b.Open("0.1.1");
-        Check.That(O(b.Do("updates.state"))["newer"] is "0.3.0", "and the next check repairs it");
+        Check.That(O(b.Do("updates.state"))["newer"] is "0.4.0", "and the next check repairs it");
     }
 
     [Test] static void Only_the_published_file_is_kept()
@@ -177,11 +179,11 @@ static class UpdateTests
 
     [Test] static void A_copy_from_the_archive_is_unpacked_and_checked()
     {
-        var zip = Zip(Small("0.2.0")); var net = new FakeGitHub(List("VCL-Desktop-Portable.zip", zip), zip);
+        var zip = Zip(Small("0.3.0")); var net = new FakeGitHub(List("VCL-Desktop-Portable.zip", zip), zip);
         using (var b = new Bench(net, false))
         {
             b.Do("updates.check"); b.Do("updates.start"); b.Do("updates.apply");
-            Check.That(net.Asked[1].EndsWith("/v0.2.0/VCL-Desktop-Portable.zip") && b.Shell.Planned is { Setup: false } p && File.ReadAllText(p.File) == "program 0.2.0", "the new VCL.exe is ready");
+            Check.That(net.Asked[1].EndsWith("/v0.3.0/VCL-Desktop-Portable.zip") && b.Shell.Planned is { Setup: false } p && File.ReadAllText(p.File) == "program 0.3.0", "the new VCL.exe is ready");
             Check.That(File.ReadAllText(Path.Combine(b.Program, "VCL.exe")) == "program 0.1.1", "the old one is as it was");
         }
         void Bad(string what, byte[] file, string words)
@@ -193,22 +195,22 @@ static class UpdateTests
             Check.That(said.Contains(words) && b.Shell.Planned is null && Picture(b.Program) == before, what + ": " + said);
             Check.That(!File.Exists(b.D.At("evil.txt")) && !File.Exists(b.D.At("data", "evil.txt")), what + ": nothing outside");
         }
-        Bad("another version", Zip(Small("0.3.0")), "another version");
-        Bad("a name that leaves the folder", Zip(Small("0.2.0"), "VCL/", ("VCL/../../evil.txt", "x")), "not as expected");
-        Bad("a name outside", Zip(Small("0.2.0"), "VCL/", ("evil.txt", "x")), "not as expected");
-        Bad("one file too many", Zip(Small("0.2.0"), "VCL/", ("VCL/extra.dll", "x")), "not complete");
-        var spoiled = Small("0.2.0"); spoiled["VCL.Core.dll"] = "x"; Bad("a spoiled file", Zip(spoiled), "not complete");
+        Bad("another version", Zip(Small("0.4.0")), "another version");
+        Bad("a name that leaves the folder", Zip(Small("0.3.0"), "VCL/", ("VCL/../../evil.txt", "x")), "not as expected");
+        Bad("a name outside", Zip(Small("0.3.0"), "VCL/", ("evil.txt", "x")), "not as expected");
+        Bad("one file too many", Zip(Small("0.3.0"), "VCL/", ("VCL/extra.dll", "x")), "not complete");
+        var spoiled = Small("0.3.0"); spoiled["VCL.Core.dll"] = "x"; Bad("a spoiled file", Zip(spoiled), "not complete");
         Bad("not an archive", Encoding.UTF8.GetBytes("hello"), "unpacked");
     }
 
     [Test] static void The_new_version_takes_its_place_and_the_player_keeps_theirs()
     {
         using var d = new Scratch(); string from = d.At("new"), to = d.At("VCL é"), aside = d.At("previous");
-        Put(from, Small("0.2.0", ("only/new.txt", "n"))); Put(to, Small("0.1.1", ("gone/deep/old.txt", "o")));
+        Put(from, Small("0.3.0", ("only/new.txt", "n"))); Put(to, Small("0.1.1", ("gone/deep/old.txt", "o")));
         Put(to, new() { ["portable.txt"] = "p", ["Data/settings.json"] = "{}", ["my notes.txt"] = "mine", ["payload/mine.txt"] = "mine too" });
         File.SetAttributes(Path.Combine(to, "VCL.Core.dll"), FileAttributes.ReadOnly);
         SelfUpdate.Swap(from, to, aside);
-        Check.That(SelfUpdate.ReadList(to).All(x => Files.Hash(Path.Combine(to, x.Key)) == x.Value) && File.ReadAllText(Path.Combine(to, "VCL.exe")) == "program 0.2.0" && File.Exists(Path.Combine(to, @"only\new.txt")), "every new file is there");
+        Check.That(SelfUpdate.ReadList(to).All(x => Files.Hash(Path.Combine(to, x.Key)) == x.Value) && File.ReadAllText(Path.Combine(to, "VCL.exe")) == "program 0.3.0" && File.Exists(Path.Combine(to, @"only\new.txt")), "every new file is there");
         Check.That(!Directory.Exists(Path.Combine(to, "gone")), "what only the old version had is gone");
         Check.That(File.ReadAllText(Path.Combine(to, "my notes.txt")) == "mine" && File.Exists(Path.Combine(to, @"payload\mine.txt")) && File.Exists(Path.Combine(to, @"Data\settings.json")) && File.Exists(Path.Combine(to, "portable.txt")), "what the player keeps there stays");
     }
@@ -216,7 +218,7 @@ static class UpdateTests
     [Test] static void A_failure_at_any_file_brings_the_old_version_back()
     {
         using var d = new Scratch(); string from = d.At("new"), to = d.At("VCL"), aside = d.At("previous");
-        Put(from, Small("0.2.0", ("only/new.txt", "n"))); Put(to, Small("0.1.1", ("gone/old.txt", "o"))); Put(to, new() { ["Data/x"] = "x" });
+        Put(from, Small("0.3.0", ("only/new.txt", "n"))); Put(to, Small("0.1.1", ("gone/old.txt", "o"))); Put(to, new() { ["Data/x"] = "x" });
         var before = Picture(to); int all = SelfUpdate.ReadList(from).Count + 1;
         try
         {

@@ -26,6 +26,8 @@
       <summary title="New, open, saved projects, backups">Project</summary>
       <div class="menu-pop" role="menu">
         <button id="btn-new" type="button" role="menuitem" title="The ready-made apartments, furnished or not, or an empty room"><span>New apartment…</span></button>
+        <button id="btn-garage" type="button" role="menuitem" title="A private garage, a parking, a workshop: ready-made, or your own"><span>New garage or parking…</span></button>
+        <button id="btn-villa" type="button" role="menuitem" title="A house of several storeys with its garden: three ready-made ones, or your own"><span>New villa…</span></button>
         <button id="btn-auto" type="button" role="menuitem" title="Say the size, the rooms and the style: the Studio proposes furnished homes"><span>Auto Design</span></button>
         <button id="btn-levels" type="button" role="menuitem" title="The open plan with a second level and a stair, to look at: the game builds one level only"><span>Levels (preview)</span></button>
         <button id="btn-open" type="button" role="menuitem" title="Open a project (.json or .vcl)"><span>Open a file…</span></button>
@@ -85,6 +87,7 @@
       <button id="tool-measure" title="Measure a distance (M)"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="m3 14 11-11 5 5L8 19zM6.5 10.5 8 12M9.5 7.5 11 9M12.5 4.5 14 6"/></svg><span class="lbl">Measure</span></button>
       <button id="tool-build" title="Build: draw a partition between two points (B)"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M3 5h16v12H3zM3 9h16M3 13h16M8.5 5v4M13.5 5v4M11 9v4M6 13v4M16 13v4"/></svg><span class="lbl">Build</span></button>
       <button id="tool-window" title="Windows: put one in an outer wall (N)"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 3.5h14v15H4zM11 3.5v15M4 11h14"/></svg><span class="lbl">Windows</span></button>
+      <button id="tool-space" hidden title="Parking space: click on the plan to add one (P)"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 3.5v15M18 3.5v15M4 3.5h14M9 16V7h3a2.6 2.6 0 0 1 0 5.2H9"/></svg><span class="lbl">Space</span></button>
     </div>
     <span class="rail-sep" aria-hidden="true"></span>
     <button id="btn-catalogue" type="button" title="Show or hide the catalogue (C)" aria-pressed="true"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 12v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2M3 12h16v4H3zM5 16v2M17 16v2"/></svg><span class="lbl">Catalogue</span></button>
@@ -95,6 +98,8 @@
 
   <aside id="left" class="panel">
     <div class="panel-in">
+      <div id="garage-parts" hidden></div>
+      <div id="villa-parts" hidden></div>
       <div class="panel-title">Catalogue <span id="cat-count" class="muted"></span></div>
       <div class="searchbox">
         <svg viewBox="0 0 22 22" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><path d="m14.2 14.2 4.3 4.3"/></svg>
@@ -206,7 +211,7 @@
         <div id="finishes"></div>
       </details>
       <details class="card">
-        <summary class="panel-title">Rooms and entrance</summary>
+        <summary class="panel-title">Rooms, entrance and lift</summary>
         <div id="rooms"></div>
       </details>
       <details class="card" open>
@@ -267,6 +272,13 @@
 <script src="js/lighting.js"></script>
 <script src="js/build.js"></script>
 <script src="js/doors.js"></script>
+<script src="js/garage-data.js"></script>
+<script src="js/garage-rules.js"></script>
+<script src="js/garage-plan.js"></script>
+<script src="js/villa-data.js"></script>
+<script src="js/villa-rules.js"></script>
+<script src="js/villa-plan.js"></script>
+<script src="js/villa-help.js"></script>
 <script src="js/entry.js"></script>
 <script src="js/vcl-share.js"></script>
 <script src="js/catalog-data.js"></script>
@@ -288,6 +300,12 @@
 <script src="js/finishes.js"></script>
 <script src="js/catalogue.js"></script>
 <script src="js/library.js"></script>
+<script src="js/garage-doc.js"></script>
+<script src="js/garage-view.js"></script>
+<script src="js/garage.js"></script>
+<script src="js/villa-doc.js"></script>
+<script src="js/villa-view.js"></script>
+<script src="js/villa.js"></script>
 <script src="js/view3d.js"></script>
 <script src="js/cinema.js"></script>
 <script src="js/siteview.js"></script>

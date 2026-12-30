@@ -2,6 +2,18 @@
   <img src="docs/images/banner.svg" alt="Vice Coast Living: the logo, and an apartment seen from above without its roof" width="100%">
 </p>
 
+<br>
+
+<h3 align="center">Built a place you are proud of? Come and show it.</h3>
+
+<p align="center">
+  <a href="https://fluxer.gg/AEbmsRSW"><img src="https://img.shields.io/badge/JOIN%20THE%20VCL%20COMMUNITY-on%20Fluxer-ff3d8b?style=for-the-badge&labelColor=4b2a7b" width="520" alt="Join the VCL community on Fluxer"></a>
+</p>
+
+<p align="center">Share your homes, get help, and hear about new versions first.</p>
+
+<br><br><br>
+
 <h1 align="center">Vice Coast Living</h1>
 
 <p align="center">
@@ -10,12 +22,11 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.3-ff3d8b" alt="Version 0.1.3"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.0-ff3d8b" alt="Version 0.2.0"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-7a3cff" alt="Windows 10 or 11"></a>
   <a href="docs/VISE-COMPATIBILITY.md"><img src="https://img.shields.io/badge/VISE-0.9.7%2B%20%C2%B7%20tested%20on%200.9.7,%201.1.0%20%26%201.2.0-2fc9ba" alt="VISE 0.9.7+, tested on 0.9.7, 1.1.0 and 1.2.0"></a>
   <a href="#faq"><img src="https://img.shields.io/badge/story%20mode-only-ff9a4d" alt="Story mode only"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-4b2a7b" alt="License: GPL 3.0 or later"></a>
-  <a href="https://fluxer.gg/AEbmsRSW"><img src="https://img.shields.io/badge/community-Fluxer-ff3d8b" alt="Join the community on Fluxer"></a>
 </p>
 
 <p align="center">
@@ -24,11 +35,10 @@
   <a href="#vcl-studio">VCL Studio</a> ·
   <a href="#known-issues">Known issues</a> ·
   <a href="#whats-next">What's next</a> ·
-  <a href="#faq">FAQ</a> ·
-  <a href="https://fluxer.gg/AEbmsRSW"><strong>Join us on Fluxer</strong></a>
+  <a href="#faq">FAQ</a>
 </p>
 
-Vice Coast Living (VCL) is a free, open-source real estate mod for the story mode of Grand Theft Auto VI. Draw an apartment on your PC without starting the game, walk through it in 3D, then open its door in Vice City. Buy it, furnish it, rent it out, and pick up the wrench when the tap starts to drip.
+Vice Coast Living (VCL) is a free, open-source real estate mod for the story mode of Grand Theft Auto VI. Draw an apartment on your PC without starting the game, walk through it in 3D, then open its door in Vice City. Buy it, park your car under it, furnish it, rent it out, and pick up the wrench when the tap starts to drip.
 
 https://github.com/user-attachments/assets/3ed75154-083a-497b-88ac-74d595d1f98e
 
@@ -62,6 +72,16 @@ Look at the whole home from above, or go in at eye level and walk around with `W
 
 Choose a supported doorway in Vice City, send your plan, load your save. Buy the home, go in, import the plan: your walls, doors, colours and furniture are there. It works the other way too, and a home you furnished in the game can go back to the Studio.
 
+### Park your car, and find it again
+
+Each furnished home comes with a parking under its building, or with the private garage of the house. Drive in, stop on your place, press `E`, and take the lift or the door home. The car is still there after a restart, with its paint, its rims, its parts and its dirt. Repair it, paint it, change its rims or wash it, by hand.
+
+**Garages need VISE 1.0 or newer.** How it works: [docs/GARAGES.md](docs/GARAGES.md).
+
+### Or live in a house with a garden
+
+Leaf Links Coastal Villa stands in the open air, with several floors, stairs, a garden and a garage. You walk in from the street. Change it in the Studio, then order the works in the game: [docs/VILLAS.md](docs/VILLAS.md).
+
 ### Do the work yourself
 
 Repaint a wall with the mouse in your hand and the roller on the screen. Tighten a tap, unblock a sink, change a bulb, nail a floorboard down. There are 39 kinds of trouble, from a dead bulb to a noisy neighbour, and you can fix most of them by hand. No time for that? A contractor does it, for more money.
@@ -72,22 +92,23 @@ Repaint a wall with the mouse in your hand and the roller on the screen. Tighten
 
 Applicants come with a job, an income, an offer and a reputation. Rent arrives while you play. So do the messages: a leak, a request for a new colour, a late payment, sometimes a real argument. Look after them and they stay. Ignore them and they leave, or worse.
 
-### Everything in 0.1.3
+### Everything in 0.2.0
 
 | | |
 |---|---|
-| **Homes** | 12 homes sold with their furniture, from $95,000 to $1,900,000, plus Capri Villa. Or create your own at a supported doorway in the city or on open ground, from 3 x 3 m to 25 x 25 m. Visit, buy, sell. Up to 24 homes at doors |
-| **Money** | Purchases, rents and works go through BuckMe, the game's own bank app. A sale gives back about 80% of the price |
+| **Homes** | 12 homes sold with their furniture, from $95,000 to $1,900,000, plus Capri Villa and Leaf Links Coastal Villa. Or create your own at a supported doorway in the city or on open ground, from 3 x 3 m to 25 x 25 m. Visit, buy, sell. Up to 24 homes at doors |
+| **Garages** | A parking or a private garage for each furnished home, more places to buy, and about 145 cars at most in one story. Repair, paint, rims and washing by hand. Lobbies and lifts. VISE 1.0 or newer |
+| **Money** | Purchases, rents and works go through BuckMe, the game's own bank app. A sale gives back about 80% of the price. A home above $2,000,000 is paid in parts |
 | **Furniture** | 6,975 of the game's own objects, by name and size. Place, turn, copy, undo, ready-made sets, saved layouts. 182 of them were seen in the game by the project; the others are listed but not checked one by one |
-| **Rooms** | Partitions, inner doors, windows, walls, floors, ceilings and light. Up to 400 pieces in one home |
+| **Rooms** | Partitions, inner doors, windows, walls, floors, ceilings and light. A home shows 266 objects at most, its walls and doors included |
 | **Daily life** | Sit, lie down, watch television, use the lamps, light switches, blinds and fridge. Push inner doors open by walking into them, or lock them ([some still need work](#known-issues)) |
 | **Rentals** | 11 kinds of tenant, rents, requests, negotiation, late payments, conflicts, the end of a lease. Four difficulty levels, and each part can be switched off |
 | **Upkeep** | Wear, incidents, repairs by hand or by a contractor, painting, larger works that raise the value |
 | **Tablet** | One app for your homes, tenants, works and money, on a tablet your character holds |
-| **VCL Studio** | Plan, 3D and walk-through, Auto Design, a check of what blocks the way, `.vcl` files to share |
+| **VCL Studio** | Plan, 3D and walk-through, Auto Design, parkings and villas, a check of what blocks the way, `.vcl` files to share |
 | **VCL Desktop** | A Windows application with the Studio inside. It installs the mod, keeps copies and goes back to an earlier version |
 
-Homes, furniture and leases are kept in your story save and come back after a restart.
+Homes, furniture, leases and cars are kept in your story save and come back after a restart.
 
 ## Download
 
@@ -97,7 +118,7 @@ Homes, furniture and leases are kept in your story save and come back after a re
 |---|---|---|
 | **Recommended** | [`VCL-Setup.exe`](https://github.com/is2baad/Vice-Coast-Living/releases/latest/download/VCL-Setup.exe) | Installs VCL Desktop, which puts the mod in your game |
 | Portable | [`VCL-Desktop-Portable.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest/download/VCL-Desktop-Portable.zip) | The same application, with nothing to install: extract it, start `VCL.exe` |
-| Manual | [`Vice-Coast-Living-0.1.3.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest) | No application: scripts you can read, and the Studio in your browser |
+| Manual | [`Vice-Coast-Living-0.2.0.zip`](https://github.com/is2baad/Vice-Coast-Living/releases/latest) | No application: scripts you can read, and the Studio in your browser |
 
 > **The two applications are not signed**, so Windows will probably warn you. Before you go on, compare the file with the SHA-256 written on the release page: `Get-FileHash .\VCL-Setup.exe` in PowerShell. If the numbers differ, delete the file. Never turn your antivirus off.
 
@@ -112,7 +133,7 @@ Homes, furniture and leases are kept in your story save and come back after a re
 | What | | Notes |
 |---|---|---|
 | Grand Theft Auto VI, story mode | Required | Your own copy. VCL was made on build 1.0.2.1. At the date of this version the game has no official PC version: VCL does not provide the game and gives no help with getting or running it |
-| [VISE](https://github.com/letilav0/VISE/releases) 0.9.7 or later | Required | The script extender VCL runs on, by letilav0. Install it first, with its own instructions. Played with [0.9.7](https://github.com/letilav0/VISE/releases/tag/v0.9.7), [1.1.0](https://github.com/letilav0/VISE/releases/tag/v1.1.0) and [1.2.0](https://github.com/letilav0/VISE/releases/tag/v1.2.0) |
+| [VISE](https://github.com/letilav0/VISE/releases) 0.9.7 or later, **1.0 or later for the garages** | Required | The script extender VCL runs on, by letilav0. Install it first, with its own instructions, or let VCL Desktop install the official 1.2.0, the version VCL 0.2.0 was played with. Earlier versions of VCL were also played with [0.9.7](https://github.com/letilav0/VISE/releases/tag/v0.9.7) and [1.1.0](https://github.com/letilav0/VISE/releases/tag/v1.1.0). **Not tried yet with 1.2.1 and 1.2.2**: [a black screen that does not end](TROUBLESHOOTING.md) was reported with 1.2.1, and VCL Desktop can go back to 1.2.0 for you |
 | Windows 10 or 11, 64 bits | Required for VCL Desktop | Tried on Windows 11 only |
 | [WebView2](https://developer.microsoft.com/microsoft-edge/webview2) | Required for VCL Desktop | A part of Windows 11, and of most Windows 10 computers. The installer tells you if it is missing |
 | A recent desktop browser | Manual version only | For the Studio. Tested on Chrome |
@@ -126,9 +147,10 @@ Homes, furniture and leases are kept in your story save and come back after a re
 | | Played | Tested outside the game only | Not tried |
 |---|---|---|---|
 | Game | Build 1.0.2.1, story mode | - | Any other build |
-| VISE | 0.9.7. 1.1.0 with a pretend balance. 1.2.0 with a pretend balance, and one purchase with the game's bank in a copy of a save | 0.9.8, 0.9.10, 1.0.1 | 0.9.9, 1.0.0, and anything after 1.2.0. Before 0.9.7: refused |
+| VISE | 1.2.0 with this version, mostly with a pretend balance, and a shorter game with the game's bank in a copy of a save. 0.9.7 and 1.1.0 with earlier versions of VCL | 0.9.8, 0.9.10, 1.0.1 | 0.9.9, 1.0.0, and anything after 1.2.0. Before 0.9.7: refused |
 | Windows | 11 | - | 10 |
 | Controls | Keyboard and mouse | - | Gamepad |
+| Garages | Cars kept, moved and found again after a restart, up to 106 | More than 106 cars, two characters who share the garages | Changing character with a car in a parking, a car added by another mod |
 
 Everything was played by one person, on one computer. Details: [docs/VISE-COMPATIBILITY.md](docs/VISE-COMPATIBILITY.md).
 
@@ -159,7 +181,7 @@ With the portable version, start `VCL.exe`, choose the same folder and press **I
 
 | | VCL Desktop | ZIP |
 |---|---|---|
-| **Update** | Press **Update** in VCL Desktop. From 0.1.0 or 0.1.1, run the new `VCL-Setup.exe` over the old one | Run the new `Install-VCL.cmd` over the old version |
+| **Update** | Press **Update** in VCL Desktop. From 0.1.3, read [what changes](docs/UPGRADING.md) first. From 0.1.0 or 0.1.1, run the new `VCL-Setup.exe` over the old one | Run the new `Install-VCL.cmd` over the old version |
 | **Go back to the version before** | **Backups** > **Go back to it** | `install\Restore-VCL.cmd` |
 | **Copy your homes** | **Backups** > **Make a copy now**. Choose the folder of your story saves in **Settings** first, or they are not in the copy | [docs/BACKUP.md](docs/BACKUP.md) |
 | **Look for a problem** | **Diagnostics** | `install\Check-VCL.cmd` |
@@ -176,11 +198,17 @@ Close the game first. The version that was there is always kept, and the files o
 ### Your first home, in the game
 
 1. Press `O`, then **Furnished homes**. The Starter Home costs $95,000.
-2. **See the place first: set GPS** shows the way. Buy it on the same page: BuckMe pays.
+2. **Set GPS** shows the way. Buy it on the same page: BuckMe pays.
 3. Walk to the door and press `E`.
 4. Save your game as usual. Your home is in the save.
 
 Not sure yet? The [trial mode](INSTALLATION.md#try-with-a-pretend-balance) gives you a pretend $5,000,000 and leaves your saves alone.
+
+### Your first car
+
+1. `M` > **My Garages & Parking** > your garage > **Locate Garage**. The GPS shows the entrance.
+2. Stop there and press `E`. Drive to your place, stop, and press `E` again: the car is kept.
+3. Save your game. A car you did not keep can be lost, as anywhere in the game.
 
 ### Your own apartment, from your PC
 
@@ -225,7 +253,7 @@ The Studio draws furniture as simplified shapes with the right size, because the
 
 ## Known issues
 
-This is an early version. What 0.1.1 repaired is no longer in this list: see [CHANGELOG.md](CHANGELOG.md). These are the faults you can still meet:
+This is an early version. What was repaired is in [CHANGELOG.md](CHANGELOG.md). These are the faults you can still meet:
 
 | | What happens |
 |---|---|
@@ -235,6 +263,7 @@ This is an early version. What 0.1.1 repaired is no longer in this list: see [CH
 | **Gestures** | Seen on one computer, with keyboard and mouse. A few can still look a little off, depending on the furniture around |
 | **Tenants in person** | Somebody who should come to see you does not always appear. VCL now asks again; the cause is not known |
 | **A home that does not load** | Seen by one player: floor pieces were missing. VCL now puts them back, or puts you back at the door; the cause is not known |
+| **Cars of other mods** | They can be kept, but no real one was tried. Neon or a special paint put by a trainer may not come back. VCL tells you |
 
 And the limits that matter before you start:
 
@@ -242,18 +271,21 @@ And the limits that matter before you start:
 - All your homes share the room in your save: about 900 to 1,500 pieces of furniture in total. VCL tells you before you pay.
 - Most of the 240 street addresses and 167 buildings were found by computation and never visited. A door can be missing: take another one.
 - An inner door is left out, and the way open, when furniture or a wall would keep it from turning. **Check** in the Studio shows those.
-- One level per home. English only.
+- The first evening, about 20 to 25 cars fit in all your garages together. After each restart of the game there is room for more, up to about 145. VCL says so before it takes a car.
+- The pools of the villas are ornamental: you cannot swim in them.
+- An apartment has one level: only villas have floors. English only.
 
 The full list is in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
 
 ## What's next
 
-No dates, and no promises. What is listed here is **not** in 0.1.3.
+No dates, and no promises. What is listed here is **not** in 0.2.0.
 
 | | Status | |
 |---|---|---|
-| **Garages** | In development | Buy the driveway of a home you own, leave your car there and find it again after a restart, with its colours, its rims and its plate. It works in my development builds, for three homes |
-| **Grab & Pay** | Planned, after the garages | Walk into a store, look at the shelves, take what you want and pay at the counter |
+| **Build and live outdoors** (0.3.0) | In development | Bigger houses, building plots where you start from nothing, apartments with two floors. They stand in the game in my development builds |
+| **Pools to swim in** (0.3.0) | Experimental | A first pool where your character swims works in my development build. It is not the game's own swimming, and there is no diving |
+| **Grab & Pay** (0.4.0) | In development | Walk into a store, look at the shelves, take what you want and pay at the counter |
 | **Fixes** | All the time | The minimap behind the tablet, fridge gestures, performance, and what you report |
 | **Live Editing** | In development | Change a home in the Studio and see it change in the running game. It works in my development builds and needs more testing |
 | **VCL Runtime** | In development | A dedicated runtime for VCL, for greater control over storage, better use of resources, a closer link with the Studio and more ambitious gameplay. It is derived from VISE, under its MIT licence and with its credits |
@@ -264,6 +296,8 @@ No dates, and no promises. What is listed here is **not** in 0.1.3.
 | **Immersion** | Planned | More furniture to use, everyday activities, better gestures, smoother ways in and out |
 | **VCL Desktop improvements** | Planned | A signed application |
 | **Controls and languages** | Planned | Gamepad, other keys for `M` and `O`, every gesture with both characters, translations |
+
+More on what 0.2.0 brings: [garages](docs/GARAGES.md), [villas](docs/VILLAS.md), [home by home](docs/PROPERTIES.md), and [how to update from 0.1.3](docs/UPGRADING.md).
 
 The order can change with what players tell me: [ROADMAP.md](ROADMAP.md).
 
@@ -284,7 +318,7 @@ At most real doors, and on flat open ground. The home opens from that door, but 
 <details>
 <summary><strong>How many homes can I own, and how much furniture fits?</strong></summary>
 
-Up to 24 homes at doors, fewer when most of them are rented, and Capri Villa. A home holds up to 400 pieces, and all your homes together about 900 to 1,500, depending on how varied they are.
+Up to 24 homes at doors, fewer when most of them are rented, and the villas. A home shows 266 objects at most, its walls and doors included, and all your homes together about 900 to 1,500, depending on how varied they are.
 </details>
 
 <details>

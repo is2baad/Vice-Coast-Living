@@ -12,6 +12,7 @@ Print this page. Keyboard letters are the same on AZERTY, except the camera: `Z 
 | `G` | At a closed inner door: lock it, or unlock it |
 | `E`, again | At an inner door that waits for you to step aside: leave it open |
 | `G` | In a home: the second choice of that line (channel, colour, all the blinds) |
+| `E`, in a garage or a parking (from 0.2.0) | Drive in or out, walk out by the gate, keep the car, call the lift, choose a floor, work on the car |
 | Backspace | Stop a work, go back in a menu |
 
 **Walk into an inner door** and it opens, away from you. It comes back by itself about a second after you have left its way. No key is needed.

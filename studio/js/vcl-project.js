@@ -5,13 +5,15 @@
 // No DOM here: the same file runs in the browser (window.VCLProject) and under Node for the tests.
 // The format and its rounding mirror core/vcl_project.luau exactly; tests/studio_roundtrip.py checks both ways.
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.VCLProject = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(null);
+  else root.VCLProject = factory(root);
+})(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
 
   const FORMAT = 'vcl-project';
   const VERSION = 2;          // 2 = 1 plus the player's partitions (walls); a project without walls is still written as 1
+  const WITH_VILLA = 4;       // a project that holds a villa of several storeys (js/villa-doc.js): never sent to the game as a home
+  const WITH_PARKING = 3;     // a project that holds a garage or a parking level (js/garage-doc.js): never sent to the game as a home
   const MAX_ITEMS = 400, MAX_FLOORS = 16, MAX_TEXT = 200, MAX_HALF = 500;      // the last: metres, half a side of a zone
   const MAX_MODELS = 400;
   const MAX_ZONES = 16;
@@ -92,11 +94,58 @@
   // ---- optional fields of the Studio: a project that uses none of them is written exactly as before ----------
   //   finish: { walls, floor, ceiling, light, trim }   ids of js/finishes-data.js; a missing key is the default look
   //   entry:  [x, y]                             where one comes in; missing: the origin of the home
+  //   lift:   "b-2.00"                           where a private lift opens; missing: the home is reached by the lobby
   //   rooms:  [[x, y, z, name], ...]             the name of the room around a point, on the level at height z
   const FINISH_KEYS = ['walls', 'floor', 'ceiling', 'light', 'trim'], FINISH_ID = /^[a-z0-9_]{1,24}$/;
   const ROOM_NAME = 40, MAX_ROOMS = 60;
   const isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const isEmptyMap = (v) => isMap(v) && Object.keys(v).length === 0;        // how the game's Lua writes an empty table
+  // ---- the private lift of a home (the same rules as core/vcl_private_lift.luau) ----------------------------
+  // "<wall><middle of its doorway along it>", as a window is written. room: { w, d }; walls and boxes in the frame of the room.
+  const Lift = (() => {
+    const PRICE = 1500000;             // paid in the game, and only shown here: a test compares it with the game file
+    const HALF = 1.15, CLEAR = 1.2, END = 0.1, BESIDE = 0.3, LOW = 0.1, HIGH = 2.35, ROW = /^([frbl])(-?\d{1,2}\.\d{2})$/;
+    const MESSAGES = { unreadable: 'its place cannot be read', end: 'it is too close to a corner', door: 'it is too close to the entrance door', window: 'a window is in the way',
+      partition: 'a partition is in the way (1.2 m stay free in front of it)', furniture: 'furniture is in the way (1.2 m stay free in front of it)' };
+    const parse = (t) => { const m = typeof t === 'string' ? ROW.exec(t) : null; return m ? { wall: m[1], at: Number(m[2]) || 0 } : null; };
+    const format = (p) => p.wall + (r2(p.at) || 0).toFixed(2);
+    const clean = (t) => { const p = parse(t); return p ? format(p) : null; };
+    const seen = (p, room, [x, y]) => (p.wall === 'f' ? [x, y] : p.wall === 'b' ? [x, room.d - y] : p.wall === 'l' ? [y, x + room.w / 2] : [y, room.w / 2 - x]);
+    // Do these points (a convex shape, in order) and the free place before the doorway cover each other?
+    function meets(p, room, points) {
+      const q = points.map((c) => seen(p, room, c)), rect = [[p.at - HALF, 0], [p.at + HALF, 0], [p.at + HALF, CLEAR], [p.at - HALF, CLEAR]];
+      const apart = (nx, ny) => { const on = (l) => l.map((c) => c[0] * nx + c[1] * ny), a = on(q), b = on(rect); return Math.max(...a) <= Math.min(...b) + 0.02 || Math.max(...b) <= Math.min(...a) + 0.02; };
+      if (apart(1, 0) || apart(0, 1)) return false;
+      return !q.some((c, i) => { const n = q[(i + 1) % q.length], ex = n[0] - c[0], ey = n[1] - c[1], len = Math.hypot(ex, ey); return len > 1e-6 && apart(-ey / len, ex / len); });
+    }
+    // Why it cannot be there, or null. walls: [{ x1, y1, x2, y2 }]; boxes: [{ points, low, high }], metres over the floor.
+    function problem(p, room, windows, walls, boxes) {
+      if (!p) return 'unreadable';
+      const a = p.at - HALF, b = p.at + HALF, [lo, hi] = Windows.span(p.wall, room), tol = 0.0005;
+      if (a < lo + END - tol || b > hi - END + tol) return 'end';
+      if (meets(p, room, [[-0.6, 0], [0.6, 0], [0.6, 1.2], [-0.6, 1.2]])) return 'door';
+      for (const o of Windows.audit(Windows.parse(windows).list, room).good) { const [c, d] = Windows.ends(o); if (o.wall === p.wall && c < b + BESIDE - tol && d > a - BESIDE + tol) return 'window'; }
+      for (const q of walls || []) {
+        const dx = q.x2 - q.x1, dy = q.y2 - q.y1, len = Math.hypot(dx, dy);
+        if (len <= 0.01) continue;
+        const nx = -dy / len * 0.05, ny = dx / len * 0.05;
+        if (meets(p, room, [[q.x1 + nx, q.y1 + ny], [q.x2 + nx, q.y2 + ny], [q.x2 - nx, q.y2 - ny], [q.x1 - nx, q.y1 - ny]])) return 'partition';
+      }
+      return inWay(p, room, boxes).length ? 'furniture' : null;
+    }
+    // The furniture that stands in the free place before the doorway.
+    function inWay(p, room, boxes) { return (boxes || []).filter((q) => q.high > LOW && q.low < HIGH && meets(p, room, q.points)); }
+    // The nearest place along its wall where it can be, or null.
+    function nearest(p, room, windows, walls, boxes) {
+      const [lo, hi] = Windows.span(p.wall, room);
+      for (let i = 0; i * 0.05 <= hi - lo; i++) for (const s of [1, -1]) { const at = r2(p.at + s * i * 0.05); if (!problem({ wall: p.wall, at }, room, windows, walls, boxes)) return at; }
+      return null;
+    }
+    // The furniture of a document, for the two above. y0: where its front wall is.
+    const boxes = (doc, defOf, y0) => doc.items.filter((i) => defOf(i.model)).map((i) => { const b = footprint(defOf(i.model), i), z = doc.floors[0].z; return { id: i.id, points: corners(b).map(([x, y]) => [x, y - (y0 || 0)]), low: b.zmin - z, high: b.zmax - z }; });
+    return { PRICE, HALF, CLEAR, MESSAGES, parse, format, clean, problem, nearest, inWay, boxes, meets };
+  })();
+
   // ---- windows in the outer walls of a room of our own (the same rules as core/vcl_windows.luau) ------------
   // finish.windows: entries joined by ";", each <wall><centre><kind><dress>, such as "b-2.00wc;b2.60bn;l3.50g2n".
   // wall: f (front, y = 0), r (right), b (back), l (left); centre: x for f and b, y for r and l, in the home's frame.
@@ -392,16 +441,25 @@
     const finish = finishOf(doc.finish), out = {};
     if (Object.keys(finish).length) out.finish = finish;
     if (doc.entry) out.entry = [r2(doc.entry[0]), r2(doc.entry[1])];
+    if (Lift.clean(doc.lift)) out.lift = Lift.clean(doc.lift);
     if (doc.names && doc.names.length) out.rooms = doc.names.map((n) => [r2(n.x), r2(n.y), r2(n.z), n.name]);
     return out;
   }
+
+  // The plan of a garage is read by js/garage-plan.js, which knows nothing of projects.
+  const villas = () => (typeof module === 'object' && module.exports ? require('./villa-rules.js') : root && root.VCLVillaRules) || null;
+  const garages = () => (typeof module === 'object' && module.exports ? require('./garage-plan.js') : root && root.VCLGaragePlan) || null;
 
   // ---- format -----------------------------------------------------------------------------------------
   function check(p) {
     const no = (code) => ({ ok: false, code });
     if (!p || typeof p !== 'object' || p.format !== FORMAT) return no('not_a_project');
     if (typeof p.version !== 'number' || p.version < 1) return no('not_a_project');
-    if (p.version > VERSION) return no('newer');
+    if (p.version > (p.villa !== undefined ? WITH_VILLA : p.parking === undefined ? VERSION : WITH_PARKING)) return no('newer');
+    if (p.parking !== undefined && !(typeof p.parking === 'string' && (!garages() || garages().decode(p.parking)))) return no('bad_parking');
+    if (p.villa !== undefined && !(p.parking === undefined && typeof p.villa === 'string' && (!villas() || villas().decode(p.villa)))) return no('bad_villa');
+    // the decoration of the parking under a home, with the rules of any decoration
+    if (p.below !== undefined && !(p.parking !== undefined && p.below && check({ format: FORMAT, version: 1, property: { id: 'garage' }, models: p.below.models, items: p.below.items, marks: p.below.marks }).ok)) return no('bad_parking');
     if (!p.property || typeof p.property.id !== 'string' || p.property.id === '') return no('no_property');
     // The game writes an empty Lua table as {} : an empty project has "items": {} and "models": {}.
     for (const key of ['models', 'items', 'zones', 'floors', 'walls']) {
@@ -447,6 +505,8 @@
   const MESSAGES = {
     not_a_project: 'This file is not a VCL project. The Studio opens the .vcl files made with "Share", and the .json files made with "Export".',
     newer: 'This project comes from a newer version of VCL Studio.',
+    bad_parking: 'This project is damaged: its garage cannot be read. Nothing was loaded.',
+    bad_villa: 'This project is damaged: its villa cannot be read. Nothing was loaded.',
     bad_wall: 'This project is damaged: one of its partitions cannot be built. Nothing was loaded.',
     no_property: 'This project does not say which home it belongs to.',
     damaged: 'This project is damaged: nothing was loaded.',
@@ -497,6 +557,7 @@
       wallsKnown: Array.isArray(p.walls),
       finish: finishOf(p.finish),
       entry: p.entry ? p.entry.slice() : null,
+      lift: Lift.clean(p.lift),                                      // one that cannot be read never stops a project from opening
       names: (Array.isArray(p.rooms) ? p.rooms : []).map((r) => ({ x: r[0], y: r[1], z: r[2], name: roomName(r[3]) })),
       // objects of the game itself seen in the home (display only, never editable): hash, place, angle
       natives: (Array.isArray(p.natives) ? p.natives : []).filter((n) => Array.isArray(n) && num(n[1]) && num(n[2]) && num(n[3])).slice(0, 200)
@@ -752,20 +813,20 @@
     ['Living room', 'Signature', 'signature', [28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]],
     ['Living room', 'Coastal', 'two_bed', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]],
     ['Living room', 'Modern', 'one_bed', [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]],
-    ['Living room', 'Penthouse', 'penthouse', [22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37]],
+    ['Living room', 'Penthouse', 'penthouse', [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]],
     ['Living room', 'Student', 'studio', [5, 6, 7, 8]],
     ['Living room', 'Family', 'family', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
     ['Living room', 'Loft', 'loft', [18, 19, 20, 21, 22, 23, 24, 25, 26, 27]],
     ['Dining', 'Signature', 'signature', [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]],
     ['Dining', 'Coastal', 'two_bed', [20, 21, 22, 23, 24, 25]],
     ['Dining', 'Modern', 'one_bed', [8, 9, 10, 11, 12]],
-    ['Dining', 'Penthouse', 'penthouse', [3, 4, 5, 6, 7, 8, 9, 10]],
+    ['Dining', 'Penthouse', 'penthouse', [2, 3, 4, 5, 6, 7, 8, 9]],
     ['Dining', 'Family', 'family', [12, 13, 14, 15, 16, 17]],
     ['Dining', 'Loft', 'loft', [28, 29, 30, 31, 32, 33, 34]],
     ['Kitchen', 'Signature', 'signature', [7, 8, 9, 10, 11, 12, 13, 14, 15, 16]],
     ['Kitchen', 'Coastal', 'two_bed', [17, 18, 19]],
     ['Kitchen', 'Modern', 'one_bed', [4, 5, 6, 7]],
-    ['Kitchen', 'Penthouse', 'penthouse', [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]],
+    ['Kitchen', 'Penthouse', 'penthouse', [10, 11, 12, 13, 14, 15, 16, 17, 18]],
     ['Kitchen', 'Student', 'studio', [14, 15, 16]],
     ['Kitchen', 'Family', 'family', [18, 19, 20, 21]],
     ['Kitchen', 'Loft', 'loft', [0, 1, 2, 3, 4, 5, 6, 7]],
@@ -773,23 +834,23 @@
     ['Bedroom', 'Coastal', 'two_bed', [26, 27, 28, 29, 30, 31, 32, 33, 34]],
     ['Bedroom', 'Coastal, second', 'two_bed', [35, 36, 37, 38, 39, 40, 41, 42]],
     ['Bedroom', 'Modern', 'one_bed', [24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34]],
-    ['Bedroom', 'Penthouse', 'penthouse', [38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]],
+    ['Bedroom', 'Penthouse', 'penthouse', [31, 32, 33, 34, 35, 36, 37, 38]],
     ['Bedroom', 'Student', 'studio', [0, 1, 2, 3, 4]],
     ['Bedroom', 'Hotel', 'hotel', [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]],
-    ['Bedroom', 'Family', 'family', [22, 23, 24, 25, 26, 27, 28, 29, 30, 31]],
-    ['Bedroom', 'Family, children', 'family', [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]],
-    ['Bedroom', 'Family, single', 'family', [50, 51, 52, 53, 54, 55, 56, 57]],
+    ['Bedroom', 'Family', 'family', [22, 23, 24, 25, 26, 27, 28, 29, 30]],
+    ['Bedroom', 'Family, children', 'family', [31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41]],
+    ['Bedroom', 'Family, single', 'family', [48, 49, 50, 51, 52, 53, 54, 55]],
     ['Bedroom', 'Loft', 'loft', [35, 36, 37, 38, 39]],
     ['Bathroom', 'Signature', 'signature', [55, 56, 57, 58, 59, 60, 61, 62, 63]],
     ['Bathroom', 'Coastal', 'two_bed', [43, 44, 45, 46, 47, 48]],
     ['Bathroom', 'Modern', 'one_bed', [35, 36, 37, 38, 39, 40, 41]],
-    ['Bathroom', 'Penthouse', 'penthouse', [49, 50, 51, 52, 53, 54, 55, 56]],
+    ['Bathroom', 'Penthouse', 'penthouse', [39, 40, 41, 42, 43]],
     ['Bathroom', 'Student', 'studio', [17, 18, 19, 20, 21, 22, 23]],
     ['Bathroom', 'Hotel', 'hotel', [17, 18, 19, 20, 21, 22]],
-    ['Bathroom', 'Family', 'family', [43, 44, 45, 46, 47, 48, 49]],
+    ['Bathroom', 'Family', 'family', [42, 43, 44, 45, 46, 47]],
     ['Bathroom', 'Loft', 'loft', [40, 41, 42, 43, 44, 45]],
     ['Office', 'Signature', 'signature', [64, 65, 66, 67, 68, 69, 70]],
-    ['Office', 'Penthouse', 'penthouse', [60, 61, 62, 63, 64, 65]],
+    ['Office', 'Penthouse', 'penthouse', [46, 47, 48, 49, 50]],
     ['Office', 'Student', 'studio', [9, 10, 11, 12, 13]],
     ['Office', 'Hotel', 'hotel', [2, 3, 4, 5]],
     ['Office', 'Loft', 'loft', [12, 13, 14, 15, 16, 17]],
@@ -801,7 +862,7 @@
     make(index) {
       const q = SETS[index];
       if (!q) return null;
-      const items = expand(Plans.make(q[2], '', true)).items;
+      const items = expand(Plans.make(q[2], '', true, 'detailed')).items;
       return makeComposition(q[0] + ', ' + q[1], q[3].map((i) => items[i]));
     }
   };
@@ -987,6 +1048,7 @@
   // 0 to d), or null when it is another kind of home. A free plan counts at the size the game would build (toRemote).
   // Only there does the game give a finish to the room, and let finished partitions end inside the outer walls.
   function roomOf(doc) {
+    if (doc.parking || doc.villa) return null;                             // a garage is not a room of a home: no finish, no front door
     const zs = doc.zones.filter((z) => z.kind !== 'exterior'), z = zs[0];
     if (zs.length !== 1 || doc.floors.length !== 1 || Math.abs(z.angle || 0) > 0.01 || Math.abs(z.x) > 0.011) return null;
     if (Math.abs(z.hy - z.y - REMOTE.SKIN) <= 0.011 && Math.abs(doc.floors[0].z + REMOTE.STAND) <= 0.011) return { w: r2(2 * (z.hx - REMOTE.SKIN)), d: r2(2 * (z.hy - REMOTE.SKIN)) };
@@ -1015,14 +1077,14 @@
     { id: 'two_bed', name: 'Two-bedroom apartment', w: 10, d: 8, styles: 'hkkii', doors: [[1,1,'wide','right','both',0],[2,1,'dark_tall','right','in',0],[3,1,'dark_tall','right','out',0],[4,1,'dark_tall','right','out',0]],
       finish: { walls: 'blue', floor: 'travertine', ceiling: 'white', light: 'neutral' }, walls: [[-5, 3.8, 5, 3.8, 4.33, 1.34], [-1.3, 3.8, -1.3, 8, 0, 1.2], [1.3, 3.8, 1.3, 8, 0, 1.2], [-1.3, 5.06, 1.3, 5.06, 1.5, 1.1], [0.5, 6.5, 0.5, 8]] },
     { id: 'family', name: 'Family apartment', w: 12, d: 9, styles: 'ihhh', doors: [[1,1,'dark_tall','left','both',0],[1,2,'dark_tall','right','both',0],[1,3,'dark_tall','right','both',0],[1,4,'dark_tall','right','both',0]],
-      finish: { walls: 'white', floor: 'travertine', ceiling: 'white', light: 'miami', windows: 'l1.95wc;l6.98wn;r1.70wn' }, walls: [[-6, 3.5, 6, 3.5, 1.7, 1.2, 4.4, 1.2, 8.1, 1.1, 10.8, 1.2], [-2, 3.52, -2, 9], [2, 3.52, 2, 9], [3.93, 3.52, 3.93, 9]] },
+      finish: { walls: 'white', floor: 'marble', ceiling: 'white', light: 'miami', windows: 'l1.95wc;l6.98wn;r1.70wn' }, walls: [[-6, 3.5, 6, 3.5, 1.7, 1.2, 4.4, 1.2, 8.1, 1.1, 10.8, 1.2], [-2, 3.52, -2, 9], [2, 3.52, 2, 9], [3.93, 3.52, 3.93, 9]] },
     { id: 'loft', name: 'Industrial loft', w: 12, d: 8, styles: 'jjmm', doors: [[3,1,'dark_tall','right','in',0]],
       finish: { walls: 'white_granite', floor: 'concrete', ceiling: 'white', light: 'neutral', windows: 'b0.75bn;b-4.30wc;r4.70wc' }, walls: [[3, 4.5, 4.5, 4.5], [3, 4.48, 3, 8], [4.2, 0, 4.2, 3.2, 2.1, 1.1], [4.18, 3.22, 6, 3.22]] },
     { id: 'penthouse', name: 'Penthouse', w: 14, d: 10, styles: 'ihhmll', doors: [[1,1,'dark_tall','left','in',0],[1,2,'dark_tall','right','out',0],[2,1,'wide','right','out',0],[5,1,'dark_tall','right','out',0]],
       finish: { walls: 'white_granite', floor: 'marble', ceiling: 'white', light: 'luxury' }, walls: [[-7, 5, 1, 5, 1.7, 1.2, 5.3, 1.2], [-3, 5.02, -3, 10, 1.76, 1], [-3, 6.45, 1, 6.45], [1, 4.98, 1, 10], [-2.9, 0, -2.9, 3.5, 2.3, 1.2], [-7, 3.5, -2.85, 3.5]] },
     // The homes with windows and inner doors.
     { id: 'signature2', name: 'VCL Signature II, Peacock Bay', w: 11.5, d: 8.5, styles: 'lhijjhh', doors: [[4,1,'dark_tall','right','in',0],[3,1,'dark_tall','left','out',0]],
-      finish: { walls: 'white', floor: 'travertine', ceiling: 'white', light: 'luxury', windows: 'b2.75g2n;r7.00g1n;l6.50wc;l1.60wr' }, walls: [[-0.7, 0, -0.7, 3.28], [-3.3, 3.3, -0.62, 3.3, 0, 1], [-3.3, 0, -3.3, 4.53, 3.33, 1.2], [-5.75, 4.55, -1.53, 4.55, 3, 1.22], [-1.55, 4.53, -1.55, 8.5], [0.75, 1.54, 2.76, 1.54], [2.67, 0, 2.67, 1.52]] },
+      finish: { walls: 'white', floor: 'marble', ceiling: 'white', light: 'luxury', windows: 'b2.75g2n;r7.00g1n;l6.50wc;l1.60wr' }, walls: [[-0.7, 0, -0.7, 3.28], [-3.3, 3.3, -0.62, 3.3, 0, 1], [-3.3, 0, -3.3, 4.53, 3.33, 1.2], [-5.75, 4.55, -1.53, 4.55, 3, 1.22], [-1.55, 4.53, -1.55, 8.5], [0.75, 1.54, 2.76, 1.54], [2.67, 0, 2.67, 1.52]] },
     { id: 'coral', name: 'Coral Penthouse', w: 13, d: 9, styles: 'hmhk', doors: [[1,1,'modern','right','in',0],[3,1,'bath','left','out',0]],
       finish: { walls: 'white', floor: 'marble', ceiling: 'white', light: 'miami', windows: 'b3.50g2n;r7.50g1n;l6.90wv;l1.60wr' }, walls: [[-6.5, 4.6, -1.5, 4.6, 3.8, 1.2], [-1.5, 4.58, -1.5, 9], [-3.3, 0, -3.3, 4.6, 3.4, 1.2], [1.1, 0, 1.1, 2.7]] },
     { id: 'ocean', name: 'Ocean Drive Loft', w: 10, d: 8, styles: 'iilk', doors: [[2,1,'glass','left','out',0],[3,1,'dark_tall','left','out',0]],
@@ -1034,7 +1096,7 @@
     { id: 'ocean_penthouse', name: 'Ocean Drive Penthouse', w: 13, d: 10, styles: 'khhk', doors: [[2,1,'dark_tall','left','in',0],[2,2,'dark_tall','left','in',0],[2,3,'dark_tall','left','in',0],[4,1,'dark_tall','left','out',0]],
       finish: { walls: 'white', floor: 'marble', ceiling: 'white', light: 'minimal', windows: 'b2.25g2n;r3.60g1n;l1.65wc;l7.95wc' }, walls: [[-4.3, 3.35, -4.3, 5.85], [-2, 0, -2, 10, 0, 1.2, 3.47, 1.2, 8.8, 1.2], [-2, 3.35, -6.5, 3.35], [-2, 5.85, -6.5, 5.85, 3.3, 1.2]] },
     { id: 'coral_villa', name: 'Coral Bay Villa', w: 12, d: 9.5, styles: 'khk', doors: [[1,1,'dark_tall','left','in',0],[1,2,'dark_tall','left','in',0],[1,3,'dark_tall','left','in',0]],
-      finish: { walls: 'white_oak', floor: 'travertine', ceiling: 'white', light: 'miami', windows: 'l2.70bn;f-3.40bn;b-4.40wc;r7.60wc' }, walls: [[-6, 5.5, 6, 5.5, 0, 1.2, 4.1, 1.2, 6.8, 1.2], [-2, 5.5, -2, 9.5], [0.3, 5.5, 0.3, 9.5]] },
+      finish: { walls: 'white_oak', floor: 'marble', ceiling: 'white', light: 'miami', windows: 'l2.70bn;f-3.40bn;b-4.40wc;r7.60wc' }, walls: [[-6, 5.5, 6, 5.5, 0, 1.2, 4.1, 1.2, 6.8, 1.2], [-2, 5.5, -2, 9.5], [0.3, 5.5, 0.3, 9.5]] },
     { id: 'downtown_loft', name: 'Downtown Loft', w: 12, d: 9, styles: 'mjmm', doors: [[2,1,'dark_tall','left','in',0],[2,2,'bath','right','out',0],[2,3,'dark_tall','left','out',0],[4,1,'dark_tall','left','in',0]],
       finish: { walls: 'white_granite', floor: 'concrete', ceiling: 'white', light: 'cozy', windows: 'b-2.40g2n;r7.10wc;l4.50g1n;b4.40wc;f-2.70g1n' }, walls: [[4.1, 2.8, 4.1, 5.15], [1.2, 0, 1.2, 9, 0, 1.2, 2.92, 1.2, 7.8, 1.2], [1.2, 2.8, 6, 2.8], [1.2, 5.15, 6, 5.15, 3.6, 1.2]] },
     { id: 'starter', name: 'Starter Home', w: 6, d: 6, styles: 'ih', doors: [[2,1,'bath','left','in',0]],
@@ -1102,24 +1164,24 @@
       ['mint_wall_art_l_01h',3.12,8,0,1.3],['prop_am_wardrobe_01a',4.24,3.9,180],['mint_art_canvas_03a',4.99,6.22,270,1.7],['mint_bath_01a',-0.4,7.99,0],
       ['mint_toilet_05a',0.9,8,0],['mint_sink_03a',-1.27,5.89,90],['mint_bath_cabinet_02a',-1.27,5.88,90,1.6],['mint_bathmat_01a',-0.35,6.8,0,0.01],
       ['mint_towel_rail_wall_03a',1.27,6,270]],
-    family: [['prop_am_sofa_11a_3s',-2.62,0.46,180],['mint_rug_03a',-2.75,1.54,0],['prop_am_table_coffee_05a',-2.62,1.9,0],['prop_am_decor_bowl_shells_01a',-2.62,1.9,0,0.55],
-      ['prop_am_sofa_11a_1s',-5.15,1.95,90],['prop_am_shelves_wooden_04b',-5.22,0.01,180],['prop_am_light_floor_lamp_01a',-4.18,0.36,0],['prop_am_drawers_unit_01e',-2.35,3.47,0],
-      ['prop_am_tv_04b',-2.35,3.47,0,1.3],['mint_art_canvas_05a',-2.62,0.01,180,1.7],['mint_coathooks_01a',-0.9,0,180,1.65],['prop_am_books_04a',-5.19,0.2,180,0.9],
+    family: [['prop_am_sofa_11a_3s',-2.62,0.46,180],['mint_rug_03a',-2.75,1.54,0],['prop_am_table_coffee_05a',-2.62,1.9,0],['prop_am_decor_bowl_shells_01a',-2.62,1.9,0,0.55,2],
+      ['prop_am_sofa_11a_1s',-5.15,1.95,90],['prop_am_shelves_wooden_04b',-5.22,0.01,180,0,2],['prop_am_light_floor_lamp_01a',-4.18,0.36,0],['prop_am_drawers_unit_01e',-2.35,3.47,0],
+      ['prop_am_tv_04b',-2.35,3.47,0,1.3],['mint_art_canvas_05a',-2.62,0.01,180,1.7,2],['mint_coathooks_01a',-0.9,0,180,1.65,2],['prop_am_books_04a',-5.19,0.2,180,0.9,2],
       ['prop_am_table_dining_10b',1.75,1.65,90],['prop_am_chair_wood_15a',1.28,1.28,90],['prop_am_chair_wood_15a',2.22,1.28,270],['prop_am_chair_wood_15a',1.28,2.02,90],
-      ['prop_am_chair_wood_15a',2.22,2.02,270],['prop_am_candles_05a',1.75,1.65,0,0.75],['mint_office_kitchen_05a',3.37,0.01,180],['prop_am_cooker_01b',4.72,0.01,180],
+      ['prop_am_chair_wood_15a',2.22,2.02,270],['prop_am_candles_05a',1.75,1.65,0,0.75,2],['mint_office_kitchen_05a',3.37,0.01,180],['prop_am_cooker_01b',4.72,0.01,180],
       ['prop_am_cooker_hood_01a',4.71,0,180,1.75],['prop_am_fridge_04a',5.52,0,180],['prop_am_bed_king_02a',-3.96,9,0],['prop_am_drawers_unit_01a',-5.65,8.99,0],
-      ['prop_am_drawers_unit_01a',-2.41,8.99,0],['prop_am_light_table_urn_07a',-5.66,8.73,0,0.6],['prop_am_light_table_urn_07a',-2.4,8.73,0,0.6],['mint_wall_art_01a',-4,9,0,1.9],
-      ['prop_am_wardrobe_01a',-5.99,4.75,90],['prop_am_wardrobe_01a',-2.09,4.75,270],['mint_rug_fur_02a',-4.02,6.91,0,0.01],['mint_dd_curtain_01a',-6,6.98,90],
+      ['prop_am_drawers_unit_01a',-2.41,8.99,0],['prop_am_light_table_urn_07a',-5.66,8.73,0,0.6],['prop_am_light_table_urn_07a',-2.4,8.73,0,0.6],['mint_wall_art_01a',-4,9,0,1.9,1],
+      ['prop_am_wardrobe_01a',-5.99,4.75,90],['mint_rug_fur_02a',-4.02,6.91,0,0.01],['mint_dd_curtain_01a',-6,6.98,90],
       ['prop_am_bed_twin_02a',-1.23,9,0],['prop_am_bed_twin_02a',1.26,9,0],['prop_am_drawers_unit_01i',0,8.99,0],['prop_am_light_table_cordless_drum_01a',0,8.73,0,0.7],
-      ['mint_wall_art_l_01h',1.89,6.9,270,1.2],['mint_rug_18a',0,6,0],['prop_am_wardrobe_01a',-1.91,5.3,90],['prop_am_desk_office_14a',1.63,4.75,270],
-      ['prop_am_chair_modern_05a',1.14,4.75,90],['prop_am_books_04a',1.75,5.26,270,0.75],['mint_canvas_artisan_01a',1.91,4.75,270,1.75],['mint_bath_01a',2.97,8.99,0],
-      ['mint_sink_unit_03a',3.85,5.95,270],['mint_bath_cabinet_02a',3.84,5.55,270,1.6],['mint_bath_cabinet_02a',3.84,6.35,270,1.6],['mint_toilet_01b',3.84,7.35,270],
-      ['mint_towel_rail_wall_03a',2.09,7.2,90],['mint_bathmat_01a',2.75,7.8,0,0.01],['prop_am_bed_twin_03a',5.43,9,0],['prop_am_table_side_small_10a',4.62,8.75,0],
-      ['prop_am_light_table_cordless_drum_01a',4.62,8.75,0,0.45],['prop_am_desk_cheap_01a',5.99,6.1,270],['prop_am_chair_modern_05a',5.21,6.1,90],['prop_am_light_table_task_swing_05a',5.82,5.65,270,0.75],
-      ['mint_wardrobe_wooden_01a',4.32,4.43,90],['mint_wall_art_l_01h',6,7.8,270,1.2],
-      ['prop_am_towel_pile_1h_01a',3.54,5.93,0,0.9],['prop_am_soap_bottle_01a',3.67,6.67,0,0.9],['prop_am_toothbrush_holder_02a',3.67,5.23,270,0.9,1],
-      ['prop_am_bk04_apt1_cream_parable_02a',3.76,6.4,270,0.9,1],['prop_am_tv_remote_01a',-2.85,1.95,20,0.558,1],['prop_am_cup_mug_01a',-2.25,1.8,30,0.55,1],['prop_am_kettle_01a',2.75,0.3,180,0.9,1],
-      ['prop_am_coffee_tin_01a',4.1,0.2,180,0.9,1],['prop_am_laptop_02a',1.62,4.7,270,0.75,1],['prop_am_book_fiction_01a',-2.75,3.2,10,0.8,1],['prop_am_magazine_fashion_01b',-3,1.75,15,0.55,2]],
+      ['mint_wall_art_l_01h',1.89,6.9,270,1.2,2],['mint_rug_18a',0,6,0],['prop_am_wardrobe_01a',-1.91,5.3,90],['prop_am_desk_office_14a',1.63,4.75,270],
+      ['prop_am_chair_modern_05a',1.14,4.75,90],['prop_am_books_04a',1.75,5.26,270,0.75,2],['mint_canvas_artisan_01a',1.91,4.75,270,1.75,2],['mint_bath_01a',2.97,8.99,0],
+      ['mint_sink_unit_03a',3.85,5.95,270],['mint_bath_cabinet_02a',3.84,5.55,270,1.6],['mint_bath_cabinet_02a',3.84,6.35,270,1.6,2],['mint_toilet_01b',3.84,7.35,270],
+      ['mint_bathmat_01a',2.75,7.8,0,0.01,2],['prop_am_bed_twin_03a',5.43,9,0],['prop_am_table_side_small_10a',4.62,8.75,0],
+      ['prop_am_light_table_cordless_drum_01a',4.62,8.75,0,0.45],['prop_am_desk_cheap_01a',5.99,6.1,270],['prop_am_chair_modern_05a',5.21,6.1,90],['prop_am_light_table_task_swing_05a',5.82,5.65,270,0.75,2],
+      ['mint_wardrobe_wooden_01a',4.32,4.43,90],['mint_wall_art_l_01h',6,7.8,270,1.2,2],
+      ['prop_am_towel_pile_1h_01a',3.54,5.93,0,0.9,2],['prop_am_soap_bottle_01a',3.67,6.67,0,0.9,2],
+      ['prop_am_tv_remote_01a',-2.85,1.95,20,0.558,2],['prop_am_cup_mug_01a',-2.25,1.8,30,0.55,2],['prop_am_kettle_01a',2.75,0.3,180,0.9,2],
+      ['prop_am_laptop_02a',1.62,4.7,270,0.75,2],],
     loft: [['prop_am_fridge_04a',1.09,0.01,180],['prop_am_cooker_01b',1.82,0.01,180],['mint_office_kitchen_02a',3.17,0.02,180],['prop_am_cooker_hood_01a',1.81,0,180,1.75],
       ['mint_counter_conv_01b',2.2,1.73,180],['prop_am_chair_stool_50a',1.6,2.64,0],['prop_am_chair_stool_50a',2.2,2.64,0],['prop_am_chair_stool_50a',2.8,2.64,0],
       ['prop_am_table_console_06a',-1.45,0.27,180],['mint_coathooks_01a',-1.1,0,180,1.65],['mint_coathooks_01a',-1.8,0,180,1.65],['prop_am_orn_modern_05a',-1.85,0.27,0,0.8],
@@ -1132,50 +1194,50 @@
       ['prop_am_table_side_small_14a',5.74,5.91,0],['prop_am_light_table_cordless_drum_01a',5.74,5.91,0,0.45],['prop_am_wardrobe_01a',3.77,4.54,180],['mint_wall_art_l_01h',6,7.1,270,1.1],
       ['mint_bath_01a',5.11,0.01,180],['mint_toilet_05a',6,1.2,270],['mint_sink_03a',6,2.38,270],['mint_bath_cabinet_02a',6,2.38,270,1.6],
       ['mint_bathmat_01a',4.75,1.2,0,0.01],['mint_towel_rail_wall_03a',4.23,1.5,90]],
-    penthouse: [['prop_am_art_sculpture_01a',-2.23,0.5,0],['prop_am_bench_int_01a',-2.59,1.5,90],['mint_rug_runner_01a',-4.8,4.27,0,0.01],['mint_table_marble_01a',0.7,3.05,0],
+    penthouse: [['prop_am_art_sculpture_01a',-2.23,0.5,0],['prop_am_bench_int_01a',-2.59,1.5,90],['mint_table_marble_01a',0.7,3.05,0],
       ['prop_am_chair_bk04_01a',0.7,4.17,0],['prop_am_chair_bk04_01a',-0.27,3.61,60],['prop_am_chair_bk04_01a',-0.27,2.49,120],['prop_am_chair_bk04_01a',0.7,1.93,180],
       ['prop_am_chair_bk04_01a',1.67,2.49,240],['prop_am_chair_bk04_01a',1.67,3.61,300],['prop_am_orn_tray_01a',0.7,3.05,0,0.75],['prop_am_fridge_nb15b_hot1b_01a',6.53,0,180],
       ['prop_am_cooker_02a',5.77,0,180],['prop_am_cooker_hood_01a',5.66,0,180,1.75],['mint_kitchen_01a',3.72,0,180],['mint_counter_conv_01b',4.9,1.96,180],
-      ['prop_am_chair_stool_46a',4.3,2.91,0],['prop_am_chair_stool_46a',4.9,2.91,0],['prop_am_chair_stool_46a',5.5,2.91,0],['prop_am_microwave_01a',2.6,0.15,180,0.9],
-      ['prop_am_decor_bowl_shells_01a',5.4,2.28,0,0.9],['mint_art_canvas_05a',6.99,3.3,270,1.6],['mint_sideboard_wood_02a',1.05,7.4,90],['prop_am_tv_05a',1.03,7.4,90,1.62],
-      ['mint_rug_03a',3.71,7.4,90],['prop_am_sofa_09a_l',4.7,7.53,270],['prop_am_table_coffee_35a',3.42,6.85,0],['prop_am_orn_modern_05a',3.7,6.6,0,0.45],
-      ['prop_am_book_art_stack_01a',3.2,7.1,30,0.45],['prop_am_chair_modern_19a',3.1,4.96,180],['prop_am_chair_modern_19a',4.2,4.96,180],['prop_am_light_floor_torchiere_01a',5.25,5.3,0],
-      ['prop_am_table_console_06a',6.13,7.4,90],['prop_am_light_table_box_02a',6.12,6.95,90,0.81],['prop_am_light_table_box_02a',6.12,7.85,90,0.81],['mint_canvas_artisan_01a',6.99,6.17,270,1.65],
-      ['mint_canvas_artisan_01a',6.99,8.67,270,1.65],['prop_am_vase_06a',1.45,9.55,0],['prop_am_bed_king_02a',-7,8.255,90],['mint_table_side_marble_01a',-6.73,6.69,0],
+      ['prop_am_chair_stool_46a',4.3,2.91,0],['prop_am_chair_stool_46a',4.9,2.91,0],['prop_am_chair_stool_46a',5.5,2.91,0],
+      ['mint_art_canvas_05a',6.99,3.3,270,1.6],['mint_sideboard_wood_02a',1.05,7.4,90],['prop_am_tv_05a',1.03,7.4,90,1.62],
+      ['mint_rug_03a',3.71,7.4,90],['prop_am_sofa_09a_l',4.7,7.53,270],['prop_am_table_coffee_35a',3.42,6.85,0],
+      ['prop_am_chair_modern_19a',3.1,4.96,180],['prop_am_chair_modern_19a',4.2,4.96,180],['prop_am_light_floor_torchiere_01a',5.25,5.3,0],
+      ['prop_am_table_console_06a',6.13,7.4,90],['prop_am_light_table_box_02a',6.12,6.95,90,0.81],['prop_am_light_table_box_02a',6.12,7.85,90,0.81],
+      ['prop_am_vase_06a',1.45,9.55,0],['prop_am_bed_king_02a',-7,8.255,90],['mint_table_side_marble_01a',-6.73,6.69,0],
       ['mint_table_side_marble_01a',-6.73,9.74,0],['prop_am_light_table_club_shade_02a',-6.73,6.69,0,0.6],['prop_am_light_table_club_shade_02a',-6.73,9.74,0,0.6],['mint_wardrobe_wooden_01a',-6.16,5.33,180],
-      ['mint_rug_fur_02a',-5.22,8.22,90,0.01],['mint_wall_art_l_01h',-7,8.27,90,1.3],['mint_wall_art_01a',-5.37,9.99,0,1.65],['prop_am_drawers_unit_01e',-3.67,9.99,0],
-      ['prop_am_light_table_02a',-3.45,9.7,0,0.8],['prop_am_bathtub_nm16_apt1b_01a',-0.01,8.99,0],['mint_sink_unit_08a',-0.28,6.54,180],['mint_bath_cabinet_02a',-0.85,6.54,180,1.6],
-      ['mint_bath_cabinet_02a',0.35,6.54,180,1.6],['mint_toilet_05a',-1.9,10,0],['mint_towel_rail_wall_03a',-2.91,8.9,90],['mint_bathmat_01a',-1.05,8.25,45,0.01],
-      ['prop_am_towel_pile_3h_01a',-1.15,6.89,0,0.9],['mint_sink_unit_01a',-2.91,5.72,90],['mint_toilet_05a',0.97,5.72,270],['mint_canvas_artisan_01a',-1.1,6.36,0,1.6],
+      ['mint_rug_fur_02a',-5.22,8.22,90,0.01],['prop_am_drawers_unit_01e',-3.67,9.99,0],
+      ['prop_am_bathtub_nm16_apt1b_01a',-0.01,8.99,0],['mint_sink_unit_08a',-0.28,6.54,180],['mint_bath_cabinet_02a',-0.85,6.54,180,1.6],
+      ['mint_toilet_05a',-1.9,10,0],['mint_towel_rail_wall_03a',-2.91,8.9,90],
+      ['mint_sink_unit_01a',-2.91,5.72,90],['mint_toilet_05a',0.97,5.72,270],
       ['mint_shelving_unit_02a',-6.99,1.12,90],['mint_shelving_unit_01a',-6.99,2.51,90],['prop_am_desk_office_05a',-4.39,1.63,90],['prop_am_chair_office_11a',-4.91,1.45,90],
-      ['prop_am_light_table_cordless_drum_01a',-4.3,1,0,0.75],['mint_rug_07a',-4.95,1.75,90,0.02]],
+      ['mint_rug_07a',-4.95,1.75,90,0.02]],
     // The homes with windows and inner doors.
     signature2: [['prop_am_wardrobe_01a',1.72,0.01,180],['prop_am_bench_int_01a',-0.36,2.2,90],['mint_rug_runner_01a',0.18,2.2,90,0.01],['mint_coathooks_01a',1.35,1.51,0,1.65],['prop_am_vase_06a',-0.36,3.05,0],
       ['prop_am_fridge_nb15b_hot1b_01a',5.75,0.47,270],['prop_am_cooker_02a',5.75,1.47,270],['prop_am_cooker_hood_01a',5.75,1.36,270,1.75],['prop_am_chair_stool_46a',3.15,2.4,90],
       ['prop_am_chair_stool_46a',3.15,2.97,90],['prop_am_chair_stool_46a',3.15,3.54,90],['prop_am_chair_modern_12a',3.35,5.75,90],['prop_am_chair_modern_12a',4.75,5.75,270],
       ['prop_am_chair_modern_12a',3.35,6.65,90],['prop_am_chair_modern_12a',4.75,6.65,270],['prop_am_sofa_38c_l',1.55,6.95,270],['mint_rug_03a',0.6,6.2,90],['prop_am_tv_05a',-1.52,6.2,90,1.55],
-      ['prop_am_table_console_06a',-1.27,6.2,90],['prop_am_vase_08a',-1.27,5.65,0,0.8],['prop_am_books_03a',-1.19,6.65,90,0.8],['prop_am_art_vase_01a',-1.1,8,0],['prop_am_chair_modern_38a',0.6,4.3,180],
+      ['prop_am_table_console_06a',-1.27,6.2,90],['prop_am_vase_08a',-1.27,5.65,0,0.8,2],['prop_am_books_03a',-1.19,6.65,90,0.8,2],['prop_am_art_vase_01a',-1.1,8,0],['prop_am_chair_modern_38a',0.6,4.3,180],
       ['prop_am_light_floor_tower_02a',-1.2,4.95,0],['prop_am_bed_queen_03a',-3.38,8.5,0],['mint_dd_curtain_01b',-3.37,8.5,0],['mint_wardrobe_wooden_01a',-4.6,4.88,180],['mint_rug_fur_02a',-3.39,6.4,0,0.01],
       ['prop_am_bathtub_nm16_apt1b_01a',-4.76,1.01,180],['mint_toilet_05a',-3.32,2.3,270],['mint_towel_rail_wall_03a',-3.32,1.2,270],['mint_bath_cabinet_02a',-5.75,3,90,1.6],
-      ['mint_bath_cabinet_02a',-5.75,3.7,90,1.6],['mint_shelving_unit_02a',-2.05,0.01,180],['mint_rug_18a',-2.1,2,0],['mint_kitchen_01a',5.75,3.3,270,0.003],['prop_am_coffee_filter_03a',5.5,2.02,270,0.9],
-      ['prop_am_breadbin_01a',5.53,3.55,270,0.902],['prop_am_bowl_fruit_01a',5.45,3.08,270,0.893,1],['prop_am_bottle_soap_dishes_01a',5.63,3.82,0,0.9,1],['prop_am_cleaner_sponge_01a',5.45,4.66,0,0.9,1],
-      ['mint_counter_conv_01b',4.09,2.95,270,-0.001],['prop_am_kettle_01a',3.89,3.6,270,0.902],['prop_am_toaster_01b',3.91,3.2,270,0.902],['prop_am_knife_block_01a',3.84,2.25,270,0.902],
-      ['prop_am_jar_food_01a',3.97,2.9,270,0.899,1],['prop_am_jar_food_03a',3.97,2.73,270,0.902,1],['prop_am_chopping_board_02a',3.67,2.67,270,0.902,1],['prop_am_utensils_holder_01a',3.95,2.47,270,0.902,1],
+      ['mint_bath_cabinet_02a',-5.75,3.7,90,1.6,2],['mint_shelving_unit_02a',-2.05,0.01,180],['mint_rug_18a',-2.1,2,0],['mint_kitchen_01a',5.75,3.3,270,0.003],['prop_am_coffee_filter_03a',5.5,2.02,270,0.9,2],
+      ['prop_am_breadbin_01a',5.53,3.55,270,0.902],['prop_am_bowl_fruit_01a',5.45,3.08,270,0.893,2],['prop_am_bottle_soap_dishes_01a',5.63,3.82,0,0.9,2],
+      ['mint_counter_conv_01b',4.09,2.95,270,-0.001],['prop_am_kettle_01a',3.89,3.6,270,0.902],['prop_am_toaster_01b',3.91,3.2,270,0.902],['prop_am_knife_block_01a',3.84,2.25,270,0.902,2],
+      
       ['prop_am_table_dining_26a',4.05,6.2,90],['prop_am_plate_02a',4.38,5.75,90,0.75],['prop_am_plate_02a',4.38,6.65,90,0.75],['prop_am_plate_02a',3.72,5.75,270,0.75],
-      ['prop_am_plate_02a',3.72,6.65,270,0.75],['prop_am_bowl_02a',4.05,6.2,90,0.751],['prop_am_glass_wine_01a',4.19,5.93,90,0.75,1],['prop_am_glass_wine_01a',4.19,6.83,90,0.75,1],
-      ['prop_am_glass_wine_01a',3.91,6.47,90,0.75,1],['prop_am_glass_wine_01a',3.91,5.57,90,0.75,1],['prop_am_table_coffee_13a',0.26,5.9,0],['prop_am_book_design_01a',-0.02,6.15,10,0.451],
-      ['prop_am_candle_06a',-0.02,6.15,0,0.494],['prop_am_orn_bowl_safehouse_01a',0.56,6.18,0,0.45],['prop_am_coaster_bar_02a',0.58,5.65,0,0.45,1],['prop_am_cup_mug_01b',0.57,5.65,40,0.453,1],
-      ['prop_am_tv_remote_01a',0.3,5.82,25,0.458,1],['prop_am_magazine_fashion_01b',-0.06,5.62,352,0.45,1],['mint_sideboard_wood_01a',1.72,1.82,180],['prop_am_drinks_tray_01b',2.24,1.84,180,0.9],
-      ['prop_am_wine_chateau_bottle_01a',2.29,1.79,180,0.906],['prop_am_shaker_cocktail_01a',2.18,1.86,180,0.906],['prop_am_glass_03a',1.96,1.9,180,0.9,1],['prop_am_glass_03a',1.82,1.9,180,0.9,1],
-      ['prop_am_cardiaque_bottle_01a',1.92,1.74,180,0.9,1],['prop_am_light_table_cylinder_02a',0.98,1.78,180,0.9,1],['prop_am_table_side_14a',-4.75,8.1,0],['prop_am_light_table_urn_08a',-4.91,8.12,0,0.6],
-      ['prop_am_book_fashion_stack_01a',-4.56,8.08,5,0.6],['prop_am_cs_perfume_bottle_01a',-4.65,8.28,0,0.6,1],['prop_am_orn_glasspot_01a',-4.56,8.08,0,0.669,1],
-      ['prop_am_bk04_apt1_cream_parable_01a',-5.03,7.92,0,0.6,2],['prop_am_brush_hair_01a',-4.8,7.9,90,0.595,2],['prop_am_table_side_14a',-2.02,8.1,0],['prop_am_light_table_urn_08a',-2.18,8.12,0,0.6],
-      ['prop_am_book_fashion_stack_01a',-1.83,8.08,5,0.6],['prop_am_cs_perfume_bottle_01a',-1.92,8.28,0,0.6,1],['prop_am_orn_glasspot_01a',-1.83,8.08,0,0.669,1],
-      ['prop_am_bk04_apt1_cream_parable_01a',-2.3,7.92,0,0.6,2],['prop_am_brush_hair_01a',-2.07,7.9,90,0.595,2],['mint_sink_unit_03a',-5.75,3.35,90],['prop_am_towel_pile_1h_01a',-5.44,3.37,180,0.901],
-      ['prop_am_soap_bottle_01a',-5.57,2.63,180,0.901],['prop_am_toothbrush_holder_02a',-5.57,4.07,90,0.901,1],['prop_am_bk04_apt1_cream_parable_02a',-5.66,2.9,90,0.901,1],
+      ['prop_am_plate_02a',3.72,6.65,270,0.75],['prop_am_bowl_02a',4.05,6.2,90,0.751],['prop_am_glass_wine_01a',4.19,5.93,90,0.75,2],['prop_am_glass_wine_01a',4.19,6.83,90,0.75,2],
+      ['prop_am_glass_wine_01a',3.91,6.47,90,0.75,2],['prop_am_glass_wine_01a',3.91,5.57,90,0.75,2],['prop_am_table_coffee_13a',0.26,5.9,0],['prop_am_book_design_01a',-0.02,6.15,10,0.451],
+      ['prop_am_candle_06a',-0.02,6.15,0,0.494,2],['prop_am_orn_bowl_safehouse_01a',0.56,6.18,0,0.45,2],
+      ['prop_am_tv_remote_01a',0.3,5.82,25,0.458,2],['mint_sideboard_wood_01a',1.72,1.82,180],['prop_am_drinks_tray_01b',2.24,1.84,180,0.9],
+      ['prop_am_wine_chateau_bottle_01a',2.29,1.79,180,0.906],['prop_am_shaker_cocktail_01a',2.18,1.86,180,0.906,2],
+      ['prop_am_light_table_cylinder_02a',0.98,1.78,180,0.9,1],['prop_am_table_side_14a',-4.75,8.1,0],['prop_am_light_table_urn_08a',-4.91,8.12,0,0.6],
+      ['prop_am_book_fashion_stack_01a',-4.56,8.08,5,0.6],
+      ['prop_am_table_side_14a',-2.02,8.1,0],['prop_am_light_table_urn_08a',-2.18,8.12,0,0.6],
+      ['prop_am_book_fashion_stack_01a',-1.83,8.08,5,0.6],
+      ['mint_sink_unit_03a',-5.75,3.35,90],['prop_am_towel_pile_1h_01a',-5.44,3.37,180,0.901],
+      ['prop_am_soap_bottle_01a',-5.57,2.63,180,0.901,2],
       ['mint_bathmat_01a',-4.83,3.35,90,-0.001,1],['prop_am_desk_office_14a',-2.88,1.95,90],['prop_am_laptop_02a',-2.9,1.95,90,0.75],['prop_am_chair_office_06a',-2.1,1.95,270],
-      ['prop_am_light_table_task_01a',-3.02,1.33,90,0.75],['prop_am_notebook_01a',-2.84,2.33,82,0.75,1],['prop_am_pen_holder_01a',-3.02,2.55,90,0.75,1],['prop_am_cup_mug_01a',-2.76,1.67,240,0.75,1],
-      ['prop_am_phone_stand_01a',-3.07,2.31,75,0.751,2],['prop_am_modem_01a',-2.8,2.63,90,0.75,2],['prop_am_book_design_01b',-2.72,1.37,180,0.75,2]],
+      ['prop_am_light_table_task_01a',-3.02,1.33,90,0.75],['prop_am_notebook_01a',-2.84,2.33,82,0.75,2],['prop_am_pen_holder_01a',-3.02,2.55,90,0.75,2],['prop_am_cup_mug_01a',-2.76,1.67,240,0.75,2],
+      ],
     coral: [['prop_am_art_sculpture_01a',0.75,2.3,90],['prop_am_wardrobe_01a',-1.75,0.01,180],['mint_rug_runner_01a',-1.9,3,90,0.01],['mint_wall_art_l_01h',-3.2,1.6,90,1],
       ['prop_am_fridge_nb15b_hot1b_01a',6.5,0.47,270],['prop_am_cooker_02a',6.5,1.47,270],['prop_am_cooker_hood_01a',6.5,1.36,270,1.75],['prop_am_chair_stool_05a',3.9,2.4,90],
       ['prop_am_chair_stool_05a',3.9,2.97,90],['prop_am_chair_stool_05a',3.9,3.54,90],['mint_table_marble_01a',4.9,7,0],['prop_am_chair_bk04_01a',4.9,8.1,0],['prop_am_chair_bk04_01a',3.95,7.55,60],
@@ -1186,16 +1248,16 @@
       ['prop_am_light_table_02a',-1.85,6,270,0.8],['prop_am_bathtub_nm16_apt1b_01a',-5.45,1.05,180],['mint_toilet_05a',-3.4,0.32,270],['mint_towel_rail_wall_03a',-3.4,1.2,270],
       ['mint_bath_cabinet_02a',-6.5,3.05,90,1.6],['mint_bath_cabinet_02a',-6.5,3.75,90,1.6],['mint_kitchen_01a',6.5,3.3,270,0.003],['prop_am_coffee_filter_03a',6.25,2.02,270,0.9],
       ['prop_am_breadbin_01a',6.28,3.55,270,0.902],['prop_am_bowl_fruit_01a',6.2,3.08,270,0.893,1],['prop_am_bottle_soap_dishes_01a',6.38,3.82,0,0.9,1],['prop_am_cleaner_sponge_01a',6.2,4.66,0,0.9,1],
-      ['prop_am_cup_mug_stack_01a',6.06,2.58,270,0.9,2],['prop_am_coffee_tin_01a',6.36,2.29,270,0.9,2],['prop_am_jar_herb_01a',6.36,2.78,270,0.9,2],['prop_am_bowl_sugar_01a',6.37,2.52,270,0.9,2],
-      ['prop_am_plate_stack_01a',6,3.58,270,0.9,2],['mint_counter_conv_01b',4.84,2.95,270,-0.001],['prop_am_kettle_01a',4.64,3.6,270,0.902],['prop_am_toaster_01b',4.66,3.2,270,0.902],
+      
+      ['mint_counter_conv_01b',4.84,2.95,270,-0.001],['prop_am_kettle_01a',4.64,3.6,270,0.902],['prop_am_toaster_01b',4.66,3.2,270,0.902],
       ['prop_am_knife_block_01a',4.59,2.25,270,0.902],['prop_am_jar_food_01a',4.72,2.9,270,0.899,1],['prop_am_jar_food_03a',4.72,2.73,270,0.902,1],['prop_am_chopping_board_02a',4.42,2.67,270,0.902,1],
-      ['prop_am_utensils_holder_01a',4.7,2.47,270,0.902,1],['prop_am_eat_apple_01a',4.42,2.77,270,0.986,2],['prop_am_kitchen_roll_01a',4.32,2.19,270,0.899,2],
-      ['prop_am_seasoning_grinder_01a',4.46,3.03,270,0.899,2],['prop_am_seasoning_shaker_01a',4.34,3.03,270,0.899,2],['prop_am_cup_mug_01a',4.36,3.55,40,0.902,2],['prop_am_table_coffee_13a',0.5,6.3,0],
+      ['prop_am_utensils_holder_01a',4.7,2.47,270,0.902,1],['prop_am_kitchen_roll_01a',4.32,2.19,270,0.899,2],
+      ['prop_am_table_coffee_13a',0.5,6.3,0],
       ['prop_am_book_design_01a',0.22,6.55,10,0.451],['prop_am_candle_06a',0.22,6.55,0,0.494],['prop_am_orn_bowl_safehouse_01a',0.8,6.58,0,0.45],['prop_am_table_side_14a',-5.85,8.6,0],
       ['prop_am_light_table_urn_08a',-6.01,8.62,0,0.6],['prop_am_book_fashion_stack_01a',-5.66,8.58,5,0.6],['prop_am_cs_perfume_bottle_01a',-5.75,8.78,0,0.6,1],
-      ['prop_am_orn_glasspot_01a',-5.66,8.58,0,0.669,1],['prop_am_bk04_apt1_cream_parable_01a',-6.13,8.42,0,0.6,2],['prop_am_brush_hair_01a',-5.9,8.4,90,0.595,2],['prop_am_table_side_14a',-2.35,8.6,0],
+      ['prop_am_orn_glasspot_01a',-5.66,8.58,0,0.669,1],['prop_am_table_side_14a',-2.35,8.6,0],
       ['prop_am_light_table_urn_08a',-2.51,8.62,0,0.6],['prop_am_book_fashion_stack_01a',-2.16,8.58,5,0.6],['prop_am_cs_perfume_bottle_01a',-2.25,8.78,0,0.6,1],
-      ['prop_am_orn_glasspot_01a',-2.16,8.58,0,0.669,1],['prop_am_bk04_apt1_cream_parable_01a',-2.63,8.42,0,0.6,2],['prop_am_brush_hair_01a',-2.4,8.4,90,0.595,2],['mint_sink_unit_03a',-6.5,3.4,90],
+      ['prop_am_orn_glasspot_01a',-2.16,8.58,0,0.669,1],['mint_sink_unit_03a',-6.5,3.4,90],
       ['prop_am_towel_pile_1h_01a',-6.19,3.42,180,0.901],['prop_am_soap_bottle_01a',-6.32,2.68,180,0.901],['prop_am_toothbrush_holder_02a',-6.32,4.12,90,0.901,1],
       ['prop_am_bk04_apt1_cream_parable_02a',-6.41,2.95,90,0.901,1],['mint_bathmat_01a',-5.58,3.4,90,-0.001,1],['prop_am_bk04_apt1_cream_parable_01a',-6.4,3.85,90,0.901,2],
       ['prop_am_cs_perfume_bottle_01a',-6.08,2.68,180,0.901,2],['prop_am_cottonbuds_01a',-6.08,4.12,90,0.901,2],['prop_am_bk04_apt1_shampoo_chichi_01a',-6.4,3.98,90,0.901,2]],
@@ -1236,41 +1298,41 @@
       ['prop_am_notebook_01a',2.91,3.52,262,0.75,1],['prop_am_pen_holder_01a',3.09,3.3,270,0.75,1],['prop_am_cup_mug_01a',2.83,4.18,60,0.75,1],['prop_am_phone_stand_01a',3.14,3.54,255,0.751,2],
       ['prop_am_modem_01a',2.87,3.22,270,0.75,2],['prop_am_book_design_01b',2.79,4.48,0,0.75,2],['mint_sink_unit_01a',-2.6,2.675,0],['prop_am_soap_bottle_02a',-2.33,2.575,0,0.9],
       ['prop_am_toothbrush_holder_02a',-2.87,2.575,0,0.9]],
-    ocean_penthouse: [['prop_am_bed_queen_03a',-4.93,3.25,0],['mint_table_side_marble_01a',-6.16,2.84,0],['mint_table_side_marble_01a',-3.68,2.84,0],['prop_am_chair_stool_38a',-4.92,0.58,0],
-      ['prop_am_light_table_club_shade_02a',-6.16,2.85,0,0.6],['prop_am_light_table_club_shade_02a',-3.68,2.85,0,0.6],['mint_wardrobe_wooden_01a',-2.33,2.44,270],['prop_am_vase_06a',-6.17,0.24,90],
-      ['mint_bath_01a',-2.9,5.8,0],['mint_bath_cabinet_02a',-4.25,4.63,90,1.6],['mint_toilet_05a',-4.25,3.78,90],['mint_bathmat_01a',-2.9,4.6,0,0.01],['mint_towel_rail_wall_03a',-4.25,5.4,90],
-      ['mint_bath_01a',-5.21,3.46,180],['mint_bath_cabinet_02a',-6.48,4.68,90,1.6],['mint_toilet_05a',-5.1,5.81,0],['mint_bathmat_01a',-5.21,4.66,180,0.01],['mint_towel_rail_wall_03a',-4.35,4.63,270],
+    ocean_penthouse: [['prop_am_bed_queen_03a',-4.93,3.25,0],['mint_table_side_marble_01a',-6.16,2.84,0],['mint_table_side_marble_01a',-3.68,2.84,0],['prop_am_chair_stool_38a',-4.92,0.58,0,0,2],
+      ['prop_am_light_table_club_shade_02a',-6.16,2.85,0,0.6],['prop_am_light_table_club_shade_02a',-3.68,2.85,0,0.6],['mint_wardrobe_wooden_01a',-2.33,2.44,270],['prop_am_vase_06a',-6.17,0.24,90,0,2],
+      ['mint_bath_01a',-2.9,5.8,0],['mint_bath_cabinet_02a',-4.25,4.63,90,1.6],['mint_toilet_05a',-4.25,3.78,90],['mint_bathmat_01a',-2.9,4.6,0,0.01,2],['mint_towel_rail_wall_03a',-4.25,5.4,90,0,2],
+      ['mint_bath_01a',-5.21,3.46,180],['mint_bath_cabinet_02a',-6.48,4.68,90,1.6],['mint_toilet_05a',-5.1,5.81,0],['mint_towel_rail_wall_03a',-4.35,4.63,270,0,2],
       ['prop_am_bed_king_02a',-4.06,5.9,180],['prop_am_drawers_unit_01a',-2.37,5.91,180],['mint_rug_fur_02a',-4,7.99,180,0.01],['prop_am_light_table_urn_07a',-2.36,6.17,180,0.6],
-      ['mint_wall_art_01a',-4.02,5.9,180,1.9],['prop_am_drawers_unit_01e',-5.94,9.99,0],['prop_am_drawers_unit_01e',-4.26,9.99,0],['mint_art_canvas_05a',-2.04,7.51,270,1.65],
-      ['prop_am_sofa_38c_l',0.65,6.93,270],['prop_am_table_coffee_27a',-0.5,6.06,0],['mint_rug_03a',0,6.16,90],['prop_am_table_coffee_27b',-0.5,5.23,0],['prop_am_chair_modern_38a',-0.39,4.38,180],
-      ['prop_am_chair_modern_38a',0.57,4.38,180],['prop_am_table_console_10a',-1.64,5.66,90],['prop_am_table_console_10a',-1.64,7.26,90],['prop_am_tv_05a',-1.96,6.46,90,1.38],
+      ['mint_wall_art_01a',-4.02,5.9,180,1.9,2],['prop_am_drawers_unit_01e',-5.94,9.99,0],['prop_am_drawers_unit_01e',-4.26,9.99,0,0,2],['mint_art_canvas_05a',-2.04,7.51,270,1.65,2],
+      ['prop_am_sofa_38c_l',0.65,6.93,270],['prop_am_table_coffee_27a',-0.5,6.06,0],['mint_rug_03a',0,6.16,90],['prop_am_table_coffee_27b',-0.5,5.23,0,0,2],['prop_am_chair_modern_38a',-0.39,4.38,180],
+      ['prop_am_chair_modern_38a',0.57,4.38,180,0,2],['prop_am_table_console_10a',-1.64,5.66,90],['prop_am_table_console_10a',-1.64,7.26,90],['prop_am_tv_05a',-1.96,6.46,90,1.38],
       ['mint_table_marble_01a',3.82,5.26,0],['prop_am_chair_bk04_01a',3.82,6.38,0],['prop_am_chair_bk04_01a',2.85,5.82,60],['prop_am_chair_bk04_01a',2.85,4.7,120],
-      ['prop_am_chair_bk04_01a',3.82,4.14,180],['prop_am_chair_bk04_01a',4.79,4.7,240],['prop_am_chair_bk04_01a',4.79,5.82,300],['prop_am_orn_tray_01a',3.82,5.26,0,0.75],
-      ['prop_am_table_console_08a',-1.96,1.79,90],['mint_coathooks_01a',-1.96,1.79,90,1.7],['mint_wallart_waves_01a',-1.96,2.91,90,1.65],['mint_sink_unit_01a',-4.25,4.63,90],
-      ['prop_am_soap_bottle_02a',-4.15,4.9,90,0.9],['prop_am_toothbrush_holder_02a',-4.15,4.36,90,0.9],['mint_sink_unit_01a',-6.48,4.68,90],['prop_am_soap_bottle_02a',-6.38,4.95,90,0.9],
-      ['prop_am_toothbrush_holder_02a',-6.38,4.41,90,0.9],['mint_kitchen_01a',6.5,8.45,270],['prop_am_coffee_filter_03a',6.25,7.17,270,0.9],['prop_am_breadbin_01a',6.28,8.7,270,0.9],
-      ['prop_am_bowl_fruit_01a',6.2,8.23,270,0.89,1],['prop_am_bottle_soap_dishes_01a',6.38,8.97,0,0.9,1],['prop_am_cleaner_sponge_01a',6.2,9.81,0,0.9,1],
-      ['prop_am_cup_mug_stack_01a',6.06,7.73,270,0.9,2],['prop_am_coffee_tin_01a',6.36,7.44,270,0.9,2],['prop_am_jar_herb_01a',6.36,7.93,270,0.9,2],['prop_am_bowl_sugar_01a',6.37,7.67,270,0.9,2],
-      ['prop_am_plate_stack_01a',6,8.73,270,0.9,2],['prop_am_cooker_02a',6.5,6.62,270],['prop_am_cooker_hood_01a',6.5,6.52,270,1.75],['prop_am_fridge_nb15b_hot1b_01a',6.5,5.58,270],
-      ['mint_sideboard_wood_01a',6.23,1.05,270],['prop_am_light_table_02a',6.23,1.5,270,0.9],['mint_canvas_artisan_01a',6.48,0.95,270,2],['prop_am_light_floor_torchiere_01a',-1.7,8.44,0],
-      ['prop_am_light_floor_lamp_04a',1.05,8.4,0],['prop_am_book_design_01a',-0.57,6.2,20,0.46],['prop_am_orn_bowl_safehouse_01a',-0.27,5.9,0,0.46],['prop_am_tv_remote_01a',-0.72,5.9,30,0.468,1],
-      ['prop_am_candle_06a',-0.5,5.23,0,0.46,1],['prop_am_wine_chateau_bottle_01a',6.2,0.8,0,0.9,1],['prop_am_glass_wine_01a',6.1,0.62,0,0.9,1],['prop_am_glass_wine_01a',6.2,0.5,0,0.9,1]],
-    coral_villa: [['prop_am_bed_queen_02a',-2.12,8.1,270],['prop_am_drawers_unit_01a',-2.12,6.75,270],['prop_am_light_table_club_shade_05a',-2.26,6.91,270,0.6],['prop_am_book_fiction_01a',-2.43,6.61,282,0.6],
-      ['mint_rug_fur_02a',-3.9,8,0,0.01],['prop_am_wardrobe_01a',-2.9,5.58,180],['prop_am_drawers_unit_01e',-5.99,7.6,90],['prop_am_decor_bowl_shells_01a',-5.72,7.6,0,0.8],
-      ['mint_wall_art_01a',-2.12,8.1,270,1.9],['mint_bath_01a',-0.85,9.48,0],['mint_sink_unit_03a',0.2,7.55,270],['prop_am_towel_pile_1h_01a',-0.11,7.53,0,0.9],
-      ['prop_am_soap_bottle_01a',0.02,8.27,0,0.9],['prop_am_toothbrush_holder_02a',0.02,6.83,270,0.9,1],['prop_am_bk04_apt1_cream_parable_02a',0.11,8,270,0.9,1],
-      ['mint_bath_cabinet_02a',0.2,7.2,270,1.6],['mint_bath_cabinet_02a',0.2,7.9,270,1.6],['mint_toilet_01b',-1.88,7.4,90],['mint_towel_rail_wall_03a',-1.88,8.2,90],['prop_am_bed_twin_02a',2,9.49,0],
+      ['prop_am_chair_bk04_01a',3.82,4.14,180],['prop_am_chair_bk04_01a',4.79,4.7,240],['prop_am_chair_bk04_01a',4.79,5.82,300],['prop_am_orn_tray_01a',3.82,5.26,0,0.75,1],
+      ['prop_am_table_console_08a',-1.96,1.79,90],['mint_coathooks_01a',-1.96,1.79,90,1.7,2],['mint_wallart_waves_01a',-1.96,2.91,90,1.65,2],['mint_sink_unit_01a',-4.25,4.63,90],
+      ['prop_am_soap_bottle_02a',-4.15,4.9,90,0.9,2],['mint_sink_unit_01a',-6.48,4.68,90],['prop_am_soap_bottle_02a',-6.38,4.95,90,0.9,2],
+      ['mint_kitchen_01a',6.5,8.45,270],['prop_am_breadbin_01a',6.28,8.7,270,0.9,2],
+      
+      
+      ['prop_am_cooker_02a',6.5,6.62,270],['prop_am_cooker_hood_01a',6.5,6.52,270,1.75],['prop_am_fridge_nb15b_hot1b_01a',6.5,5.58,270],
+      ['mint_sideboard_wood_01a',6.23,1.05,270,0,2],['prop_am_light_table_02a',6.23,1.5,270,0.9,2],['mint_canvas_artisan_01a',6.48,0.95,270,2,2],['prop_am_light_floor_torchiere_01a',-1.7,8.44,0],
+      ['prop_am_light_floor_lamp_04a',1.05,8.4,0,0,2],['prop_am_book_design_01a',-0.57,6.2,20,0.46,2],
+      ],
+    coral_villa: [['prop_am_bed_queen_02a',-2.12,8.1,270],['prop_am_drawers_unit_01a',-2.12,6.75,270],['prop_am_light_table_club_shade_05a',-2.26,6.91,270,0.6],['prop_am_book_fiction_01a',-2.43,6.61,282,0.6,2],
+      ['mint_rug_fur_02a',-3.9,8,0,0.01],['prop_am_wardrobe_01a',-2.9,5.58,180],['prop_am_drawers_unit_01e',-5.99,7.6,90],['prop_am_decor_bowl_shells_01a',-5.72,7.6,0,0.8,2],
+      ['mint_wall_art_01a',-2.12,8.1,270,1.9],['mint_bath_01a',-0.85,9.48,0],['mint_sink_unit_03a',0.2,7.55,270],['prop_am_towel_pile_1h_01a',-0.11,7.53,0,0.9,2],
+      ['prop_am_soap_bottle_01a',0.02,8.27,0,0.9,2],
+      ['mint_bath_cabinet_02a',0.2,7.2,270,1.6],['mint_bath_cabinet_02a',0.2,7.9,270,1.6,2],['mint_toilet_01b',-1.88,7.4,90],['mint_towel_rail_wall_03a',-1.88,8.2,90,0,2],['prop_am_bed_twin_02a',2,9.49,0],
       ['prop_am_bed_twin_02a',4.25,9.49,0],['prop_am_drawers_unit_01a',3.12,9.49,0],['prop_am_light_table_urn_07a',3.24,9.28,0,0.6],['prop_am_wardrobe_01a',4.6,5.58,180],['mint_rug_18a',3.12,7,0,0.01],
-      ['mint_wallart_waves_01a',0.4,8.2,90,1.7],['mint_kitchen_low_01a',3.6,0.03,180,1.2],['prop_am_cooker_01b',2.58,0.02,180],['prop_am_fridge_04a',4.81,0.02,180],
-      ['mint_counter_conv_01b',3.6,1.72,180],['prop_am_kettle_01a',4.25,1.92,180,0.9],['prop_am_toaster_01b',3.85,1.9,180,0.9],['prop_am_knife_block_01a',2.9,1.97,180,0.9],
+      ['mint_wallart_waves_01a',0.4,8.2,90,1.7,2],['mint_kitchen_low_01a',3.6,0.03,180,1.2],['prop_am_cooker_01b',2.58,0.02,180],['prop_am_fridge_04a',4.81,0.02,180],
+      ['mint_counter_conv_01b',3.6,1.72,180],['prop_am_kettle_01a',4.25,1.92,180,0.9,2],
       ['prop_am_chair_stool_50a',3,2.65,0],['prop_am_chair_stool_50a',3.6,2.65,0],['prop_am_chair_stool_50a',4.2,2.65,0],['prop_am_sofa_20a_3s',-3.4,2.12,180],['prop_am_table_coffee_25a',-3.35,3.72,0],
-      ['prop_am_book_design_01a',-3.63,3.97,10,0.45],['prop_am_candle_06a',-3.63,3.97,0,0.49],['prop_am_orn_bowl_safehouse_01a',-3.05,4,0,0.45],['prop_am_chair_wicker_08a',-1.95,3.65,270],
+      ['prop_am_book_design_01a',-3.63,3.97,10,0.45,2],['prop_am_candle_06a',-3.63,3.97,0,0.49,2],['prop_am_orn_bowl_safehouse_01a',-3.05,4,0,0.45,2],['prop_am_chair_wicker_08a',-1.95,3.65,270],
       ['mint_rug_02a',-3.4,3.4,0,0.01],['prop_am_drawers_unit_01e',-3.4,5.4,0],['prop_am_tv_04a',-3.4,5.1,0,0.8],['prop_am_light_floor_palm_lamp_01a',-4.9,2.1,0],
-      ['prop_am_table_dining_26a',0.6,3.5,90],['prop_am_chair_wicker_02a',-0.02,3,90],['prop_am_chair_wicker_02a',1.22,3,270],['prop_am_plate_01a',0.32,3,90,0.75],['prop_am_plate_01a',0.88,3,270,0.75],
-      ['prop_am_chair_wicker_02a',-0.02,4,90],['prop_am_chair_wicker_02a',1.22,4,270],['prop_am_plate_01a',0.32,4,90,0.75],['prop_am_plate_01a',0.88,4,270,0.75],
-      ['prop_am_bowl_fruit_01a',0.6,3.5,0,0.75],['prop_am_table_console_08a',1.38,0.02,180],['mint_coathooks_01a',1.38,0.02,180,1.7],['prop_am_boat_decoration_01a',1.38,0.2,180,0.75],
-      ['mint_wall_art_l_01h',3.4,5.38,0,1.1],['prop_am_vase_17a',4.4,5.2,0],['prop_am_tv_remote_01a',-3.2,3.82,20,0.458,1],['prop_am_book_fiction_01a',2.94,9.2,10,0.6,1],
-      ['prop_am_glass_02a',3,9.03,0,0.6,2],['prop_am_cup_mug_01a',3.55,2.2,30,0.902,2],['prop_am_glass_02a',3.8,2.2,0,0.902,2]],
+      ['prop_am_table_dining_26a',0.6,3.5,90],['prop_am_chair_wicker_02a',-0.02,3,90],['prop_am_chair_wicker_02a',1.22,3,270],
+      ['prop_am_chair_wicker_02a',-0.02,4,90],['prop_am_chair_wicker_02a',1.22,4,270],
+      ['prop_am_bowl_fruit_01a',0.6,3.5,0,0.75,2],['prop_am_table_console_08a',1.38,0.02,180],['mint_coathooks_01a',1.38,0.02,180,1.7,2],['prop_am_boat_decoration_01a',1.38,0.2,180,0.75,2],
+      ['mint_wall_art_l_01h',3.4,5.38,0,1.1,1],['prop_am_vase_17a',4.4,5.2,0,0,1],['prop_am_tv_remote_01a',-3.2,3.82,20,0.458,2],
+      ],
     downtown_loft: [['prop_am_desk_office_06a',3.61,0.42,180],['prop_am_chair_office_05a',3.61,1.08,0],['mint_canvas_artisan_01a',3.61,0.02,180,1.75],['mint_shelving_unit_02a',5.99,1.07,270],
       ['mint_art_canvas_03a',3.61,2.76,0,1.65],['prop_am_art_vase_01a',1.42,2.45,0],['mint_bath_01a',2.11,5.1,0],['mint_toilet_05a',3.38,5.11,0],['mint_bathmat_01a',2.11,3.9,0,0.01],
       ['mint_towel_rail_wall_03a',4.06,3.98,270],['mint_wardrobe_wooden_01a',4.44,3.65,90],['prop_am_bedroom_mirror_01a',4.4,4.8,90],['prop_am_bed_double_02a',3.33,5.19,180],
@@ -1284,15 +1346,15 @@
       ['prop_am_chair_metal_02b',-2.99,2.5,0],['prop_am_chair_metal_02b',-2.99,1.22,180],['prop_am_orn_tray_01a',-3.39,1.86,270,0.75],['prop_am_table_console_08a',1.16,1.79,270],
       ['mint_coathooks_01a',1.16,1.79,270,1.7],['prop_am_orn_modern_05a',0.96,1.44,270,0.75],['mint_sideboard_wood_01a',-5.73,7.51,90],['prop_am_light_table_02a',-5.73,6.96,90,0.9],
       ['prop_am_orn_modern_05a',-5.73,8.01,90,0.9],['mint_canvas_artisan_01a',-5.98,7.51,90,1.95],['prop_am_art_vase_01a',-5.81,8.67,0],['prop_am_light_pendant_shade_19a',-3.39,1.86,0,2.78],
-      ['prop_am_laptop_02a',3.61,0.4,180,0.75],['prop_am_light_table_task_01a',4.23,0.28,180,0.75],['prop_am_notebook_01a',3.23,0.46,172,0.75,1],['prop_am_pen_holder_01a',3.01,0.28,180,0.75,1],
-      ['prop_am_cup_mug_01a',3.89,0.54,330,0.75,1],['prop_am_phone_stand_01a',3.25,0.23,165,0.75,2],['prop_am_modem_01a',2.93,0.5,180,0.75,2],['prop_am_book_design_01b',4.19,0.58,270,0.75,2],
-      ['mint_sink_unit_01a',2.92,2.84,180],['prop_am_soap_bottle_02a',2.65,2.94,180,0.9],['prop_am_toothbrush_holder_02a',3.19,2.94,180,0.9],['prop_am_bk04_apt1_cream_parable_01a',2.64,3.22,180,0.9,1],
-      ['prop_am_bk04_apt1_soap_01a',3.2,3.2,270,0.9,1],['mint_bath_cabinet_02a',2.92,2.84,180,1.6],['prop_am_plate_01a',-3.79,2.18,0,0.75],['prop_am_cutlery_set_01a',-3.58,2.18,0,0.75,1],
-      ['prop_am_glass_wine_01a',-3.99,2.32,0,0.75,1],['prop_am_plate_01a',-3.79,1.54,180,0.75],['prop_am_cutlery_set_01a',-4,1.54,180,0.75,1],['prop_am_glass_wine_01a',-3.59,1.4,180,0.75,1],
-      ['prop_am_plate_01a',-2.99,2.18,0,0.75],['prop_am_cutlery_set_01a',-2.78,2.18,0,0.75,1],['prop_am_glass_wine_01a',-3.19,2.32,0,0.75,1],['prop_am_plate_01a',-2.99,1.54,180,0.75],
-      ['prop_am_cutlery_set_01a',-3.2,1.54,180,0.75,1],['prop_am_glass_wine_01a',-2.79,1.4,180,0.75,1],['prop_am_kettle_01a',-5.7,1.6,90,0.9],['prop_am_coffee_tin_01a',-5.78,1.02,90,0.9,1],
-      ['prop_am_cup_mug_01a',-5.6,1.2,40,0.9,1],['prop_am_tv_remote_01a',-0.45,5.2,30,0.458,1],['prop_am_cup_mug_01b',-0.85,5.75,120,0.453,1],['prop_am_shaker_cocktail_01a',-5.7,7.3,90,0.9,1],
-      ['prop_am_wine_chateau_bottle_01a',-5.8,7.6,90,0.9,1],['prop_am_book_fiction_01a',4.42,5.65,10,0.45,1],['prop_am_phone_stand_01a',2.05,5.62,0,0.45,1],['prop_am_books_04a',5.44,8.8,0,0.8,1]],
+      ['prop_am_laptop_02a',3.61,0.4,180,0.75],['prop_am_light_table_task_01a',4.23,0.28,180,0.75],['prop_am_notebook_01a',3.23,0.46,172,0.75,2],['prop_am_pen_holder_01a',3.01,0.28,180,0.75,2],
+      ['prop_am_cup_mug_01a',3.89,0.54,330,0.75,1],
+      ['mint_sink_unit_01a',2.92,2.84,180],['prop_am_soap_bottle_02a',2.65,2.94,180,0.9],['prop_am_toothbrush_holder_02a',3.19,2.94,180,0.9],
+      ['mint_bath_cabinet_02a',2.92,2.84,180,1.6],['prop_am_plate_01a',-3.79,2.18,0,0.75],['prop_am_cutlery_set_01a',-3.58,2.18,0,0.75,2],
+      ['prop_am_glass_wine_01a',-3.99,2.32,0,0.75,2],['prop_am_plate_01a',-3.79,1.54,180,0.75],['prop_am_cutlery_set_01a',-4,1.54,180,0.75,2],['prop_am_glass_wine_01a',-3.59,1.4,180,0.75,2],
+      ['prop_am_plate_01a',-2.99,2.18,0,0.75],['prop_am_cutlery_set_01a',-2.78,2.18,0,0.75,2],['prop_am_glass_wine_01a',-3.19,2.32,0,0.75,2],['prop_am_plate_01a',-2.99,1.54,180,0.75],
+      ['prop_am_cutlery_set_01a',-3.2,1.54,180,0.75,2],['prop_am_glass_wine_01a',-2.79,1.4,180,0.75,2],['prop_am_kettle_01a',-5.7,1.6,90,0.9],['prop_am_coffee_tin_01a',-5.78,1.02,90,0.9,2],
+      ['prop_am_tv_remote_01a',-0.45,5.2,30,0.458,1],['prop_am_shaker_cocktail_01a',-5.7,7.3,90,0.9,2],
+      ['prop_am_wine_chateau_bottle_01a',-5.8,7.6,90,0.9,1],['prop_am_book_fiction_01a',4.42,5.65,10,0.45,2],['prop_am_books_04a',5.44,8.8,0,0.8,2],],
     starter: [['mint_bath_01a',1.9,0.03,180],['mint_toilet_01b',1.03,1.7,90],['prop_am_bed_double_ornate_01c',-1.33,5.98,0],['prop_am_drawers_unit_01i',-2.56,5.97,0],['prop_am_drawers_unit_01i',-0.12,5.97,0],
       ['prop_am_light_table_urn_07a',-2.55,5.71,0,0.7],['mint_wall_art_l_01h',-1.34,5.98,0,1.3],['prop_am_wardrobe_01a',1.63,3.15,180],['prop_am_fridge_04a',0.91,5.99,0],
       ['mint_office_kitchen_03a',1.82,5.98,0],['prop_am_cooker_01b',2.66,5.99,0],['prop_am_cooker_hood_01a',2.66,5.99,0,1.75],['prop_am_sofa_18a_2s',-2.02,2.18,0],
@@ -1300,26 +1362,26 @@
       ['prop_am_toothbrush_holder_02a',2.9,1.98,270,0.9],['prop_am_bk04_apt1_cream_parable_01a',2.62,1.43,270,0.9,1],['prop_am_bk04_apt1_soap_01a',2.64,1.99,0,0.9,1],
       ['mint_bath_cabinet_02a',2.99,1.71,270,1.6],['prop_am_kettle_01a',2,5.75,0,0.9],['prop_am_cup_mug_01a',1.62,5.65,30,0.9,1],['prop_am_book_fiction_01a',-0.13,5.7,10,0.7,1],
       ['prop_am_coffee_tin_01a',1.45,5.75,0,0.9,2],['prop_am_glass_02a',-0.05,5.85,0,0.7,2],['prop_am_chopping_board_02a',2.07,5.45,0,0.9,2]],
-    sunset: [['prop_am_bed_double_02a',-3.35,8.87,270],['prop_am_table_side_small_14a',-3.61,7.69,270],['prop_am_wardrobe_01a',-4.07,6.04,180],['mint_canvas_artisan_01a',-6.48,7.53,90,1.65],
-      ['prop_am_bed_double_02a',-0.1,8.87,270],['prop_am_table_side_small_14a',-0.36,7.69,270],['prop_am_wardrobe_01a',-0.82,6.04,180],['mint_wall_art_01a',-3.15,8.26,90,1.65],
-      ['mint_bath_01a',0.96,8.26,0],['mint_bath_cabinet_02a',2.42,7.12,270,1.6],['mint_toilet_01b',2.42,6.37,270],['mint_towel_rail_wall_03a',2.42,7.84,270],['mint_bath_01a',0.11,9.62,90],
-      ['mint_bath_cabinet_02a',1.33,8.34,180,1.6],['mint_toilet_01b',2.08,8.34,180],['mint_towel_rail_wall_03a',1.3,10.49,0],['prop_am_bed_double_ornate_01c',2.49,7.69,90],
-      ['prop_am_drawers_unit_01i',2.5,6.46,90],['prop_am_drawers_unit_01i',2.5,8.9,90],['prop_am_drawers_unit_01e',5.94,10.49,0],['prop_am_drawers_unit_01e',6.49,8.26,270],
-      ['mint_wall_art_01a',4.49,6.04,180,1.65],['mint_kitchen_low_01a',4.88,0.03,180,1.2],['prop_am_cooker_01b',3.86,0.02,180],['prop_am_fridge_04a',6.09,0.02,180],
-      ['mint_counter_conv_01b',4.88,1.72,180],['prop_am_chair_stool_50a',5.48,2.65,0],['prop_am_chair_stool_50a',4.88,2.65,0],['prop_am_chair_stool_50a',4.28,2.65,0],
+    sunset: [['prop_am_bed_double_02a',-3.35,8.87,270],['prop_am_table_side_small_14a',-3.61,7.69,270],['prop_am_wardrobe_01a',-4.07,6.04,180],['mint_canvas_artisan_01a',-6.48,7.53,90,1.65,2],
+      ['prop_am_bed_double_02a',-0.1,8.87,270],['prop_am_table_side_small_14a',-0.36,7.69,270],['prop_am_wardrobe_01a',-0.82,6.04,180],['mint_wall_art_01a',-3.15,8.26,90,1.65,2],
+      ['mint_bath_01a',0.96,8.26,0],['mint_bath_cabinet_02a',2.42,7.12,270,1.6],['mint_toilet_01b',2.42,6.37,270],['mint_towel_rail_wall_03a',2.42,7.84,270,0,2],['mint_bath_01a',0.11,9.62,90],
+      ['mint_bath_cabinet_02a',1.33,8.34,180,1.6],['mint_toilet_01b',2.08,8.34,180],['mint_towel_rail_wall_03a',1.3,10.49,0,0,2],['prop_am_bed_double_ornate_01c',2.49,7.69,90],
+      ['prop_am_drawers_unit_01i',2.5,6.46,90],['prop_am_drawers_unit_01i',2.5,8.9,90,0,2],['prop_am_drawers_unit_01e',5.94,10.49,0],['prop_am_drawers_unit_01e',6.49,8.26,270,0,2],
+      ['mint_wall_art_01a',4.49,6.04,180,1.65,2],['mint_kitchen_low_01a',4.88,0.03,180,1.2],['prop_am_cooker_01b',3.86,0.02,180],['prop_am_fridge_04a',6.09,0.02,180],
+      ['mint_counter_conv_01b',4.88,1.72,180],['prop_am_chair_stool_50a',5.48,2.65,0],['prop_am_chair_stool_50a',4.88,2.65,0],['prop_am_chair_stool_50a',4.28,2.65,0,0,2],
       ['prop_am_light_floor_lamp_01a',-2.97,3.1,180],['prop_am_table_console_10a',-4.32,5.64,0],['prop_am_tv_04b',-4.32,5.96,0,1.25],['prop_am_table_console_08a',1.44,0.02,180],
-      ['mint_coathooks_01a',1.44,0.02,180,1.7],['mint_sideboard_wood_01a',-0.94,5.71,0],['prop_am_chair_arm_15a',3.21,5.44,0],['prop_am_light_floor_lamp_04a',3.91,5.67,0],
-      ['prop_am_table_09a',1.57,4.2,0],['prop_am_chair_wood_15a',0.77,4.95,0],['prop_am_chair_wood_15a',0.77,3.45,180],['prop_am_plate_01a',0.77,4.48,0,0.75],['prop_am_plate_01a',0.77,3.92,180,0.75],
-      ['prop_am_chair_wood_15a',1.57,4.95,0],['prop_am_chair_wood_15a',1.57,3.45,180],['prop_am_plate_01a',1.57,4.48,0,0.75],['prop_am_cutlery_set_01a',1.78,4.48,0,0.75,1],
-      ['prop_am_glass_wine_01a',1.37,4.62,0,0.75,1],['prop_am_plate_01a',1.57,3.92,180,0.75],['prop_am_cutlery_set_01a',1.36,3.92,180,0.75,1],['prop_am_glass_wine_01a',1.77,3.78,180,0.75,1],
-      ['prop_am_chair_wood_15a',2.37,4.95,0],['prop_am_chair_wood_15a',2.37,3.45,180],['prop_am_plate_01a',2.37,4.48,0,0.75],['prop_am_plate_01a',2.37,3.92,180,0.75],
-      ['prop_am_bowl_fruit_01a',1.57,4.2,0,0.75],['mint_sink_unit_01a',2.42,7.12,270],['prop_am_soap_bottle_02a',2.32,6.85,270,0.9],['prop_am_toothbrush_holder_02a',2.32,7.39,270,0.9],
-      ['mint_sink_unit_01a',1.33,8.34,180],['prop_am_soap_bottle_02a',1.06,8.44,180,0.9],['prop_am_toothbrush_holder_02a',1.6,8.44,180,0.9],['mint_rug_03a',-4.27,4.1,0,0.01],
+      ['mint_coathooks_01a',1.44,0.02,180,1.7,2],['mint_sideboard_wood_01a',-0.94,5.71,0,0,2],['prop_am_chair_arm_15a',3.21,5.44,0],['prop_am_light_floor_lamp_04a',3.91,5.67,0,0,2],
+      ['prop_am_table_09a',1.57,4.2,0],['prop_am_chair_wood_15a',0.77,4.95,0],['prop_am_chair_wood_15a',0.77,3.45,180],
+      ['prop_am_chair_wood_15a',1.57,4.95,0],['prop_am_chair_wood_15a',1.57,3.45,180],
+      
+      ['prop_am_chair_wood_15a',2.37,4.95,0],['prop_am_chair_wood_15a',2.37,3.45,180],
+      ['prop_am_bowl_fruit_01a',1.57,4.2,0,0.75,2],['mint_sink_unit_01a',2.42,7.12,270],['prop_am_soap_bottle_02a',2.32,6.85,270,0.9,2],
+      ['mint_sink_unit_01a',1.33,8.34,180],['prop_am_soap_bottle_02a',1.06,8.44,180,0.9,2],['mint_rug_03a',-4.27,4.1,0,0.01,1],
       ['prop_am_sofa_18a_2s',-4.32,2.95,180],['prop_am_table_coffee_25a',-4.32,4.5,0],['prop_am_light_table_cordless_drum_01a',-3.61,7.69,0,0.45],
-      ['prop_am_light_table_cordless_drum_01a',-0.36,7.69,0,0.45],['prop_am_light_table_urn_07a',2.76,6.46,0,0.7],['prop_am_light_table_urn_07a',2.76,8.9,0,0.7],
-      ['prop_am_book_fashion_stack_01a',-4.5,4.45,10,0.45],['prop_am_tv_remote_01a',-4.1,4.6,20,0.458,1],['prop_am_game_controller_01a',-4.12,4.35,290,0.45,1],['prop_am_books_03a',-1.3,5.7,0,0.9],
-      ['prop_am_orn_modern_05a',-0.5,5.7,0,0.9],['prop_am_glass_02a',-3.5,7.8,0,0.45,2],['prop_am_glass_02a',-0.25,7.8,0,0.45,2],['prop_am_candle_06a',1,4.2,0,0.75,2],
-      ['prop_am_shelf_unit_02a',-2.3,0.01,180],['prop_am_books_03a',-1.75,0.17,180,0.92],['prop_am_vase_18b',-2.75,0.17,180,0.92],['prop_am_orn_horse_01b',-2.3,0.17,180,1.27]],
+      ['prop_am_light_table_cordless_drum_01a',-0.36,7.69,0,0.45],['prop_am_light_table_urn_07a',2.76,6.46,0,0.7],['prop_am_light_table_urn_07a',2.76,8.9,0,0.7,2],
+      ['prop_am_tv_remote_01a',-4.1,4.6,20,0.458,2],['prop_am_books_03a',-1.3,5.7,0,0.9,2],
+      ['prop_am_orn_modern_05a',-0.5,5.7,0,0.9,2],
+      ['prop_am_shelf_unit_02a',-2.3,0.01,180,0,2],['prop_am_vase_18b',-2.75,0.17,180,0.92,2],],
     // End of the homes with windows and inner doors.
   };
   // SPDX-SnippetEnd
@@ -1450,6 +1512,16 @@
     return out;
   }
   const weight = (doc) => weightParts(doc).total;
+  // How many pieces of furniture a home holds, as the game counts (core/vcl_home_full.luau): a home stands with HOME_MOST objects at most.
+  // The game tells with each home (meta.extra) how many of its objects are not counted here: the hall behind the door, the doors of the
+  // Private Lift, switches, blinds, a whole villa. A home it has not told about yet: UNSEEN, the most of the homes sold (tests/luau/tests/vcl_listings_room.test.luau).
+  const HOME_MOST = 266, UNSEEN = 32;
+  function roomFor(doc) {
+    const told = doc.meta && doc.meta.extra, room = roomOf(doc), extra = num(told) && told >= 0 && told <= HOME_MOST ? told : room ? UNSEEN : 0, parts = weightParts(doc);
+    return Math.min(MAX_ITEMS, Math.max(0, HOME_MOST - extra - (parts.total - parts.items)));
+  }
+  const fullText = (n) => 'This home is full: ' + n + (n === 1 ? ' piece' : ' pieces') + '. Remove something first.';
+  const keptText = (n) => n + (n === 1 ? ' piece is' : ' pieces are') + ' kept but not shown: this home is full.';
 
   // ---- partitions (VCL Architect): the same rules as core/vcl_architect.luau -----------------------------
   // A wall: { x1, y1, x2, y2, z, style 'a'..'m', openings [{ at, width }] } in the home's frame. The game cannot
@@ -1929,7 +2001,8 @@
     const copy = JSON.parse(JSON.stringify(p)), t = JSON.parse(JSON.stringify(template));
     copy.zones = t.zones || []; copy.floors = t.floors || []; copy.frame = t.frame;
     copy.property = { id: p.property.id, name: t.property.name || p.property.name };
-    delete copy.entry;                                              // it was a place in the other room
+    delete copy.entry; delete copy.lift;                            // they were places in the other room
+    if (copy.meta && copy.meta.extra !== undefined) { copy.meta = Object.assign({}, copy.meta); delete copy.meta.extra; }      // told of the other home
     // the note of a project describes its room (measured in game, or computed): it follows the room
     const note = t.meta && typeof t.meta.note === 'string' ? t.meta.note : null;
     if (note) copy.meta = Object.assign({}, copy.meta, { note }); else if (copy.meta) delete copy.meta.note;
@@ -2401,7 +2474,7 @@
     },
   };
 
-  return { Windows, Doors, FINISH_KEYS, FINISH_ID, ROOM_NAME, roomName, FORMAT, VERSION, MAX_ITEMS, WEIGHT_SEEN, weight, weightParts, FLAG, LIGHT_COLOURS, MESSAGES, r1, r2, angle360, rad,
+  return { Windows, Lift, Doors, FINISH_KEYS, FINISH_ID, ROOM_NAME, roomName, FORMAT, VERSION, WITH_PARKING, WITH_VILLA, MAX_ITEMS, WEIGHT_SEEN, weight, weightParts, HOME_MOST, UNSEEN, roomFor, fullText, keptText, FLAG, LIGHT_COLOURS, MESSAGES, r1, r2, angle360, rad,
     WALL, FINISHED, roomHeight, roomOf, WALL_MESSAGES, wallLength, wallRuns, wallStretches, CLOSING, wallCheck, wallPanels, wallCores, wallBuilt, wallRow, wallFromRow, wallInside, rooms,
     check, blank, expand, pack, unpack, inside, footprint, corners, overlap, boxInside, centreInside, snap,
     centroid, rotateGroup, align, distribute, series, parseRow, Catalog, History,

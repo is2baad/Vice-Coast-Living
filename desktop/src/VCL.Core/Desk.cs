@@ -27,7 +27,7 @@ public interface IShell
 /// The calls that the pages of the application may make, and nothing else: each has a name, checks what it is given, and never runs
 /// a program or reads a path that came from a page. It works without a window, so that it can be tested.
 /// </summary>
-public sealed class Desk(string program, string payload, AppData data, StudioService studio, IShell shell, string version, Updates updates, Func<IReadOnlyList<RunningProgram>>? programs = null, IEnumerable<string>? search = null)
+public sealed class Desk(string program, string payload, AppData data, StudioService studio, IShell shell, string version, Updates updates, Func<IReadOnlyList<RunningProgram>>? programs = null, IEnumerable<string>? search = null, ViseSource? viseSource = null)
 {
     /// <summary>The texts of the credits page: the files that come with the program, by name.</summary>
     public static readonly IReadOnlyDictionary<string, string> Texts = new Dictionary<string, string>
@@ -36,6 +36,7 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
         ["PRIVACY.md"] = "PRIVACY.md", ["VCL-DESKTOP-DEPENDENCIES.md"] = "VCL-DESKTOP-DEPENDENCIES.md", ["LICENSE"] = "LICENSE", ["LICENSE-EXCEPTION.txt"] = "LICENSE-EXCEPTION.txt", ["LICENSES/MIT.txt"] = "texts/MIT.txt", ["LICENSES/CC-BY-4.0.txt"] = "texts/CC-BY-4.0.txt", ["LICENSES/CC0-1.0.txt"] = "texts/CC0-1.0.txt",
         ["three.js"] = "third-party/three.js-LICENSE.txt", ["dotnet"] = "third-party/dotnet-runtime-LICENSE.txt", ["dotnet-notices"] = "third-party/dotnet-runtime-THIRD-PARTY-NOTICES.txt", ["dotnet-library"] = "third-party/dotnet-library-LICENSE.txt",
         ["wpf"] = "third-party/dotnet-windowsdesktop-LICENSE.txt", ["webview"] = "third-party/WebView2-LICENSE.txt", ["webview-notices"] = "third-party/WebView2-NOTICE.txt", ["inno"] = "third-party/InnoSetup-LICENSE.txt",
+        ["vise"] = "third-party/VISE-LICENSES.txt",
     };
     readonly DataBackups backups = new(Path.Combine(data.Backups, "Game"), data.Log);
     readonly LibraryCopies library = new(data.Library);
@@ -47,7 +48,7 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
     public DataBackups GameBackups => backups;
 
     /// <summary>The folder of the game when it is set and still there.</summary>
-    public string? Game => data.Text("game") is { Length: > 0 } g && GameFolder.HasVise(g) ? g : null;
+    public string? Game => data.Text("game") is { Length: > 0 } g && (GameFolder.HasVise(g) || (data.Text("game.runner") is { Length: > 0 } r && File.Exists(Path.Combine(g, r)))) ? g : null;
     public string Packaged => File.ReadLines(Path.Combine(Mod, "VERSION")).First().Trim();
     ModInstaller Installer(string game) => new(game, data.Log, programs);
     string Need() => Game ?? throw new InstallException("Choose the folder of the game first.");
@@ -69,14 +70,23 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
     {
         try
         {
-            bool alone = !name.StartsWith("window.", StringComparison.Ordinal) && name is not ("studio.open" or "state" or "updates.start" or "updates.cancel");
+            bool alone = !name.StartsWith("window.", StringComparison.Ordinal) && name is not ("studio.open" or "state" or "updates.start" or "updates.cancel" or "vise.cancel");
             if (alone) await one.WaitAsync();
             try { return new JObj { ["ok"] = true, ["value"] = await Task.Run(() => Do(name, args)) }; } finally { if (alone) one.Release(); }
         }
         catch (InstallException e) { data.Log($"{name} refused: {e.Message}"); return new JObj { ["ok"] = false, ["error"] = e.Message }; }
         catch (ArgumentException e) { data.Log($"{name}: bad call ({e.Message})"); return new JObj { ["ok"] = false, ["error"] = "This action is not known." }; }
-        catch (Exception e) { data.Log($"{name} error: {e.GetType().Name}: {e.Message}"); return new JObj { ["ok"] = false, ["error"] = StudioService.PlainError(e) }; }
+        catch (Exception e) { data.Log($"{name} error: {e.GetType().Name}: {e.Message}"); return new JObj { ["ok"] = false, ["error"] = Plain(name, e) }; }
     }
+
+    /// <summary>An error that nobody foresaw, said without a guess: vcl.json is only blamed when it is the one.</summary>
+    static string Plain(string name, Exception e) => e switch
+    {
+        LinkException or JsonException => StudioService.PlainError(e),
+        IOException or UnauthorizedAccessException => Files.Why(e) + (name.StartsWith("mod.", StringComparison.Ordinal) || name.StartsWith("vise.", StringComparison.Ordinal) || name.StartsWith("memory.", StringComparison.Ordinal)
+            ? " Close the game and the programs that use its folder, then try again." : " Try again."),
+        _ => "Something went wrong that VCL did not expect. Close VCL, start it again, then try once more. Diagnostics can save a report for help.",
+    };
 
     async Task<object?> Do(string name, JObj a)
     {
@@ -85,9 +95,22 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
             case "state": return State();
             // ---- the game ----
             case "game.find": return new JArr(GameFolder.Candidates(search));
-            case "game.pick": return shell.PickFolder("Choose the folder of the game (it holds the \"scripts\" folder of VISE)", data.Text("game")) is { } picked ? UseGame(picked) : null;
-            case "game.use": return UseGame(Str(a, "path"));
-            case "game.forget": data.Set("game", null); Link(); return State();
+            case "game.launchers": return new JArr(GameFolder.Candidates(search, fits: d => !GameFolder.HasVise(d) && Launchers.Judge(d, false).Fit == LauncherFit.Known));
+            case "game.pick": return shell.PickFolder("Choose the folder of the game (the one of the program you start)", data.Text("game")) is { } picked ? UseGame(picked) : null;
+            case "game.use": return UseGame(Str(a, "path"), a.Get("sure") is true);
+            case "game.forget": data.Set("game", null); data.Set("game.runner", null); Link(); return State();
+            // ---- VISE ----
+            case "vise.state": return ViseInfo();
+            case "vise.latest": newestVise = await vise.Newest(); return ViseInfo();
+            case "vise.install": return await InstallVise(a.Get("down") is true);
+            case "vise.cancel": viseStop?.Cancel(); return Ok();
+            case "vise.undo":
+            {
+                try { return Report(Vise(Need()).PutBack(data.Vise, ViseProgress())); } finally { Link(); Clean(data.Vise); }
+            }
+            case "memory.state": return Memory(MemoryOf(Need()).Check());
+            case "memory.give": return Memory(MemoryOf(Need()).Give());
+            case "memory.back": return Memory(MemoryOf(Need()).TakeBack());
             case "saves.pick":
                 if (shell.PickFolder("Choose the folder of your story saves", data.Text("saves")) is not { } s) return null;
                 var (saves, why) = ModInstaller.ReadSaves(s, Game);
@@ -191,7 +214,7 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
             case "text.read": return File.ReadAllText(Path.Combine(payload, "licences", Texts.TryGetValue(Str(a, "name"), out var t0) ? t0 : throw new ArgumentException("name")));
             case "links": return new JArr(Links.All.Values);
             case "requirements":
-                return new JArr(Requirement.Look(data.Text("game"), shell.WebView, search).Select(r => new JObj { ["id"] = r.Id, ["name"] = r.Name, ["what"] = r.What, ["state"] = r.State, ["text"] = r.Text, ["link"] = r.Link, ["linkText"] = r.LinkText }));
+                return new JArr(Requirement.Look(data.Text("game"), shell.WebView, search, data.Text("game.runner")).Select(r => new JObj { ["id"] = r.Id, ["name"] = r.Name, ["what"] = r.What, ["state"] = r.State, ["text"] = r.Text, ["link"] = r.Link, ["linkText"] = r.LinkText }));
             case "studio.open":
                 shell.OpenStudio(a.Get("name") is string { Length: <= 200 } n ? n : null, a.Get("text") is string { Length: <= 4 << 20 } t ? t : null);
                 return Ok();
@@ -219,10 +242,22 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return o.With("error", "This file could not be read."); }
     }
 
-    object? UseGame(string said)
+    /// <summary>A folder with VISE, or one where VISE can be put. When VCL is not sure, it asks the player: { unsure } and nothing is kept.</summary>
+    object? UseGame(string said, bool sure = false)
     {
         var (path, why) = GameFolder.Find(said);
-        if (path is null) throw new InstallException(why!);
+        string? runner = null;
+        if (path is null)
+        {
+            if (GameFolder.Folder(said) is not { } folder) throw new InstallException(why!);
+            var l = Launchers.Judge(folder);
+            // what Find says is better when it knows where VISE is, or that this is another folder of ours
+            if (l.Fit == LauncherFit.Refused) throw new InstallException(l.Text);
+            if (l.Fit == LauncherFit.Nothing) throw new InstallException(l.Text.StartsWith("VISE was not found", StringComparison.Ordinal) ? why! : l.Text);
+            if (l.Fit == LauncherFit.Unsure && !sure) return new JObj { ["unsure"] = new JObj { ["path"] = folder, ["program"] = l.Program, ["text"] = l.Text } };
+            (path, runner) = (folder, l.Program);
+        }
+        data.Set("game.runner", runner);
         data.Set("game", path);
         Link();
         data.Log("game folder set");
@@ -247,6 +282,63 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
         if (c.State != Core.ModState.NotInstalled) Keep(g, c.State == Core.ModState.Installed && c.Version != Packaged ? "before-update" : "before-repair");
         return Report(Installer(g).Install(Mod, Progress()));
     }
+
+    // ---- VISE, by letilav0: the official release, copied into the game on a click ----
+    readonly ViseSource vise = viseSource ?? new();
+    CancellationTokenSource? viseStop;
+    string? newestVise;
+    ViseInstaller Vise(string game) => new(game, vise, data.Log, programs);
+    IProgress<InstallStep> ViseProgress() => new Direct(s => shell.Tell("vise", new JObj { ["part"] = s.Part, ["text"] = s.Text }));
+    ViseMemory MemoryOf(string game) => new(game, data.Log, programs);
+    static JObj Memory(MemoryCheck c) => new() { ["mb"] = c.Bytes >> 20, ["usual"] = ViseMemory.Usual >> 20, ["most"] = ViseMemory.Most >> 20, ["full"] = c.Bytes >= ViseMemory.Most, ["ours"] = c.Ours, ["cannot"] = c.Cannot, ["copy"] = ViseMemory.Copy };
+    void Clean(string folder) { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { data.Log("not deleted: " + e.Message); } }
+    static JObj Report(ViseReport r) => new() { ["version"] = r.Version, ["written"] = (long)r.Written, ["backup"] = r.Backup, ["notes"] = new JArr(r.Notes) };
+
+    JObj ViseInfo()
+    {
+        var o = new JObj { ["offer"] = vise.Offer.Version, ["size"] = Files.Size(vise.Offer.Size), ["placed"] = Files.Size(vise.Offer.Placed), ["tried"] = vise.Offer.Tried, ["sha256"] = vise.Offer.Sha256, ["address"] = vise.Offer.Address, ["newest"] = newestVise, ["newer"] = newestVise is { } n && Updates.Compare(n, vise.Offer.Version) > 0 };
+        if (Game is not { } g) return o.With("state", "nogame");
+        var c = Vise(g).Check();
+        o["state"] = c.State.ToString().ToLowerInvariant(); o["version"] = c.Version; o["path"] = g; o["lost"] = new JArr(c.Lost); o["others"] = new JArr(c.Others);
+        o["can"] = c.State switch { ViseState.Missing => "install", ViseState.Older => "update", ViseState.Broken => "repair", ViseState.HalfWay => "finish", ViseState.Newer => "down", ViseState.Same when c.Ours => "again", _ => null };
+        o["undo"] = c.State == ViseState.HalfWay ? "cut" : !c.Ours ? null : c.Before is null ? "remove" : "back";
+        o["before"] = c.Before;
+        o["vcl"] = Installer(g).Check().State != Core.ModState.NotInstalled;
+        return o;
+    }
+
+    async Task<JObj> InstallVise(bool down)
+    {
+        var g = Need();
+        var at = Vise(g);
+        at.Refuse(down);
+        using var stop = viseStop = new CancellationTokenSource();
+        var folder = data.Vise;
+        try
+        {
+            Clean(folder);
+            Directory.CreateDirectory(folder);
+            if (new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < vise.Offer.Size * 5) throw new InstallException($"There is not enough room on the disk of VCL Desktop: about {Files.Size(vise.Offer.Size * 5)} are needed for a moment. Nothing was changed.");
+            void Say(double part, string text, bool cut) => shell.Tell("vise", new JObj { ["part"] = part, ["text"] = text, ["cut"] = cut });
+            Say(0, "Downloading from the page of VISE on GitHub", true);
+            long last = 0;
+            var file = await vise.Download(folder, new Now<(long Done, long All)>(p =>
+            {
+                if (p.Done != p.All && Environment.TickCount64 - last < 120) return;
+                last = Environment.TickCount64;
+                Say(0.6 * p.Done / p.All, $"Downloading: {Files.Size(p.Done)} of {Files.Size(p.All)}", true);
+            }), stop.Token);
+            viseStop = null;                                                                            // from here on it goes to its end, or back
+            Say(0.62, "Checking every file", false);
+            var bundle = vise.Unpack(file, folder);
+            if (at.Check().State is ViseState.Older or ViseState.Newer) Keep(g, "before-vise");
+            var r = at.Install(bundle, folder, new Direct(s => Say(0.65 + 0.35 * s.Part, s.Text, false)), down);
+            data.Log($"VISE {r.Version} installed in the game");
+            return Report(r);
+        }
+        finally { viseStop = null; Clean(folder); Link(); }
+    }
+
     static JObj Report(InstallReport r) => new() { ["version"] = r.Version, ["files"] = (long)r.Files, ["written"] = (long)r.Written, ["backup"] = r.Backup, ["notes"] = new JArr(r.Notes) };
 
     JObj ModState()
@@ -267,7 +359,10 @@ public sealed class Desk(string program, string payload, AppData data, StudioSer
         if (g is not null)
         {
             var (fit, text) = GameFolder.JudgeVise(g);
-            game = new JObj { ["path"] = g, ["vise"] = text, ["viseState"] = fit.ToString().ToLowerInvariant(), ["running"] = running, ["linked"] = File.Exists(GameFolder.Storage(g)) };
+            game = new JObj { ["path"] = g, ["vise"] = text, ["viseState"] = fit.ToString().ToLowerInvariant(), ["running"] = running, ["linked"] = File.Exists(GameFolder.Storage(g)),
+                ["viseBad"] = fit is GameFolder.ViseFit.TooOld or GameFolder.ViseFit.Missing, ["viseCut"] = File.Exists(Path.Combine(g, ViseInstaller.Journal)), ["noGarages"] = fit == GameFolder.ViseFit.Fine && GameFolder.NoGarages(g),
+                ["viseUpdate"] = fit is not (GameFolder.ViseFit.Missing or GameFolder.ViseFit.Unknown) && GameFolder.ViseVersion(g) is { } v && v < Version.Parse(vise.Offer.Version) ? vise.Offer.Version : null,
+                ["viseDown"] = GameFolder.ViseVersion(g) is { } w && new Version(w.Major, w.Minor, Math.Max(0, w.Build)) > Version.Parse(vise.Offer.Version) ? vise.Offer.Version : null };
         }
         return new JObj
         {

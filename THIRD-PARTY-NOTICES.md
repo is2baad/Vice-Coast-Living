@@ -7,7 +7,7 @@ The third-party parts remain under their own licences. VCL's changes to them are
 | Project | Copyright line | What VCL holds of it |
 |---|---|---|
 | [three.js](https://github.com/mrdoob/three.js), r160 | Copyright (c) 2010-2023 three.js authors | `studio/lib/three.min.js`, **unchanged**. Readable source: `build/three.js` and `src/` at https://github.com/mrdoob/three.js/tree/r160. Its licence is also in `studio/lib/THREE-LICENSE.txt` |
-| [VISE](https://github.com/letilav0/VISE), 0.9.7 | Copyright (c) 2026 letilav0 | In `core/vcl_ports.luau`: three lists of control codes from `scripts/lib/ui_kit_game.luau` (regrouped, renamed) and the removal of an object, adapted from `scripts/lib/npc_director.luau`. In `core/vcl_phone_glass.luau`: a list of control names from `plugins/vise-console/src/plugin.cpp`. In `tools/studio_bridge.py`: the hash of a model name, adapted from `scripts/stream-map/zmap_inspect.py` and `scripts/stream-prop/rhash.py`. VISE itself is not included |
+| [VISE](https://github.com/letilav0/VISE), 0.9.7 and 1.1.0 | Copyright (c) 2026 letilav0 | In `core/vcl_ports.luau`: three lists of control codes from `scripts/lib/ui_kit_game.luau` (regrouped, renamed) and the removal of an object, adapted from `scripts/lib/npc_director.luau`. In `core/vcl_phone_glass.luau`: a list of control names from `plugins/vise-console/src/plugin.cpp`. In `tools/studio_bridge.py`: the hash of a model name, adapted from `scripts/stream-map/zmap_inspect.py` and `scripts/stream-prop/rhash.py`. In `core/vcl_garage_names.luau`: the names of the game's cars, from the vehicle list of its menu, `plugins/vise-menu/src/vehicle_catalog.hpp` (1.1.0), shortened and without the year. In `core/vcl_garage_models.luau`: which models are cars or motorcycles, found with the same list. VISE itself is not included |
 | [OpenRage](https://github.com/ragetools/openrage), commit `5f5c0d5` | Copyright (c) 2026 OpenRage contributors | In `tools/drawable.py`, `tools/mapdata.py` and `tools/survey_map.py`: how a model and a map file are laid out, adapted from Rust (`headerless/drawable.rs`, `streams.rs`) to Python. These tools read the player's own copy of the game; nothing they write is in this repository |
 | [rage.tools](https://github.com/ragetools/rage.tools), commit `e23967b` | Copyright (c) 2026 rage.tools contributors | Names, groups and sizes of game objects: see section 2 |
 
@@ -42,6 +42,10 @@ included.**
 | 52 kinds of door that VCL can open | `core/vcl_entry.luau` | Names found by this project in the author's copy of the game's map |
 | Where 7,623 door leaves stand (position, heading, kind) | `core/vcl_doors_data.luau` | Computed by this project from the author's copy of the game (`tools/build_doors.py`) |
 | How high the city stands, in cells of 8 m | `core/vcl_skyline.luau` | Computed by this project from the author's copy of the game (`tools/build_skyline.py`) |
+| 15,788 places where the map parks a car (position, heading) | `core/vcl_parking_points_1.luau`, `core/vcl_parking_points_2.luau` | Computed by this project from the author's copy of the game (`tools/build_parking_sites.py`) |
+| Where a car reaches each home for sale | `core/vcl_parking_sites.luau` | The same tool, then corrected by this project in the game |
+| Names and sizes of the objects a parking, a lift, a lobby or a villa is made of | `core/vcl_parking_plan_data.luau`, `core/vcl_villa_plan_data.luau`, `studio/js/garage-data.js`, `studio/js/villa-data.js` | Identifiers of the game; sizes from the list of RAGE Tools, or measured by this project |
+| Identifiers of 184 cars and motorcycles, and their names | `core/vcl_garage_models.luau`, `core/vcl_garage_names.luau` | Identifiers of the game, from the vehicle list of VISE's menu, MIT (notice above) |
 | Two homes: position, limits, identifiers of 12 doors | `core/vcl_catalog.luau`, `core/vcl_buildings.luau` | Measured by this project in the game |
 | 167 other buildings and 240 addresses: position of a door, direction, height | `core/vcl_sites.luau`, `studio/js/buildings-data.js` | Computed by this project from the author's copy of the game |
 | Names of the places, streets and districts of those buildings | the same two files | GTADB, see below |
@@ -57,5 +61,7 @@ distance ("NE of Heath Tower"). A few identifiers of buildings (`heath_tower_z3`
 [Open All Interiors](CREDITS.md) (GPL-3.0-or-later).
 
 ## 3. Nothing else
+
+The sounds of doors, lifts, gates, televisions and work done by hand (`core/vcl_assets/*.wav`) are made by this project, from tones and noise, by `tools/build_sounds.py`, `tools/build_tv_sounds.py` and `tools/vcl_reach_sounds.py`. No recording is used.
 
 No font, no package and no file is loaded from the Internet. The interface in the game is drawn by VISE's own library, at run time.

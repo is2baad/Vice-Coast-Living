@@ -532,6 +532,24 @@ T.test("pages slide in, the cursor glides, the question comes up: then everythin
     T.equal(s.shows("Capri Villa is up for rent."), false)
 end)
 
+-- 30 Dec 2026, seen in game: "Water is coming out from under the bathroom" ran under the bar on the right.
+T.test("a line of wide letters stays on the screen", function()
+    local long = "WWWW WWWW WWWW WWWW WWWW WWWW WWWW iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii iiii"
+    local function wide(text) local w = 0 for c in string.gmatch(text, ".") do w = w + (c == "W" and 1 or 0.3) end return w end
+    local s = setup(function(ui) return ui.menu("A page", { ui.info("Message", long) }) end)
+    s.draw.measure = function(text, size) return wide(text) * size end
+    s.screen:open()
+    s.tick(Screen.TOAST + 0.5)
+    local words = {}
+    for _, p in ipairs(s.drawn) do
+        if p[1] == "text" and string.find(p[2], "^[Wi ]+$") then
+            words[#words + 1] = p[2]
+            T.truthy(wide(p[2]) * 29 <= Screen.WIDE - 60, p[2])
+        end
+    end
+    T.equal(table.concat(words, " "), long)
+end)
+
 T.test("a long text is wrapped without losing a word; a long list scrolls with the selection", function()
     local long = "The game stopped while 9 000 $ of rent was being paid for Capri Villa. Look at BuckMe's transactions."
     local s = setup(function(ui)
@@ -1208,4 +1226,19 @@ T.test("the keys said at the first openings are the pad's once a pad is used, no
     key = 40
     T.equal(Screen.pad_words(input), nil)
     T.equal(Screen.pad_words({}), nil)
+end)
+
+T.test("Enter on words goes to the button under them, then presses it", function()
+    local pressed = 0
+    local s = setup(function(ui) return ui.menu("A car", { ui.info("Car", "Vapid Stanier"), ui.info("Place 1", "On its place"),
+        ui.action("Bring it to the gate", function() pressed = pressed + 1 end) }) end)
+    s.screen:open()
+    s.tick(0.5)
+    s.taps.select = true s.tick()
+    local _, sel = s.screen:page()
+    T.equal(sel, 3)
+    T.equal(pressed, 0, "the words press nothing")
+    s.tick(0.3)
+    s.taps.select = true s.tick()
+    T.equal(pressed, 1)
 end)

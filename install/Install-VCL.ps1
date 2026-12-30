@@ -8,13 +8,14 @@
 #   Install-VCL.ps1 -Target "D:\Games\MyGame" -Uninstall   remove the files of VCL, after a question
 #       -Saves "<folder of your saves>"   with -Uninstall: the folder of your story saves, copied first      -Yes   ask nothing
 #
-# It writes VCL's own files only: vcl.luau, lib\vcl_*.luau and vcl_assets\*. It never changes VISE, the game, your saves, what VCL
-# keeps (scripts\.data\vcl.json) or another mod. Before it removes VCL, it copies vcl.json in the game folder, and the folder of story saves you give it. It downloads nothing, asks for no administrator rights, and keeps a copy of
+# It writes VCL's own files only: vcl.luau, vcl_garage_shelf_*.luau, lib\vcl_*.luau and vcl_assets\*. It never changes VISE, the game, your saves, what VCL
+# keeps (scripts\.data\vcl.json, vcl_garage_shelf_*.json) or another mod. Before it removes VCL, it copies those files in the game folder, and the folder of story saves you give it. It downloads nothing, asks for no administrator rights, and keeps a copy of
 # what it replaces. Stopped half way, it leaves VCL switched off, never half new: run it again.
 param([string]$Target = '', [switch]$Uninstall, [switch]$Check, [switch]$Restore, [string]$From = '', [string]$Saves = '', [switch]$Yes)
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath "$PSScriptRoot\VCL-Common.ps1")) { Write-Host 'Some files are missing next to this script. Extract the whole archive, then start again.'; exit 1 }
 . "$PSScriptRoot\VCL-Common.ps1"
+trap { Write-Surprise $_; exit 1 }
 
 function Stop-Here([string]$why) { Write-Host $why; exit 1 }
 function Write-Text([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
@@ -46,6 +47,12 @@ function Copy-Before($s) {
             $told += '  vcl.json: the settings of VCL and the homes made at doors'
             $how += "- vcl.json: the uninstaller left the real one in place. If it is gone or damaged, copy this one to`r`n    $data"
         }
+        $looks = @(Find-Kept $Target | Where-Object { $_ -ne $data })
+        foreach ($f in $looks) { Copy-Checked $f "$to\$(Split-Path $f -Leaf)" (Get-Hash $f) }
+        if ($looks.Count) {
+            $told += '  vcl_garage_shelf_*.json: the looks of the cars in your garages'
+            $how += "- vcl_garage_shelf_*.json: the same. If one of the real ones is gone or damaged, copy it to`r`n    $scripts\.data"
+        }
         if ($s) {
             foreach ($f in $s.files) { Copy-Checked "$($s.path)\$f" "$to\saves\$f" (Get-Hash "$($s.path)\$f") }
             $told += "  your story saves: $($s.files.Count) file(s), from $($s.path)"
@@ -59,9 +66,9 @@ function Copy-Before($s) {
             Write-Text "$to\HOW-TO-PUT-BACK.txt" ((@($text | Where-Object { $null -ne $_ }) -join "`r`n") + "`r`n")
         } else { $to = '' }
     } catch {
-        $why = $_.Exception.GetBaseException().Message
-        if (Test-Path -LiteralPath $to) { try { Remove-Item -LiteralPath $to -Recurse -Force } catch { $why += "`nThe folder $to is not complete: do not use it." } }
-        Stop-Here "The copy could not be made: $why`nNothing was removed."
+        $why = Get-Why $_
+        if (Test-Path -LiteralPath $to) { try { Remove-Item -LiteralPath $to -Recurse -Force } catch { $why += "`nThe folder $(Split-Path $to -Leaf) is not complete: do not use it." } }
+        Stop-Here "The copy could not be made: $why`nPut that right, then run this again. Nothing was removed."
     }
     return @{ folder = $to; told = $told }
 }
@@ -75,11 +82,15 @@ $scripts = "$Target\scripts"
 $recordPath = "$Target\$Record"
 $journalPath = "$Target\$Journal"
 
+foreach ($f in $recordPath, $journalPath) {                     # held by another program, they would read as if VCL had never been here
+    if (Test-Path -LiteralPath $f -PathType Leaf) { [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite, Delete').Dispose() }
+}
 $old = Read-Json $recordPath
 $known = @{}
 if ($old) { $known = Read-Files $old.files }
 # An installation that was stopped half way: a file may be the one from before or the new one, both are ours.
 $half = Read-Json $journalPath
+if ($null -eq $half -and (Test-Path -LiteralPath $journalPath -PathType Leaf)) { $half = [pscustomobject]@{ backup = '' } }        # damaged: its presence says enough
 $coming = @{}
 if ($half) { $coming = Read-Files $half.files }
 # A backup is only used under a name the installer gives.
@@ -92,7 +103,9 @@ if ($Check) {
     $missing = 0; $changed = 0
     foreach ($n in $known.Keys | Sort-Object) {
         $p = Join-Path $scripts $n
-        if (-not (Test-Path -LiteralPath $p)) { $missing++; Write-Host "missing: $n" } elseif ((Get-Hash $p) -ne $known[$n]) { $changed++; Write-Host "changed: $n" }
+        if (-not (Test-Path -LiteralPath $p)) { $missing++; Write-Host "missing: $n"; continue }
+        $h = try { Get-Hash $p } catch { '' }
+        if (-not $h) { Write-Host "not read, another program uses it: $n" } elseif ($h -ne $known[$n]) { $changed++; Write-Host "changed: $n" }
     }
     Write-Host ("VCL {0}: {1} files, {2} missing, {3} changed." -f $old.version, $known.Count, $missing, $changed)
     exit 0
@@ -106,7 +119,7 @@ if ($Uninstall) {
     $package = Get-Package
     if ($package -and ($known.Count -or $coming.Count -or ((Test-Path -LiteralPath "$scripts\vcl.luau" -PathType Leaf) -and (Get-Hash "$scripts\vcl.luau") -eq (Get-Hash $package['vcl.luau'])))) {
         # Copied by hand, or the record is gone or damaged, and it is this version: what is the same as in this package is ours.
-        foreach ($n in $package.Keys) { if (Test-Path -LiteralPath "$scripts\$n" -PathType Leaf) { $h = Get-Hash $package[$n]; if ((Get-Hash "$scripts\$n") -eq $h) { $coming[$n] = $h } } }
+        foreach ($n in $package.Keys) { if (Test-Path -LiteralPath "$scripts\$n" -PathType Leaf) { $h = Get-Hash $package[$n]; if ($(try { Get-Hash "$scripts\$n" } catch { '' }) -eq $h) { $coming[$n] = $h } } }
     }
     if (-not $known.Count -and -not $coming.Count) { Stop-Here 'VCL is not installed here (no record of an installation). Nothing was changed.' }
     # Said, copied and asked before anything is removed.
@@ -141,7 +154,7 @@ if ($Uninstall) {
             Stop-Here 'Stopped. VCL is still installed: nothing was removed.'
         }
     }
-    $left = @(); $stuck = @()
+    $left = @(); $stuck = @(); $script:begun = $true
     # The script VISE starts goes first: whatever happens next, VCL no longer starts.
     foreach ($n in @('vcl.luau') + @(@($known.Keys) + @($coming.Keys) | Where-Object { $_ -ne 'vcl.luau' } | Sort-Object -Unique)) {
         $p = Join-Path $scripts $n
@@ -150,10 +163,14 @@ if ($Uninstall) {
             if (-not (Test-Path -LiteralPath $p)) { continue }
             if (-not (Test-Known $n (Get-Hash $p))) { $left += $n; continue }          # changed since: yours, not removed
             Remove-Ours $p
-        } catch { $stuck += $n }
+        } catch {
+            # VISE would still start it, without the files it needs: then the others stay too
+            if ($n -eq 'vcl.luau') { Stop-Here ('VCL could not be removed: ' + (Get-Why $_) + "`nClose the programs that use the folder of the game, then run this again. Nothing was removed.") }
+            $stuck += $n
+        }
     }
     $assets = Join-Path $scripts 'vcl_assets'
-    if ((Test-Path -LiteralPath $assets) -and -not @(Get-ChildItem -LiteralPath $assets -Force).Count) { [IO.Directory]::Delete($assets) }
+    if ((Test-Path -LiteralPath $assets) -and -not @(Get-ChildItem -LiteralPath $assets -Force).Count) { try { [IO.Directory]::Delete($assets) } catch { } }        # an empty folder harms nothing
     if ($stuck.Count) {
         Write-Host 'Not removed, because another program uses them or Windows refuses:'; $stuck | ForEach-Object { Write-Host "  scripts\$_" }
         Stop-Here 'Close that program, then run this again.'
@@ -164,7 +181,7 @@ if ($Uninstall) {
         if ($left -contains 'vcl.luau') { Write-Host 'VISE will still start scripts\vcl.luau, and it cannot work alone: move it elsewhere if you want to keep it.' }
     } else { Remove-Ours $recordPath }
     Write-Host ''
-    Write-Host 'VCL is removed. Your saves and scripts\.data\vcl.json were not changed.'
+    Write-Host 'VCL is removed. Your saves and what VCL keeps in scripts\.data were not changed.'
     if ($safe.folder) {
         Write-Host 'To put everything back later: install VCL again, close the game and its launcher, then follow'
         Write-Host "  $($safe.folder)\HOW-TO-PUT-BACK.txt"
@@ -193,7 +210,7 @@ if ($Restore) {
 } else {
     $vise = Test-Vise (Get-Vise $Target)
     if (-not $vise.ok) { Stop-Here ($vise.text + ' Nothing was changed.') }
-    if (-not $vise.fine) { Write-Host $vise.text }
+    if (-not $vise.fine -or $vise.less) { Write-Host $vise.text }
     $package = Get-Package
     if (-not $package) { Stop-Here 'The files of VCL are not next to this script. Extract the whole archive, then start again.' }
     $wrong = Test-Package $package
@@ -215,6 +232,10 @@ if ($write.Count -or $drop.Count -or $half) {
     try {
         $probe = "$scripts\vcl-write-test.tmp"
         [IO.File]::WriteAllText($probe, 'x'); [IO.File]::Delete($probe)
+        foreach ($f in $recordPath, $journalPath) {
+            if (Test-Path -LiteralPath $f -PathType Container) { throw "$(Split-Path $f -Leaf) is a folder" }
+            if ((Test-Path -LiteralPath $f) -and -not ([IO.File]::GetAttributes($f) -band [IO.FileAttributes]::ReadOnly)) { [IO.File]::Open($f, 'Open', 'ReadWrite', 'None').Dispose() }
+        }
         foreach ($n in $write + $drop) {
             $p = "$scripts\$n"
             if (Test-Path -LiteralPath $p -PathType Container) { throw "scripts\$n is a folder" }
@@ -223,7 +244,7 @@ if ($write.Count -or $drop.Count -or $half) {
             if ($was -band [IO.FileAttributes]::ReadOnly) { [IO.File]::SetAttributes($p, 'Normal') }
             try { [IO.File]::Open($p, 'Open', 'ReadWrite', 'None').Dispose() } finally { [IO.File]::SetAttributes($p, $was) }
         }
-    } catch { Stop-Here ("Windows does not let the installer write in $scripts" + "`n  " + $_.Exception.GetBaseException().Message + "`nClose the programs that use this folder, or choose a folder you may write in. Nothing was changed.") }
+    } catch { Stop-Here ("Windows does not let the installer write in the ""scripts"" folder of the game.`n  " + (Get-Why $_) + "`nClose the programs that use this folder, or choose a folder you may write in. Nothing was changed.") }
 
     if ($half) {                                                # what was there before is already in its copy, and half new files are not worth one
         if (Test-Backup ([string]$half.backup)) { $backup = [string]$half.backup }
@@ -236,11 +257,10 @@ if ($write.Count -or $drop.Count -or $half) {
         try {
             foreach ($n in $now.Keys) { Copy-Checked "$scripts\$n" "$Target\$backup.part\$n" $now[$n] }
             $list = [ordered]@{}; foreach ($n in $now.Keys | Sort-Object) { $list[$n] = $now[$n] }
-            $data = "$scripts\.data\vcl.json"
-            if (Test-Path -LiteralPath $data -PathType Leaf) { [IO.File]::Copy($data, "$Target\$backup.part\vcl.json", $true) }        # a copy to be safe; the installer never puts it back
+            foreach ($data in Find-Kept $Target) { [IO.File]::Copy($data, "$Target\$backup.part\$(Split-Path $data -Leaf)", $true) }        # copies to be safe; the installer never puts them back
             Write-Json "$Target\$backup.part\vcl-backup.json" ([ordered]@{ name = 'Vice Coast Living'; version = $(if ($old) { [string]$old.version } else { 'unknown' }); files = $list })
             [IO.Directory]::Move("$Target\$backup.part", "$Target\$backup")
-        } catch { Stop-Here ("The copy of the version that is there could not be made: " + $_.Exception.GetBaseException().Message + "`nNothing was changed.") }
+        } catch { Stop-Here ("The copy of the version that is there could not be made: " + (Get-Why $_) + "`nPut that right, then run this again. Nothing was changed.") }
     }
     if ($backup) { $kept = @($write + $drop | Where-Object { $now.ContainsKey($_) }).Count }
 
@@ -248,6 +268,7 @@ if ($write.Count -or $drop.Count -or $half) {
     # stopped half way, VCL does not start at all, rather than start with files of two versions.
     $list = [ordered]@{}; foreach ($n in $hashes.Keys | Sort-Object) { $list[$n] = $hashes[$n] }
     foreach ($n in $coming.Keys | Sort-Object) { if (-not $list.Contains($n)) { $list[$n] = $coming[$n] } }
+    $script:begun = $true
     try {
         Write-Json $journalPath ([ordered]@{ version = $version; backup = $backup; files = $list })
         if (@($write + $drop | Where-Object { $_ -ne 'vcl.luau' }).Count) { Remove-Ours "$scripts\vcl.luau"; if ($write -notcontains 'vcl.luau') { $write += 'vcl.luau' } }
@@ -256,7 +277,7 @@ if ($write.Count -or $drop.Count -or $half) {
         foreach ($n in $list.Keys) { Remove-Ours "$scripts\$n.vcl-new" }
         if ($write -contains 'vcl.luau') { Copy-Checked $package['vcl.luau'] "$scripts\vcl.luau" $hashes['vcl.luau'] }
     } catch {
-        $why = $_.Exception.GetBaseException().Message
+        $why = Get-Why $_
         if ($half) { Stop-Here "The installation stopped again: $why`nVCL does not start for now: do not save the game until it is installed again. Close the programs that use this folder, then run the installer again." }
         # Back to what was there.
         try {
@@ -266,18 +287,20 @@ if ($write.Count -or $drop.Count -or $half) {
                 else { Remove-Ours "$scripts\$n" }
             }
             Remove-Ours $journalPath
-        } catch { Stop-Here ("The installation stopped: $why`nWhat was there could not be put back: " + $_.Exception.GetBaseException().Message + "`nVCL will not start: do not save the game until it is installed again. Restart Windows, then run the installer again.") }
-        Stop-Here "The installation stopped: $why`nWhat was there is back as it was."
+        } catch { Stop-Here ("The installation stopped: $why`nWhat was there could not be put back: " + (Get-Why $_) + "`nVCL will not start: do not save the game until it is installed again. Restart Windows, then run the installer again.") }
+        Stop-Here "The installation stopped: $why`nWhat was there is back as it was. Put that right, then run the installer again."
     }
 }
 $list = [ordered]@{}; foreach ($n in $hashes.Keys | Sort-Object) { $list[$n] = $hashes[$n] }
 $same = $old -and [string]$old.version -eq $version -and $known.Count -eq $hashes.Count -and -not @($hashes.Keys | Where-Object { $known[$_] -ne $hashes[$_] }).Count
-if (-not $same) { Write-Json $recordPath ([ordered]@{ name = 'Vice Coast Living'; version = $version; files = $list }) }
-Remove-Ours $journalPath
+try {
+    if (-not $same) { Write-Json $recordPath ([ordered]@{ name = 'Vice Coast Living'; version = $version; files = $list }) }
+    Remove-Ours $journalPath
+} catch { Stop-Here ('The files of VCL are in place, but the note that says so could not be written: ' + (Get-Why $_) + "`nClose the programs that use the folder of the game, then run the installer again to finish.") }
 
 if ($Restore) {
     Write-Host ("VCL {0} is back: {1} files, {2} written." -f $version, $package.Count, $write.Count)
-    if ($backup -and $backup -ne $pick) { Write-Host "The version it replaced is in $Target\$backup" }
+    if ($backup -and $backup -ne $pick) { Write-Host "The version it replaced is in $backup, in the folder of the game." }
     Write-Host 'Your homes, your saves and the settings of VCL were not touched.'
     Write-Host 'BEFORE YOU SAVE THE GAME: keep a copy of the story saves you have now. An older version may not know everything a newer one kept,'
     Write-Host 'and a game saved with it may lose that for good, even if you install the newer version again. If a home is missing, load a save made before.'
@@ -285,7 +308,7 @@ if ($Restore) {
 }
 $was = if ($old -and [string]$old.version -ne $version) { " (it replaces $($old.version))" } else { '' }
 Write-Host ("VCL {0} is installed{1}: {2} files, {3} written." -f $version, $was, $package.Count, $write.Count)
-if ($kept) { Write-Host "The version that was there is in $Target\$backup" }
+if ($kept) { Write-Host "The version that was there is in $backup, in the folder of the game." }
 # The Studio of this package learns where the game keeps what it shares with it. One line, in this folder, nowhere else.
 $studio = Join-Path (Split-Path -Parent $PSScriptRoot) 'studio'
 if (Test-Path -LiteralPath $studio -PathType Container) {

@@ -1066,7 +1066,7 @@
   function furnish(l, q, seed, keep) {
     const rng = Random(seed), S = STYLES[q.style], k = keep || {};
     if (!l.livingName) nameRooms(l);
-    const finish = k.finish || S.finish[Math.floor(rng() * S.finish.length)], limit = q.maxWeight || P.WEIGHT_SEEN, notes = [];
+    const finish = k.finish || S.finish[Math.floor(rng() * S.finish.length)], limit = q.maxWeight || Math.min(P.WEIGHT_SEEN, P.HOME_MOST - P.UNSEEN), notes = [];
     let walls = k.walls || wallsOf(l, q.style, false);
     // a large home is already close to what the game was seen to hold: lighter partitions, and less furniture
     const bare = P.weight(document(l, walls, [], finish, 'x')), wanted = 14 + 9 * (q.bedrooms + 1) + 6 * q.bathrooms;
@@ -1111,7 +1111,7 @@
     let doc = document(l, walls, items, dressed(), 'x');
     const heavy = () => { doc = document(l, walls, items, dressed(), 'x'); return P.weight(doc) > limit; };
     // small extras go first, then the last windows: only then the furniture that counts
-    while (heavy()) { if (drop((i) => i.level === 2)) dropped++; else if (windows.length) { windows.pop(); lost++; } else break; }
+    while (heavy()) { if (drop((i) => i.level === 2)) dropped++; else if (windows.length > 1) { windows.pop(); lost++; } else break; }
     const shellWeight = P.weight(doc) - items.length;
     while (shellWeight + items.length > limit) { if (!spare()) return { reason: 'Too heavy for the game: the home and its basic furniture make about ' + (shellWeight + items.length) + ' objects, and homes of up to ' + limit + ' were seen working.' }; dropped++; }
     const spent = () => sum(items, (i) => priceOf(i.model, S.factor)), home = roomPrice(l.W, l.D);

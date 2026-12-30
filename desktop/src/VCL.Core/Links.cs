@@ -12,7 +12,8 @@ public static class Links
     public static readonly IReadOnlyDictionary<string, string> All = new Dictionary<string, string>
     {
         ["project"] = Updates.Pages, ["releases"] = Updates.Pages + "releases", ["issues"] = Updates.Pages + "issues", ["community"] = "https://fluxer.gg/AEbmsRSW",
-        ["vise"] = "https://github.com/letilav0/VISE", ["vise-releases"] = "https://github.com/letilav0/VISE/releases",
+        ["vise"] = "https://github.com/letilav0/VISE", ["vise-releases"] = ViseSource.Pages + "releases", ["vicehook"] = "https://github.com/0x000NULL/vicehook/tree/v0.9.1", ["luau"] = "https://github.com/luau-lang/luau",
+        ["vicehook-notes"] = "https://github.com/0x000NULL/vicehook", ["kerosene"] = "https://github.com/ACDevkit/Kerosene",
         ["webview"] = "https://developer.microsoft.com/microsoft-edge/webview2/",
         ["three"] = "https://threejs.org", ["three-source"] = "https://github.com/mrdoob/three.js", ["three-r160"] = "https://github.com/mrdoob/three.js/tree/r160",
         ["openrage"] = "https://github.com/ragetools/openrage", ["ragetools"] = "https://github.com/ragetools", ["rage.tools"] = "https://github.com/ragetools/rage.tools", ["vi-data"] = "https://github.com/ragetools/vi-data",

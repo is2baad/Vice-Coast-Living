@@ -16,7 +16,8 @@
 -- Common subset of Luau and Lua 5.1. Tested outside the game.
 
 local G = require("vcl_geometry")
-local P = require("vcl_placement")
+local P = require("vcl_memory").spare("vcl_placement")
+local Full = require("vcl_home_full")
 
 local D = {}
 D.__index = D
@@ -49,8 +50,8 @@ D.REPEAT_AFTER, D.REPEAT_EVERY = 0.35, 0.1
 -- recenter() (optional).
 -- key(action) -> what the player presses for it (optional) ; stick() -> right, forward, -1..1 (optional): the pad's left stick, which
 -- flies the locked view too.
-function D.new(opts)
-    local self = setmetatable({}, D)
+function D.new(opts, into)
+    local self = setmetatable(into or {}, D)
     self.interiors, self.runtime, self.editor, self.world = opts.interiors, opts.runtime, opts.editor, opts.world
     self.catalog, self.where = opts.catalog, opts.where
     self.notify = opts.notify or function() end
@@ -436,7 +437,7 @@ function D.history(interiors, id, redo, name_of)
     if redo then label, code, told = interiors:redo() else label, code, told = interiors:undo() end
     if not label then
         return nil, code == "storage_full" and "No room left in the save for this step: remove a piece first."
-            or "This did not work. Nothing changed.", code
+            or "This did not work. Nothing changed. Try again in a moment.", code
     end
     local left = select(redo and 2 or 1, interiors:steps(id))
     return true, (redo and "Redone: " or "Undone: ") .. D.step_text(told, told and told.model and name_of(told.model) or "", label) .. "."
@@ -453,6 +454,17 @@ function D:tick(dt, down, busy, menu)
     if self.lock then
         follow_mouse(self, dt, down, menu == true)
         if menu ~= true then fly(self, dt, down) end
+    end
+    if self.where then
+        if self.where() == id then self.away = 0 else self.away = self.away + dt end
+        -- With a piece in hand too, once the view is locked: he was taken elsewhere (another save, the hospital), and the leash of the
+        -- piece is measured from the view, which stays (seen in game, 30 Dec 2026). Walking around with a piece, the leash is enough.
+        if self.away > D.AWAY and (self.lock or not self.editor:active()) then
+            if self.editor:active() then self.editor:cancel("left") end
+            self:stop("left")
+            self.notify("Edit mode closed: you left the home.")
+            return nil
+        end
     end
     local editing = self.editor:active()
     if self.sel and not self.interiors:get(id, self.sel) then self.sel = nil end
@@ -496,15 +508,6 @@ function D:tick(dt, down, busy, menu)
         return nil
     end
 
-    if self.where then
-        if self.where() == id then self.away = 0 else self.away = self.away + dt end
-        if self.away > D.AWAY then
-            self:stop("left")
-            self.notify("Edit mode closed: you left the home.")
-            return nil
-        end
-    end
-
     self.aim = self:pick()
     self.hot = self:handle()
     self.runtime:highlight(id, (not self.hot and self.aim) and self.aim.uid or nil)
@@ -537,14 +540,14 @@ function D:tick(dt, down, busy, menu)
         self.runtime:highlight(nil)
         local ok, code = self.interiors:remove(id, target.uid)
         self.log("VCL|INT|DIRECT|remove|" .. id .. "|" .. tostring(target.model) .. "|" .. tostring(ok or code))
-        self.notify(ok and (target.name .. " removed. " .. self.key("undo") .. " puts it back.") or "This piece could not be removed.")
+        self.notify(ok and (target.name .. " removed. " .. self.key("undo") .. " puts it back.") or "This piece could not be removed. Try again in a moment.")
         if ok and self.sel == target.uid then self.sel = nil end
         self.aim, self.hot = nil, nil
         return nil
     end
 
     local function refuse(code)
-        self.notify(code == "not_loaded" and "This piece is still appearing. Try again in a moment." or "This piece cannot be moved right now.")
+        self.notify(code == "not_loaded" and "This piece is still appearing. Try again in a moment." or code == "kept" and "This piece is kept but not shown: this home is full. Remove something first." or "This piece cannot be moved right now. Try again in a moment.")
     end
 
     -- One more like the piece under the pointer, the selected one, or the last one placed.
@@ -556,8 +559,8 @@ function D:tick(dt, down, busy, menu)
             return nil
         end
         self.runtime:highlight(nil)
-        local ok = self.editor:begin_new(id, model, like and { h = like.h, flags = like.flags } or nil)
-        if not ok then self.notify("Not possible right now. Try again in a moment.") end
+        local ok, code = self.editor:begin_new(id, model, like and { h = like.h, flags = like.flags } or nil)
+        if not ok then self.notify(code == "limit" and Full.text(self.interiors:count(id)) or "Not possible right now. Try again in a moment.") end
         return nil
     end
     if pressed.turn_step then
@@ -647,9 +650,9 @@ function D:replace(uid, model)
     local id = self.id
     local new, code = D.swap(self.interiors, self.catalog, id, uid, model)
     if not new then
-        self.notify(code == "same_spot" and "The same piece is already there."
+        self.notify(code == "same_spot" and "The same piece is already there. Shift it a little."
             or code == "storage_full" and "No room left in the save for furniture: remove a piece first."
-            or "This did not work. Nothing changed.")
+            or "This did not work. Nothing changed. Try again in a moment.")
         return nil
     end
     self.log("VCL|INT|DIRECT|swap|" .. tostring(id) .. "|" .. tostring(model))
@@ -688,4 +691,4 @@ function D:status()
     return s
 end
 
-return D
+return require("vcl_memory").page("vcl_direct", D)

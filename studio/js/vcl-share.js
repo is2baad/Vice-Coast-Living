@@ -4,7 +4,7 @@
 // No DOM here: the same file runs in the browser (window.VCLShare) and under Node for the tests.
 //
 // A .vcl file is plain JSON:
-//   { "format": "vcl", "version": 1,
+//   { "format": "vcl", "version": 1,                             2 when the project holds a garage or a parking level, 3 a villa
 //     "meta":    { "name", "description", "author", "created", "modified", "app", "tags": [] },
 //     "method":  "native" | "physical" | "remote" | "free",      how the home is meant to be made real
 //     "project": { ...the project the game reads (vcl-project.js) },
@@ -21,6 +21,9 @@
 
   const FORMAT = 'vcl';
   const VERSION = 1;
+  const WITH_PARKING = 2;                     // a file that holds a garage: an older Studio says that it comes from a newer one
+  const WITH_VILLA = 3;                       // the same for a villa
+  const versionOf = (p) => (p.villa !== undefined ? WITH_VILLA : p.parking === undefined ? VERSION : WITH_PARKING);
   const EXTENSION = '.vcl';
   const MAX_BYTES = 2 * 1024 * 1024;          // the whole file
   const MAX_THUMBNAIL = 300 * 1024;           // characters of the data URL
@@ -86,7 +89,7 @@
     return out;
   }
   // The project, copied key by key: only what the project format knows gets through.
-  const PROJECT_KEYS = ['format', 'version', 'property', 'frame', 'models', 'items', 'zones', 'floors', 'walls', 'natives', 'meta', 'finish', 'entry', 'rooms', 'marks', 'doors'];
+  const PROJECT_KEYS = ['format', 'version', 'property', 'frame', 'models', 'items', 'zones', 'floors', 'walls', 'natives', 'meta', 'finish', 'entry', 'lift', 'rooms', 'marks', 'doors', 'parking', 'below', 'villa'];
   function cleanProject(p) {
     const out = {};
     for (const k of PROJECT_KEYS) {
@@ -96,6 +99,7 @@
       for (const k of Object.keys(out.finish)) if (!P.FINISH_KEYS.includes(k) && k !== 'windows') delete out.finish[k];
       if ('windows' in out.finish) { const w = P.Windows.format(P.Windows.parse(out.finish.windows).list); if (w) out.finish.windows = w; else delete out.finish.windows; }
     }
+    if ('lift' in out) { const lift = P.Lift.clean(out.lift); if (lift) out.lift = lift; else delete out.lift; }
     // inner doors: only rows that are one, on partitions of the project
     if ('doors' in out) { const walls = Array.isArray(out.walls) ? out.walls.map((r) => P.wallFromRow(r) || { openings: [] }) : []; P.Doors.read(out.doors, walls); const rows = P.Doors.write(walls); if (rows.length) out.doors = rows; else delete out.doors; }
     // locked and secondary pieces (js/edit.js): places in the list of items, and nothing else
@@ -115,7 +119,7 @@
     if (!res.ok) return { ok: false, code: 'bad_project', detail: res.code };
     const clean = cleanProject(project);
     const share = {
-      format: FORMAT, version: VERSION,
+      format: FORMAT, version: versionOf(clean),
       meta: meta(o.meta, project.property && project.property.name),
       method: METHODS.includes(o.method) ? o.method : 'free',
       project: clean,
@@ -143,7 +147,7 @@
     }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.format !== FORMAT) return no('not_vcl');
     if (!Number.isInteger(raw.version) || raw.version < 1) return no('not_vcl');
-    if (raw.version > VERSION) return no('newer');
+    if (raw.version > WITH_VILLA) return no('newer');
     raw = migrate(raw);
     const p = raw.project;
     if (!p || typeof p !== 'object' || Array.isArray(p)) return no('no_project');
@@ -155,7 +159,7 @@
       if (!clean.property.id) return no('bad_project', 'no_property');
     }
     const share = {
-      format: FORMAT, version: VERSION,
+      format: FORMAT, version: versionOf(clean),
       meta: meta(raw.meta, clean.property && clean.property.name),
       method: METHODS.includes(raw.method) ? raw.method : 'free',
       project: clean,
@@ -174,5 +178,5 @@
     return base + EXTENSION;
   }
 
-  return { FORMAT, VERSION, EXTENSION, MAX_BYTES, METHODS, LIMITS, MESSAGES, wrap, parse, looksLike, fileName };
+  return { FORMAT, VERSION, WITH_PARKING, WITH_VILLA, EXTENSION, MAX_BYTES, METHODS, LIMITS, MESSAGES, wrap, parse, looksLike, fileName };
 });

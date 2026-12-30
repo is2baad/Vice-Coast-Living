@@ -24,22 +24,25 @@ local REFUSALS = {
     not_ready = "The game save is not read yet. Try again in a moment.",
     readonly = "This save was made with a newer version of Vice Coast Living. Update it to change your homes.",
     busy = "One moment: the last purchase or sale is not finished.",
-    unknown = "This home is no longer for sale.",
+    unknown = "This home is no longer for sale. Open the list again to see the others.",
     owned = "This home is already yours.",
     not_owned = "This home is not yours.",
-    worthless = "Nobody would buy this home.",
-    bank_busy = "The bank is not answering right now. Nothing was taken.",
-    bank_error = "The bank gave a wrong answer. Nothing was taken.",
-    save_failed = "It could not be saved. Nothing was taken.",
+    worthless = "This home is worth nothing: nobody would buy it.",
+    bank_busy = "The bank is not answering right now. Nothing was taken. Try again in a moment.",
+    bank_error = "The bank gave a wrong answer. Nothing was taken. Try again in a moment.",
+    save_failed = "It could not be saved. Nothing was taken. Try again in a moment.",
     save_full = "Your save cannot hold one more home. Nothing was taken. Sell a home or end a lease first.",
-    reloaded = "A save was loaded meanwhile: cancelled.",
+    reloaded = "A save was loaded meanwhile: cancelled. Nothing was taken.",
     held = "A tenant lives there: end the lease first.",
+    by_parts = "BuckMe cannot hold the price of this home: you pay for it in parts. Open its page in the list of homes.",
 }
 
 -- Text to show for a Core result (core.result) or an immediate refusal ({ok=false, code=...}).
 function Menu.message(r, name)
     name = name or r.id or "this home"
-    if r.ok and r.kind == "buy" then return name .. " is yours. " .. Menu.money(r.detail) .. " taken from BuckMe. Press E at its door to go in." end
+    if r.ok and r.code == "by_parts" then return name .. " is yours: all of its " .. Menu.money(r.detail) .. " is paid." end
+    if r.ok and r.code == "kept" then return name .. " is sold for " .. Menu.money(r.detail) .. ". BuckMe takes what it can hold, the rest waits for you in this menu." end
+    if r.ok and r.kind == "buy" then return name .. " is yours. " .. Menu.money(r.detail) .. " taken from BuckMe. " .. (string.find(r.id or "", "^villa%.") and "Its door is open: walk in." or "Press E at its door to go in.") end
     if r.ok and r.kind == "sell" and r.code == "partial" then
         return name .. " is sold, but BuckMe was almost full: only " .. Menu.money(r.detail) .. " paid."
     end
@@ -50,8 +53,8 @@ function Menu.message(r, name)
         end
         return "Not enough money on BuckMe."
     end
-    if r.code == "bank_full" then return "BuckMe is full: the sale is cancelled, the home stays yours." end
-    return REFUSALS[r.code] or "This did not work. Nothing was taken."
+    if r.code == "bank_full" then return "BuckMe is full: the sale is cancelled, the home stays yours. Spend some money first." end
+    return REFUSALS[r.code] or "This did not work. Nothing was taken. Try again in a moment."
 end
 
 -- Why the menu cannot offer anything (nil when all is well).
@@ -88,8 +91,8 @@ function Menu.model(core)
 end
 
 local KINDS = { B = "Purchase", S = "Sale", R = "Purchase recovered", V = "Sale recovered", T = "Rent", E = "Repair",
-    W = "Works", U = "Works refund" }
-local SIGNS = { T = "+ ", S = "+ ", V = "+ ", B = "- ", R = "- ", E = "- ", W = "- ", U = "+ " }
+    W = "Works", U = "Works refund", I = "Payment", C = "Payments given back", M = "Collected" }
+local SIGNS = { T = "+ ", S = "+ ", V = "+ ", B = "- ", R = "- ", E = "- ", W = "- ", U = "+ ", I = "- ", M = "+ " }
 
 -- The game's own BuckMe list shows every movement made by a mod as "Unknown": the name and the reason are here.
 -- rentals (optional) gives the tenant's name for a rent.
@@ -97,7 +100,7 @@ function Menu.history(core, rentals)
     local out = {}
     local h = core:history()
     for i = #h, 1, -1 do
-        local e = core.index[h[i].id]
+        local e = core.index[h[i].id] or h[i].kind == "M" and { name = "BuckMe" } or nil
         local label = (KINDS[h[i].kind] or h[i].kind) .. " - " .. (e and e.name or h[i].id)
         local value = Menu.money(h[i].amount)
         if h[i].kind == "T" or h[i].kind == "E" or h[i].kind == "W" or h[i].kind == "U" then
@@ -156,11 +159,11 @@ end
 
 local REPAIR = {
     not_ready = "Not possible right now. Try again in a moment.",
-    verify_first = "A payment for this repair must be checked first.",
+    verify_first = "A payment for this repair must be checked first, in the Inbox.",
     too_far = "You are not at the home. Go there first, or send a contractor.",
-    save_failed = "It could not be saved. Nothing was taken.",
+    save_failed = "It could not be saved. Nothing was taken. Try again in a moment.",
     insufficient = "Not enough money on BuckMe. Nothing was taken.",
-    bank_busy = "The bank is not answering right now. Nothing was taken.",
+    bank_busy = "The bank is not answering right now. Nothing was taken. Try again in a moment.",
 }
 
 -- What a home of our own is made of: a whole look in one step, or one part at a time.
@@ -192,7 +195,7 @@ function Menu.looks_page(UI, row, looks, done)
             end
         end
         local ok = looks.set(row.id, all)
-        done(ok and (row.name .. ": " .. what .. ".") or "This could not be changed right now.")
+        done(ok and (row.name .. ": " .. what .. ".") or "This could not be changed right now. Try again in a moment.")
     end
     local rows = {}
     for _, l in ipairs(Finish.LOOKS) do
@@ -232,22 +235,25 @@ function Menu.looks_page(UI, row, looks, done)
 end
 
 -- A page whose rows are made when it is opened: the list of the buildings has hundreds of them, each with a page of its
--- own, and the app on the phone builds its pages again every second. fill() returns the rows.
+-- own, and the app on the phone builds its pages again every second. fill() returns the rows, and true when they are not ready:
+-- the side menu asks again the next time the page is opened.
 --   the side menu (ui_kit)   filled by its own on_open, once
 --   the phone (vcl_phone_screen), the tests: a plain table, whose `rows` are made the first time they are read
 function Menu.lazy(UI, title, fill)
     local m = UI.menu(title, {})
     if type(m) ~= "table" then return UI.menu(title, fill()) end
     local function rows()
-        local ok, out = pcall(fill)
-        return ok and type(out) == "table" and out or { UI.info("Unavailable right now", "") }
+        local ok, out, later = pcall(fill)
+        return ok and type(out) == "table" and out or { UI.info("Unavailable right now", "") }, ok and later == true
     end
     if type(m.add) == "function" then
         local before, done = m.on_open, false
         m.on_open = function(self, ...)
             if not done then
-                done = true
-                for _, r in ipairs(rows()) do self:add(r) end
+                local list, later = rows()
+                done = not later
+                if type(self.rows) == "table" then table.clear(self.rows) end          -- (what stood there while it was not ready)
+                for _, r in ipairs(list) do self:add(r) end
             end
             if before then return before(self, ...) end
         end
@@ -373,6 +379,18 @@ function Menu.build(core, UI, extra, actions)
     local balance = core.bank.balance()
     rows[#rows + 1] = tag(UI.info("BuckMe", balance >= 0 and Menu.money(balance) or "unavailable"), "balance",
         { key = "balance", text = balance >= 0 and Menu.money(balance) or "unavailable" })
+    -- Something was bought or changed from a page he goes on with: the app stays there, or goes up so many pages, with the new figures ;
+    -- the side menu, whose rows are made once, closes.
+    local function stay(text, up)
+        UI.notify(text)
+        if actions.changed then actions.changed() end
+        if UI.stay then UI.stay(up or 0) elseif UI.close_all then UI.close_all() end
+    end
+    -- A home dearer than what BuckMe can hold, and the money that waits for him (vcl_payments).
+    local parts = core.payments
+    local parts_ctx = parts and { UI = UI, tag = tag, lazy = Menu.lazy, money = Menu.money, message = Menu.message, room = actions.listings and actions.listings.room,
+        done = stay } or nil
+    for _, r in ipairs(parts and parts:top(parts_ctx) or {}) do rows[#rows + 1] = r end
     local function ask(row, kind)
         local title = kind == "buy" and "Buy this home?" or "Sell this home?"
         local body = row.name .. "\n" .. row.offer .. "."
@@ -380,7 +398,7 @@ function Menu.build(core, UI, extra, actions)
             -- Sold with its furniture, and no room for it in the save: said before anything is paid.
             if actions.listings and actions.listings.room then
                 local okR, room = pcall(actions.listings.room, row.id)
-                if okR and room == false then return UI.notify(require("vcl_guide_listings").WHY.furniture) end
+                if okR and room == false then return UI.notify(require("vcl_memory").spare("vcl_guide_listings").WHY.furniture) end
             end
             -- What it leaves him, read again: the menu may have been open for a while.
             local now = core.bank.balance()
@@ -389,16 +407,28 @@ function Menu.build(core, UI, extra, actions)
             end
             if now >= 0 then body = body .. "\nLeft on BuckMe: " .. Menu.money(now - row.amount) .. "." end
         else
+            -- Cars in its garage, a work that is kept: said before he is asked, not after his Yes (seen in game on 30 Dec 2026).
+            local why = core.guard and core.guard(row.id)
+            if why then return UI.notify(why) end
             body = body .. "\nThe furniture goes with the home."
             -- Works in progress are lost with the home: said before, not after.
             local warn = actions.development and actions.development:warning(row.id) or nil
             if warn then body = body .. "\n" .. warn end
+            warn = actions.garages and actions.garages:goes_with(row.id) or nil
+            if warn then body = body .. "\n" .. warn end
+            warn = actions.private_lift and actions.private_lift:goes_with(row.id) or nil
+            if warn then body = body .. "\n" .. warn end
+            warn = actions.villas and actions.villas:goes_with(row.id) or nil
+            if warn then body = body .. "\n" .. warn end
+            -- (last: nothing is lost by it)
+            local room = parts and core.bank.room() or -1
+            if room >= 0 and room < row.amount then body = body .. "\nBuckMe has room for " .. Menu.money(room) .. ": the rest waits for you in this menu." end
         end
         UI.confirm(title, body, function(yes)
             if not yes then return end
-            local ok, code
-            if kind == "buy" then ok, code = core:buy(row.id) else ok, code = core:sell(row.id) end
-            if not ok then UI.notify(Menu.message({ ok = false, code = code }, row.name)) end
+            local ok, code, text
+            if kind == "buy" then ok, code = core:buy(row.id) else ok, code, text = core:sell(row.id) end
+            if not ok then UI.notify(text or Menu.message({ ok = false, code = code }, row.name)) end
         end)
     end
     -- The Guide and what it leads to. Where it has a next step it stands at the top, else at the end, with the tools.
@@ -415,9 +445,9 @@ function Menu.build(core, UI, extra, actions)
     if actions.listings then
         local src = actions.listings
         local o = { UI = UI, tag = tag, lazy = Menu.lazy, money = Menu.money, balance = core.bank.balance, waypoint = actions.waypoint, route = actions.route,
-            log = actions.log, why = function(code, name) return Menu.message({ ok = false, code = code }, name) end }
+            log = actions.log, parts = parts and function(price) return parts:above(price) end, why = function(code, name) return Menu.message({ ok = false, code = code }, name) end }
         rows[#rows + 1] = tag(UI.submenu("Furnished homes", Menu.lazy(UI, "Furnished homes", function()
-            return require("vcl_guide_listings").rows(o, src)
+            return require("vcl_memory").spare("vcl_guide_listings").rows(o, src)
         end)), "listings", { key = "listings" })
         lead.listings = rows[#rows]
     end
@@ -440,7 +470,9 @@ function Menu.build(core, UI, extra, actions)
         local e, lease = core.index[id], rentals:status(id)
         local name = e and e.name or tostring(id)
         if not lease then return done(REPAIR.not_ready) end
-        local body = lease.tenant .. " leaves " .. name .. ".\nThe home is yours to use again."
+        local places = actions.letting and actions.letting.places
+        local body = lease.tenant .. " leaves " .. name .. ".\n" .. (places and places:of(id) and "The home and its parking place are yours to use again."
+            or "The home is yours to use again.")
         if lease.owed > 0 then
             body = body .. "\n" .. Menu.money(lease.owed) .. " of rent is waiting: it is paid if BuckMe takes it, lost otherwise."
         end
@@ -458,6 +490,15 @@ function Menu.build(core, UI, extra, actions)
     end
     local letting = actions.letting
     local ctx = letting and { UI = UI, tag = tag, lazy = Menu.lazy, done = done, gps = gps, end_lease = end_lease } or nil
+
+    -- The garages (vcl_garage), when there are any in this game.
+    local garage_ctx = actions.garages and { UI = UI, tag = tag, lazy = Menu.lazy, money = Menu.money, balance = core.bank.balance, waypoint = actions.waypoint,
+        done = stay, where = actions.garage_where, names = actions.garage_names, workshop = actions.workshop, clear = actions.clear, rentals = rentals } or nil
+    if garage_ctx then
+        rows[#rows + 1] = tag(UI.submenu("My Garages & Parking", Menu.lazy(UI, "My Garages & Parking", function()
+            return require("vcl_memory").spare("vcl_garage_pages").rows(garage_ctx, actions.garages)
+        end)), "letting", { key = "garages" })
+    end
 
     -- Inbox: what needs the owner's attention (incidents, payments to verify).
     local inbox = {}
@@ -509,7 +550,7 @@ function Menu.build(core, UI, extra, actions)
                 end)
             end)
             sub[#sub + 1] = UI.action("Set GPS", function()
-                UI.notify(gps(it.id, it.home) and ("GPS set to " .. it.home .. ".") or "GPS unavailable right now.")
+                UI.notify(gps(it.id, it.home) and ("GPS set to " .. it.home .. ".") or "The GPS does not answer right now. Try again in a moment.")
             end)
             sub[#sub + 1] = UI.action("Remind me later", function()
                 incidents:snooze(it.id)
@@ -567,6 +608,15 @@ function Menu.build(core, UI, extra, actions)
     -- nobody looked at were most of its garbage.
     local function home_rows(row, lease, amount)
         local sub = { tag(UI.info("Status", row.state), "hero"), tag(UI.info(row.owned and "Paid" or "Price", Menu.money(amount)), "hero") }
+        if garage_ctx then
+            local okP, facts, empty, open = pcall(function()
+                local Page = require("vcl_memory").spare("vcl_garage_pages")
+                return Page.facts(garage_ctx, actions.garages, row.id), row.owned and Page.empty_row(garage_ctx, actions.garages, row.id) or nil, row.owned and Page.open_row(garage_ctx, actions.garages, row.id) or nil
+            end)
+            if okP and facts then sub[#sub + 1] = UI.info(string.find(facts, "^Private") and "Garage" or "Parking", facts) end
+            if okP and open then sub[#sub + 1] = open end
+            if okP and empty then sub[#sub + 1] = empty end
+        end
         if row.district and row.district ~= "" then sub[#sub + 1] = tag(UI.info("District", row.district), "hero") end
         if row.description then sub[#sub + 1] = UI.info("About this home", row.description) end
         if (row.parking or 0) > 0 then sub[#sub + 1] = UI.info("Parking", row.parking .. (row.parking > 1 and " spaces" or " space")) end
@@ -578,6 +628,7 @@ function Menu.build(core, UI, extra, actions)
             sub[#sub + 1] = UI.info("Tenant", lease.tenant)
             sub[#sub + 1] = UI.info("Tenant for", Menu.playtime(lease.age))
             sub[#sub + 1] = UI.info("Rent", per(lease.rent))
+            sub[#sub + 1] = letting and letting:place_row(ctx, row.id) or nil
             sub[#sub + 1] = UI.info("Next rent in", lease.paused and "On hold: a repair is waiting"
                 or (math.max(1, math.ceil(lease.left / 60)) .. " min of play"))
             sub[#sub + 1] = UI.info("Rents received", lease.count .. ", " .. Menu.money(lease.earned))
@@ -597,6 +648,11 @@ function Menu.build(core, UI, extra, actions)
             sub[#sub + 1] = UI.info("Sell", "End the lease first")
         elseif row.owned then
             sub[#sub + 1] = UI.toggle("Locked", row.locked, function(on) core:set_locked(row.id, on) end)
+            -- The building works of a villa (vcl_villa_pages).
+            local okV, works = pcall(function()
+                return actions.villas and require("vcl_memory").spare("vcl_villa_pages").row({ UI = UI, tag = tag, lazy = Menu.lazy, money = Menu.money, balance = core.bank.balance, done = stay }, actions.villas, row.id)
+            end)
+            if okV and works then sub[#sub + 1] = works end
             local finish = actions.finish and actions.finish.get(row.id) or nil
             if finish then
                 -- The finished ones first (vcl_finishes), then the building-site panels, named by their letter.
@@ -614,7 +670,7 @@ function Menu.build(core, UI, extra, actions)
                     list[#list + 1] = UI.action(name .. (letter == finish and " (current)" or ""), function()
                         local n = actions.finish.set(row.id, letter)
                         done(n and ("Partitions of " .. row.name .. ": " .. name .. ". Go inside to see them.")
-                            or "This could not be changed right now.")
+                            or "This could not be changed right now. Try again in a moment.")
                     end)
                 end
                 sub[#sub + 1] = UI.submenu("Wall finish: " .. (names[finish] or string.upper(finish)), UI.menu("Wall finish", list))
@@ -624,26 +680,31 @@ function Menu.build(core, UI, extra, actions)
             end
             if lease then
                 sub[#sub + 1] = UI.info("Rental", "Looking for a tenant")
+                sub[#sub + 1] = letting and letting:place_row(ctx, row.id) or nil
                 sub[#sub + 1] = UI.action("Stop looking for a tenant", function()
                     local ok = rentals:stop(row.id)
                     done(ok and (row.name .. " is no longer for rent.") or "Not possible right now. Try again in a moment.")
                 end)
             elseif rentals and rentals:quote(row.id) then
-                sub[#sub + 1] = UI.action("Put up for rent: " .. per(rentals:quote(row.id)), function()
-                    UI.confirm("Put up for rent?", row.name .. "\n" .. per(rentals:quote(row.id))
+                -- with: true, with the parking place of the home ; false, without ; nil, there is none to speak of
+                local function offer(with, rent)
+                    UI.confirm("Put up for rent?", row.name .. (with and ", with its parking place" or "") .. "\n" .. per(rent)
                         .. (letting and ".\nOnce a tenant moves in, you come in when invited, or to repair and renovate."
                             or ".\nOnce a tenant moves in, you cannot enter, furnish or sell it until you end the lease."), function(yes)
                         if not yes then return end
-                        local ok, code = rentals:offer(row.id)
+                        local ok, code
+                        if with ~= nil then ok, code = letting.places:offer(row.id, with) else ok, code = rentals:offer(row.id) end
                         done(ok and (row.name .. " is up for rent. A tenant should turn up within a few minutes.")
                             or code == "no_bed" and "Nobody rents a home without a bed. Furnish it first."
-                            or "Not possible right now. Try again in a moment.")
+                            or with and code ~= "not_ready" and letting.places.say(code) or "Not possible right now. Try again in a moment.")
                     end)
-                end)
+                end
+                sub[#sub + 1] = letting and letting:offer_row(ctx, row.id, offer)
+                    or UI.action("Put up for rent: " .. per(rentals:quote(row.id)), function() offer(nil, rentals:quote(row.id)) end)
             end
             if letting then sub[#sub + 1] = letting:figures(ctx, row.id) end
             sub[#sub + 1] = tag(UI.action(row.offer, function() ask(row, "sell") end), "danger")
-        else
+        elseif not (parts and parts:page(parts_ctx, row, sub)) then
             sub[#sub + 1] = tag(UI.action(row.offer, function() ask(row, "buy") end), "primary")
         end
         return sub
@@ -748,7 +809,7 @@ function Menu.room_page(UI, o)
     local function figures()
         local price = o.price(size)
         local text = Menu.money(price)
-        if o.most and price > o.most then text = text .. ". BuckMe holds " .. Menu.money(o.most) .. " at most: you could not buy this home." end
+        if o.most and price > o.most then text = text .. ". BuckMe holds " .. Menu.money(o.most) .. " at most: " .. (price > 2000000 and "you pay for this home in parts." or "you could not buy this home.") end
         return string.format("%d m2", math.floor(size.w * size.d + 0.5)), text
     end
     local function refresh(menu)
@@ -782,4 +843,4 @@ function Menu.room_page(UI, o)
     return UI.menu(o.title, rows, { footer = "Left / Right: change a size, by " .. lim.step .. " m. The price follows the floor area." })
 end
 
-return Menu
+return require("vcl_memory").page("vcl_menu", Menu)

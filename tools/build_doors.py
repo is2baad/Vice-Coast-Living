@@ -41,12 +41,12 @@ local function cell(_, key)
 end
 
 -- models[n]: the name of a model, without mint_door_. spans[n]: from the hinge to the free edge, in centimetres.
-return {
+return require("vcl_memory").page("vcl_doors_data", {
     cell = %(cell)d,
     cells = setmetatable({}, { __index = cell }),
     models = setmetatable({}, { __index = function(_, n) return string.split(MODELS, " ")[n] end }),
     spans = SPANS,
-}
+})
 """.lstrip("\n")
 LEAF = re.compile(r"^mint_door_\d+[a-z]_\d?m\d*_\w+_\w+$")
 

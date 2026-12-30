@@ -171,4 +171,21 @@ function G.ray_plane(ox, oy, oz, dx, dy, dz, z, max)
     return ox + dx * t, oy + dy * t, z, t
 end
 
+-- The owned property whose zone holds this point (the nearest zone centre when several do), or nil.
+-- Height counts: of two stacked apartments, only the one the player stands in answers.
+function G.locate(ids, zones, owned, x, y, z)
+    local best, bd = nil, math.huge
+    for _, id in ipairs(ids) do
+        if owned(id) then
+            for _, zone in ipairs(zones(id) or {}) do
+                if G.inside(zone, x, y, z) then
+                    local d = G.distance(zone.x, zone.y, (zone.zmin + zone.zmax) / 2, x, y, z)
+                    if d < bd then best, bd = id, d end
+                end
+            end
+        end
+    end
+    return best
+end
+
 return G

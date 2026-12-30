@@ -21,6 +21,10 @@
 --            metres plus half the angle he looks away from it ; nil: nothing ; 0: something has the key for now
 -- o.entry    (optional) a vcl_entry: the way in and out through a door that opens, without the fade
 -- o.seated   (optional) () -> true while another part of VCL holds him (a seat, a bed): he is not held twice
+-- o.only()   (optional, vcl_parking) nil: as always ; false: no home may stand now ; an id: that one stands, whatever is near
+-- o.ways(row) (optional, vcl_parking) the key at the way out was taken for another way than the street: true
+-- o.lift     (optional, vcl_private_lift) the private lifts: place(id) -> where the one of this home is, or nil ; o.ways(row, true): he calls it
+-- A row whose home has pieces(frame) -> list, room is built from that list (a parking, a lift: vcl_parking), by the same rules.
 -- R.paint    (optional, set by vcl_paint on the runtime itself) function(id, home) -> { to, done } while the walls of a home
 --            are being painted by hand (vcl_shell, opts.paint), else nil
 --
@@ -35,6 +39,7 @@ local Finish = require("vcl_finishes")
 local Lighting = require("vcl_lighting")
 local Claims = require("vcl_claims")
 local Architect = require("vcl_architect")
+local Own = require("vcl_private_lift")
 
 local R = {}
 R.__index = R
@@ -127,8 +132,10 @@ function R.new(o)
     self.late = {}          -- pieces asked for whose room is gone: { model, x, y, z, lift, asked, till, lost }
     if o.late then
         local ok, list = pcall(o.late.get)
+        local gone = false
         for i, w in ipairs(ok and type(list) == "table" and list or {}) do
-            if i <= R.NOTED and type(w) == "table" and type(w.m) == "string" and type(w.x) == "number"
+            if type(w) == "table" and type(w.gone) == "number" then gone, self.claims.wait = true, Claims.AFTER
+            elseif i <= R.NOTED and type(w) == "table" and type(w.m) == "string" and type(w.x) == "number"
                 and type(w.y) == "number" and type(w.z) == "number" then
                 -- Asked for by the script before this one: never counted on (lost), only taken away if it comes.
                 self.late[#self.late + 1] = { model = w.m, x = w.x, y = w.y, z = w.z, lift = tonumber(w.l) or 0,
@@ -137,7 +144,7 @@ function R.new(o)
                 self.claims:ask(w, self, w.model, w.x, w.y, w.z)
             end
         end
-        if #self.late > 0 then pcall(o.late.set, {}) end
+        if gone or #self.late > 0 then pcall(o.late.set, {}) end
     end
     return self
 end
@@ -191,12 +198,25 @@ local function same(k, a, b, c, d, e, f, g, i, j, l, m, n, o, p)
     return k[1] == a and k[2] == b and k[3] == c and k[4] == d and k[5] == e and k[6] == f and k[7] == g and k[8] == i
         and k[9] == j and k[10] == l and k[11] == m and k[12] == n and k[13] == o and k[14] == p
 end
+function R:_own(id)
+    local L = self.o.lift
+    if not L then return nil end
+    local ok, p = pcall(L.place, L, id)
+    return ok and p or nil
+end
+-- Its doorway in the world ; nil: this home has none.
+function R:_lift_frame(id, h)
+    local p = self:_own(id)
+    return p and Own.frame(Remote.shell_frame(h), h.w, h.d, p) or nil
+end
 function R:_sig(id, h)
     local s, f, style = self.shells[id], h.finish or false, self.styles[id]
     local painted, floor, k = s ~= nil and s.painting or false, Remote.floor(h), self.sigs[id]
-    if not (k and same(k, h.x, h.y, floor, h.w, h.d, h.heading, style, painted, f and f.walls, f and f.floor, f and f.ceiling, f and f.windows, f and f.trim, f and f.light)) then
+    local own = self:_own(id)
+    if not (k and k.own == own and same(k, h.x, h.y, floor, h.w, h.d, h.heading, style, painted, f and f.walls, f and f.floor, f and f.ceiling, f and f.windows, f and f.trim, f and f.light)) then
         k = { h.x, h.y, floor, h.w, h.d, h.heading, style, painted, f and f.walls, f and f.floor, f and f.ceiling, f and f.windows, f and f.trim, f and f.light }
-        k.text = signature(h, style, painted)
+        k.own = own
+        k.text = signature(h, style, painted) .. (own and "|" .. Own.text(own) or "")
         self.sigs[id] = k
     end
     return k.text
@@ -392,8 +412,10 @@ function R:_remove(ob)
     if holder ~= nil and holder ~= self then return false end
     self.claims:free(ob.e, self)
     if not W.exists(ob.e) then return false end
+    local ok, x, y, z = false, nil, nil, nil
     if W.where then
-        local ok, x, y, z = pcall(W.where, ob.e)
+        ok, x, y, z = pcall(W.where, ob.e)
+        if not ok then x = nil end
         if ok and type(x) == "number" and type(y) == "number" and type(z) == "number"
             and dist(x, y, z, ob.it.x, ob.it.y, ob.it.z) > R.STRANGER then
             self:_say("stranger", "VCL|REMOTE|STRANGER|left alone|" .. ob.it.model)
@@ -401,6 +423,7 @@ function R:_remove(ob)
         end
     end
     W.delete(ob.e)
+    self.claims:leave(ob.e, ob.it.model, x or ob.it.x, y or ob.it.y, z or ob.it.z)
     return true
 end
 
@@ -444,6 +467,27 @@ function R:_things(id)
     if not self.o.things then return nil end
     local ok, list = pcall(self.o.things, id)
     return ok and type(list) == "table" and list or nil
+end
+
+-- For VCL Studio (vcl_home_full): how many more pieces this room has with this finish (nil: the one it has) than in the Studio, that knows
+-- neither the hall behind the door nor the lift ; without its lamps: they follow the furniture. nil: it does not stand.
+-- Costs as much as laying the room out.
+function R:bare(id, finish)
+    local s = self.shells[id]
+    local h
+    for _, row in ipairs(self.o.homes()) do if row.id == id then h = row.home end end
+    if not (s and h) or h.pieces or s.bad then return nil end
+    local list = Shell.plan(s.frame, h.w, h.d, { finish = finish or h.finish, walls = (self:_walls(id)), things = self:_things(id) })
+    local lamps = 0
+    for _, it in ipairs(list or {}) do if it.kind == "lamp" then lamps = lamps + 1 end end
+    return list and #list, lamps
+end
+function R:pieces(id)
+    local s = self.shells[id]
+    if not s then return nil end
+    local lamps = 0
+    for _, l in ipairs({ s.list, s.lost }) do for _, it in ipairs(l) do if it.kind == "lamp" then lamps = lamps + 1 end end end
+    return #s.list + #s.lost, lamps
 end
 
 -- The partitions of a home, and a value that changes with them.
@@ -550,6 +594,15 @@ function R:_seek(s, it, r)
     local e = at(it.z)
     if e then return e end
     local lift = it.lift or 0
+    -- A thing that hangs well above its own origin (a cabinet for a wall): the game measures to the thing, not to its origin, and
+    -- does not find it from there. Looked for where it hangs, then known by its origin. Seen in game on 29 Dec 2026.
+    if lift < -0.3 and W.where then
+        local h = W.find(it.model, it.x, it.y, it.z - lift, r + 0.5)
+        if not h then return nil end
+        local ok, x, y, z = pcall(W.where, h)
+        if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" and dist(x, y, z, it.x, it.y, it.z) <= r and free(h, it.z) then return h end
+        return nil
+    end
     if lift <= 0.02 then return nil end
     e = at(it.z + lift)
     if not e or not s or not W.where then return e end
@@ -654,6 +707,7 @@ function R:_sweep(dt)
         end
         local mine = e and self:_whose(e, i) or nil
         if mine and pcall(W.delete, e) then
+            self.claims:leave(e, w.model, w.x, w.y, w.z)
             self:_say("late", "VCL|REMOTE|LATE|taken away|" .. w.model)
             self:_forget(mine)
         elseif not wanted and self.clock > w.till then
@@ -696,6 +750,7 @@ end
 R.DRESS = { lamp = true, hall_lamp = true, leaf = true, tile = true, cladding = true, door = true, window = true, curtain = true, trim = true }
 -- On site the leaf is what shuts the house: without it anybody walks in.
 function R:_needed(s, it)
+    if it.must ~= nil then return it.must end           -- (a level of vcl_parking says it piece by piece)
     return not R.DRESS[it.kind] or (s.place ~= nil and it.kind == "leaf")
 end
 -- (one that cannot be missing leaves the list for s.lost, from which a repair takes it again)
@@ -919,12 +974,25 @@ function R:_build(row)
         s = nil
     end
     if not s and ((self.rest[id] or 0) > self.clock or not self.job and (self.calm[id] or 0) > self.clock) then return { done = false, resting = true } end
+    -- (o.wait, vcl_villa_homes: a villa is still being taken away. Too many objects at one time stop the game.)
+    if not s and self.o.wait and self.o.wait() then return { done = false, resting = true } end
+    -- (nor before what stood until now is gone)
+    if not s and not self.claims:clear(W) then
+        self.waits = self.waits or self.clock
+        return { done = false, resting = true }
+    elseif not s and self.waits then
+        self.log(string.format("VCL|REMOTE|WAITED|%s|%.1f s for what stood before", id, self.clock - self.waits))
+        self.waits = nil
+    end
     if not s then
         local frame = Remote.shell_frame(h)
         local walls, version = self:_walls(id)
         local job = self:_job_of(id, h)
-        local list, room = Shell.plan(frame, h.w, h.d, { finish = h.finish, walls = walls, things = self:_things(id), entry = style or nil,
-            outside = h.place and "travertine" or nil, paint = job })
+        local list, room
+        if h.pieces then list, room = h.pieces(frame) else list, room = Shell.plan(frame, h.w, h.d, { finish = h.finish, walls = walls, things = self:_things(id), entry = style or nil,
+            outside = h.place and "travertine" or nil, paint = job }) end
+        local lift = list and not h.pieces and self:_lift_frame(id, h)
+        if lift then list[#list + 1] = Own.piece(lift, W.valid) end
         s = { sig = sig, frame = frame, list = list or {}, room = room, i = 1, pending = {}, objs = {}, held = {}, missed = 0, dark = 0, lost = {}, groups = {}, notes = {}, refused = {}, walls = version, light = h.finish and h.finish.light or nil,
             place = h.place, done = false, t0 = self.clock, bad = list == nil and tostring(room) or nil,
             door = { x = h.x, y = h.y, z = h.z, heading = h.heading } }
@@ -1060,6 +1128,10 @@ end
 -- Which home stands: the one he is in, else the one at the nearest door he may use, else the last one until it is far.
 function R:_choose(rows, x, y, z)
     if self.inside then return self.inside end
+    if self.o.only then
+        local id = self.o.only()
+        if id ~= nil then return id or nil end
+    end
     -- Each home is built from its own distance: one in the street is seen from afar.
     local best, best_d, kept_d, kept_ok = nil, math.huge, nil, false
     for _, row in ipairs(rows) do
@@ -1082,7 +1154,11 @@ function R:_stand(id)
         self.log("VCL|REMOTE|STANDS|" .. tostring(id))
     end
     for other in pairs(self.shells) do
-        if other ~= id and other ~= self.inside then self:_wipe(other) end
+        if other ~= id and other ~= self.inside then
+            self:_wipe(other)
+            -- (the furniture of that one goes a moment later: only then is there something to wait for)
+            if id then self.rest[id] = math.max(self.rest[id] or 0, self.clock + R.REST) end
+        end
     end
 end
 
@@ -1140,7 +1216,7 @@ end
 
 -- What the player reads when his home did not open: what is missing, and whether trying again can help.
 function R:_excuse(id, text)
-    if text == "no longer allowed" then return "This home cannot be opened right now." end
+    if text == "no longer allowed" then return "This home cannot be opened right now. Try again in a moment." end
     local s, floor = self.shells[id], text == "no floor under the player"
     for _, it in ipairs(s and s.lost or {}) do if it.kind == "floor" then floor = true end end
     for _, it in ipairs(s and s.pending or {}) do if it.kind == "floor" then floor = true end end
@@ -1247,7 +1323,7 @@ function R:_door(j, dt, rows)
         j.phase, j.t = "down", 0
     end
     if not j.begun then
-        if j.kind == "in" then
+        if j.kind == "in" and not j.lobby then
             if not self:_await(j, dt, rows) then return end
         end
         local leaf, inner = self:_leaf(j.id)
@@ -1260,7 +1336,9 @@ function R:_door(j, dt, rows)
             return
         end
         local street, known
-        if j.kind == "in" then
+        if j.lobby then
+            street, known = j.lobby, true
+        elseif j.kind == "in" then
             local x, y, z, hd = T.where()
             street, known = E:street(j.id, h, x, y, z, hd)
             self.streets[j.id] = street
@@ -1359,6 +1437,7 @@ function R:_job(dt, rows)
         end
         do
             local x, y, z, hd = Shell.arrival(s.frame)
+            if j.lift then x, y, z, hd = Own.stand(j.lift) end
             T.hold(true)
             pcall(T.collide, x, y, z)
             T.move(x, y, z, hd)
@@ -1545,10 +1624,16 @@ function R:_exit(id, frame, x, y, z, h, dt, pressed)
         and math.abs(((h or 0) - was.h + math.pi) % (2 * math.pi) - math.pi) < 0.2 then
         was.time = was.time + dt
     else
-        was = { id = id, x = x, y = y, h = h or 0, time = 0 }
+        was = was or {}
+        was.id, was.x, was.y, was.h, was.time = id, x, y, h or 0, 0
         self.stood = was
     end
     if d > R.LEAVE_FAR or off > R.FACING or math.abs(up - Shell.STAND) > 1.2 then return false end
+    -- He faces his own lift on the wall of the front door: the nearer of the two has the key (seen in game, 29 Dec 2026).
+    if self.lift_of ~= nil then
+        local near, aside = Own.before(self.lift_of, x, y, z, h)
+        if near and near + 0.5 * aside < d + 0.5 * off then return false end
+    end
     if d > R.LEAVE then
         if was.time < R.STUCK then return false end
         if was.kept == nil then was.kept = self:_kept(Shell.axes(frame), a, t, up, p) end
@@ -1566,6 +1651,22 @@ function R:_exit(id, frame, x, y, z, h, dt, pressed)
     return other > 0 and d <= R.LEAVE and was.time >= R.STILL
 end
 
+-- Is the key for his own lift, where he stands? What is nearer keeps it, as at the front door.
+function R:_at_lift(row, x, y, z, h, pressed)
+    local f = self.lift_of            -- (found by the tick)
+    local d, off = nil, nil
+    if f then d, off = Own.before(f, x, y, z, h) end
+    if not d then return false end
+    self.at = { Own.button(f) }
+    if not self.o.other then return true end
+    if pressed or self.clock >= (self.others_at or 0) then
+        self.others_at = self.clock + R.OTHERS
+        local ok, cost = pcall(self.o.other, x, y, z, h)
+        self.others = ok and type(cost) == "number" and cost or nil
+    end
+    return not self.others or d + 0.5 * off <= self.others
+end
+
 -- Every tick ----------------------------------------------------------------------------------------------------
 
 -- Another save was loaded: he may stand in one of our homes without having come in.
@@ -1575,6 +1676,7 @@ end
 function R:tick(dt)
     dt = dt or 0
     self.clock = self.clock + dt
+    self.claims.wait = math.max(0, self.claims.wait - dt)
     local o = self.o
     local ok, x, y, z, facing = pcall(o.travel.where)
     if not ok or type(x) ~= "number" then
@@ -1697,7 +1799,7 @@ function R:tick(dt)
         local h = row.home
         local sh = self.shells[row.id]
         local other = sh ~= nil and sh.sig ~= self:_sig(row.id, h)          -- the room is being changed: he is still in the old one
-        local frame = other and sh.frame or Remote.shell_frame(h)
+        local frame = other and sh.frame or Remote.frame_read(h)
         local around = Remote.sky(h) and R.WIDE or R.AWAY
         -- Somewhere else altogether (seen in game: a save made inside is loaded, the room is made again, and the
         -- game's own loading then puts the player on a street): he is simply no longer inside. Nothing moves him.
@@ -1741,10 +1843,14 @@ function R:tick(dt)
             return
         end
         -- A room rebuilt under him (resized from the Studio, or pieces gone): he waits where he stands.
+        self.lift_of = o.ways and self:_lift_frame(row.id, row.home) or nil
         if self:_exit(row.id, frame, x, y, z, facing, dt, pressed) then
             self.at = { Shell.world(Shell.axes(frame), 0, 0, R.HANDLE) }
             if o.hint then o.hint("E   Leave " .. row.name) end
-            if pressed and self:_well() then self:_start("out", row) end
+            if pressed and self:_well() and not (o.ways and o.ways(row)) then self:_start("out", row) end
+        elseif o.ways and self:_at_lift(row, x, y, z, facing, pressed) then
+            if o.hint then o.hint("E   Call the lift") end
+            if pressed and self:_well() then o.ways(row, true) end
         elseif o.hint then
             o.hint(nil)
         end
@@ -1809,6 +1915,28 @@ function R:leave()
     return true
 end
 
+-- A lift (vcl_parking) brings him: into the home that stands whole, from wherever he is, behind the short fade. True when it starts.
+-- leaf (optional): the front door he stands at in the lobby of the building, as vcl_entry wants it: he goes in by the gesture.
+function R:bring(id, leaf)
+    local row = row_of(self.rows or {}, id)
+    if not row or not row.may or row.evict or self.job or self.inside or not self:_whole(id) then return false end
+    local E = self.o.entry
+    if not (leaf and E and row.home.finish and E:able()) then leaf = nil end
+    self.job = { kind = "in", id = id, row = row, phase = leaf and "door" or "down", lobby = leaf, t = 0,
+        lift = not leaf and self:_lift_frame(id, row.home) or nil,
+        door = { x = row.home.x, y = row.home.y, z = row.home.z, heading = row.home.heading } }
+    self.log("VCL|REMOTE|IN|" .. id .. "|" .. (leaf and "lobby" or "lift"))
+    return true
+end
+-- And takes him away: the one who calls has moved him already.
+function R:let(id)
+    if self.inside ~= id or self.job then return false end
+    self.inside, self.catch = nil, nil
+    self:_emit(id, false)
+    self.log("VCL|REMOTE|OUT|" .. id .. "|lift")
+    return true
+end
+
 -- The script stops: nobody is left in a room that is about to vanish, and no piece is left behind.
 function R:release()
     local T = self.o.travel
@@ -1827,13 +1955,15 @@ function R:release()
     self:_curtain(0)
     local ids = {}
     for id in pairs(self.shells) do ids[#ids + 1] = id end
-    for _, id in ipairs(ids) do self:_wipe(id) end
-    if self.o.late and #self.late > 0 then
+    local gone = 0
+    for _, id in ipairs(ids) do gone = gone + self:_wipe(id) end
+    if self.o.late and (#self.late > 0 or gone > Claims.FEW) then
         local list = {}
         for i = math.max(1, #self.late - R.NOTED + 1), #self.late do
             local w = self.late[i]
             list[#list + 1] = { m = w.model, x = w.x, y = w.y, z = w.z, l = w.lift }
         end
+        if gone > Claims.FEW then list[#list + 1] = { gone = gone } end
         pcall(self.o.late.set, list)
     end
 end

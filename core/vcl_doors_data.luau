@@ -1214,9 +1214,9 @@ local function cell(_, key)
 end
 
 -- models[n]: the name of a model, without mint_door_. spans[n]: from the hinge to the free edge, in centimetres.
-return {
+return require("vcl_memory").page("vcl_doors_data", {
     cell = 64,
     cells = setmetatable({}, { __index = cell }),
     models = setmetatable({}, { __index = function(_, n) return string.split(MODELS, " ")[n] end }),
     spans = SPANS,
-}
+})

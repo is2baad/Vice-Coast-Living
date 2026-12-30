@@ -21,6 +21,7 @@ Always open it the same way: the browser keeps two separate sets of projects for
 - **New apartment**: ready-made plans, furnished or not, or an empty room of any size from 3 x 3 m to 25 x 25 m.
 - **Auto Design**: give the size, the bedrooms, the bathrooms, the style and the budget; it proposes up to four furnished homes. It follows fixed rules on your computer: no online
   service, no artificial intelligence. The prices are estimates.
+- **New garage or parking** and **New villa** (from 0.2.0): ready-made plans to change, or an empty start. See [below](#garages-and-villas).
 - **Open a file**: a `.vcl` or `.json` project. It is only data, nothing in it is ever run.
 
 ## Work on it
@@ -41,10 +42,23 @@ only: [REAL-SHAPES.md](REAL-SHAPES.md).
 
 **Presentation** (Display) shows the home alone on the screen, with camera moves, for your screenshots and recordings.
 
+## Garages and villas
+
+From 0.2.0. A garage sent to the game was seen there. The rest was tested outside the game only.
+
+- **A garage or a parking**: ten ready-made plans. The parking space tool draws places, the list on the left has walls, pillars, stations, lamps and decoration.
+  Under **Equipment you buy in the game** are the wash corner, the engine hoist, the battery charger, the lockers and the creeper: place them here, send the plan, then buy them in the game. The rest of the decoration is free.
+- **A villa**: add a floor (bare, or a copy with its furniture) or remove one. Stairs open the floor above. Balconies, terraces, fences, gates, a garage for one to three cars, a garden, an ornamental pool.
+  Paint all the outside walls at once, fill a wall with windows, and use **Join what can be** to close small gaps. In 3D, parts move and turn with the mouse.
+- **A home with its parking level** is kept in the same `.vcl` file. A Studio older than 0.2.0 says that this file comes from a newer version.
+- **Send**: a garage goes to a parking you own, a villa to a villa or a plot you own, with the game closed. The game checks the plan again. If a plan that this page did not send already waits for that villa, the Studio asks before it replaces it. For a villa, you order the works there: [VILLAS.md](VILLAS.md#change-it-or-draw-your-own).
+
+More on garages: [GARAGES.md](GARAGES.md#draw-your-own).
+
 ## Before you send: Check
 
-It names overlaps, pieces outside, seats without room for the feet, doors that cannot turn and rooms nobody can reach, and gives the weight of the home. When the weight is said to be more than anything tried in the
-game, remove some pieces.
+It names overlaps, pieces outside, seats without room for the feet, doors that cannot turn and rooms nobody can reach, and gives the weight of the home. In a villa, a floor nobody can walk to is refused, as in the game. The lines that show something work with the keyboard: `Tab`, then `Enter` or the space bar. When the weight is said to be more than anything tried in the
+game, remove some pieces. From 0.2.0, it also says how many pieces the home can show: 266 objects at most, walls and doors counted.
 
 ## To the game and back
 

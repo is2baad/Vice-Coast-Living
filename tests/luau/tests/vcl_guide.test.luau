@@ -190,7 +190,7 @@ T.test("the pages: the quick actions lead to the rows of the menu itself", funct
     T.equal(entered, 1)
     T.truthy(labels(walk(root, { "guide", "guide:buy" }))["Capri Villa - For sale"] ~= nil)
     T.truthy(labels(walk(root, { "guide", "guide:create" }))["Homes at doors"] ~= nil)
-    T.equal(#walk(root, { "guide", "guide:how" }).rows, 10)
+    T.equal(#walk(root, { "guide", "guide:how" }).rows, 12)
     g["Tell me the next step"].fn(false)
     root = Menu.build(core(true), ui, extra, { guide = w.g })
     T.equal(root.rows[#root.rows].label, "Guide")           -- off: at the end, quiet

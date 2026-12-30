@@ -345,7 +345,7 @@ function S.floor(x, y, heading, w, d)
     return min(S.HIGHEST, max(S.LOWEST, ceil(top + S.ABOVE)))
 end
 
-return S
+return require("vcl_memory").page("vcl_skyline", S)
 '''
 
 
@@ -408,7 +408,7 @@ def main():
     for name, n in count.items():
         print("%10d %s" % (n, name))
     print("%d tiles cut in cells | highest top %.1f | %d bytes | %.0f s" % (len(detail), max(GRID), len(text), time.time() - start))
-    sites = open(os.path.join(HERE, "core", "vcl_sites.luau"), encoding="utf-8").read()
+    sites = open(os.path.join(HERE, "core", "vcl_sites_data.luau"), encoding="utf-8").read()
     digit = {c: k for k, c in enumerate(chr(c) for c in range(35, 127) if chr(c) not in "\\]|")}
     number = lambda text: (sum(digit[c] * 89 ** (3 - k) for k, c in enumerate(text)) - 31000000) / 1000    # as tools/build_sites.py writes them
     lines = [line.split("|") for line in sites.split("\n") if line.count("|") == 8 and line[0] != "-"]

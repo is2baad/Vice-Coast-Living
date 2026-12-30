@@ -8,8 +8,8 @@
 #   Install-VCL.ps1 -Target "D:\Games\MyGame" -Uninstall   remove the files of VCL, after a question
 #       -Saves "<folder of your saves>"   with -Uninstall: the folder of your story saves, copied first      -Yes   ask nothing
 #
-# It writes VCL's own files only: vcl.luau, lib\vcl_*.luau and vcl_assets\*. It never changes VISE, the game, your saves, what VCL
-# keeps (scripts\.data\vcl.json) or another mod. Before it removes VCL, it copies vcl.json in the game folder, and the folder of story saves you give it. It downloads nothing, asks for no administrator rights, and keeps a copy of
+# It writes VCL's own files only: vcl.luau, vcl_garage_shelf_*.luau, lib\vcl_*.luau and vcl_assets\*. It never changes VISE, the game, your saves, what VCL
+# keeps (scripts\.data\vcl.json, vcl_garage_shelf_*.json) or another mod. Before it removes VCL, it copies those files in the game folder, and the folder of story saves you give it. It downloads nothing, asks for no administrator rights, and keeps a copy of
 # what it replaces. Stopped half way, it leaves VCL switched off, never half new: run it again.
 param([string]$Target = '', [switch]$Uninstall, [switch]$Check, [switch]$Restore, [string]$From = '', [string]$Saves = '', [switch]$Yes)
 $ErrorActionPreference = 'Stop'
@@ -45,6 +45,12 @@ function Copy-Before($s) {
             Copy-Checked $data "$to\vcl.json" (Get-Hash $data)
             $told += '  vcl.json: the settings of VCL and the homes made at doors'
             $how += "- vcl.json: the uninstaller left the real one in place. If it is gone or damaged, copy this one to`r`n    $data"
+        }
+        $looks = @(Find-Kept $Target | Where-Object { $_ -ne $data })
+        foreach ($f in $looks) { Copy-Checked $f "$to\$(Split-Path $f -Leaf)" (Get-Hash $f) }
+        if ($looks.Count) {
+            $told += '  vcl_garage_shelf_*.json: the looks of the cars in your garages'
+            $how += "- vcl_garage_shelf_*.json: the same. If one of the real ones is gone or damaged, copy it to`r`n    $scripts\.data"
         }
         if ($s) {
             foreach ($f in $s.files) { Copy-Checked "$($s.path)\$f" "$to\saves\$f" (Get-Hash "$($s.path)\$f") }
@@ -164,7 +170,7 @@ if ($Uninstall) {
         if ($left -contains 'vcl.luau') { Write-Host 'VISE will still start scripts\vcl.luau, and it cannot work alone: move it elsewhere if you want to keep it.' }
     } else { Remove-Ours $recordPath }
     Write-Host ''
-    Write-Host 'VCL is removed. Your saves and scripts\.data\vcl.json were not changed.'
+    Write-Host 'VCL is removed. Your saves and what VCL keeps in scripts\.data were not changed.'
     if ($safe.folder) {
         Write-Host 'To put everything back later: install VCL again, close the game and its launcher, then follow'
         Write-Host "  $($safe.folder)\HOW-TO-PUT-BACK.txt"
@@ -236,8 +242,7 @@ if ($write.Count -or $drop.Count -or $half) {
         try {
             foreach ($n in $now.Keys) { Copy-Checked "$scripts\$n" "$Target\$backup.part\$n" $now[$n] }
             $list = [ordered]@{}; foreach ($n in $now.Keys | Sort-Object) { $list[$n] = $now[$n] }
-            $data = "$scripts\.data\vcl.json"
-            if (Test-Path -LiteralPath $data -PathType Leaf) { [IO.File]::Copy($data, "$Target\$backup.part\vcl.json", $true) }        # a copy to be safe; the installer never puts it back
+            foreach ($data in Find-Kept $Target) { [IO.File]::Copy($data, "$Target\$backup.part\$(Split-Path $data -Leaf)", $true) }        # copies to be safe; the installer never puts them back
             Write-Json "$Target\$backup.part\vcl-backup.json" ([ordered]@{ name = 'Vice Coast Living'; version = $(if ($old) { [string]$old.version } else { 'unknown' }); files = $list })
             [IO.Directory]::Move("$Target\$backup.part", "$Target\$backup")
         } catch { Stop-Here ("The copy of the version that is there could not be made: " + $_.Exception.GetBaseException().Message + "`nNothing was changed.") }

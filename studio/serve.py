@@ -26,6 +26,10 @@ folder, and a few calls that link the Studio to the game's exchange file (tools/
                      did with the last ones) }
 POST /api/remote     { "target": "remote.N" or "<building id>@<door>", "size": "<w cm>x<d cm>", or null to take the
                      order back }: same guards. The game reads it when a save is loaded.
+GET  /api/parking    the parkings and garages the game told: { "mode", "parkings", "plans" (as they are now), "waiting", "status" }
+POST /api/parking    { "target": "pk_<building>" or "garage.<n>", "plan": "<text of the plan>", or null to take it back }: same guards
+GET  /api/villa      the villas the game told, as /api/parking ; "mode" is null when this game does not know villas
+POST /api/villa      { "target": "villa.<id>", "plan": "<text of the plan>", or null to take it back, "over": a plan that waits and may be replaced }: same guards
 GET  /api/backups    the kept projects, newest first; with ?id=<backup id>, that project itself
   POST /api/restore    { "id": backup id }: puts a kept project back in the game's inbox (same guards)
   GET  /api/buildings  { "layouts": { building id: layout text }, "status": { building id: what the game said
@@ -248,6 +252,49 @@ def remote_send(target, size, project=None):
     return 200, dict(info, ok=True)
 
 
+def parking_state():
+    try:
+        return 200, dict(bridge.get_parkings(STORAGE), ok=True, running=bool(running()))
+    except (SystemExit, ValueError, OSError) as e:
+        return 200, {"ok": False, "error": plain_error(e)}
+
+
+def parking_send(target, plan):
+    """Leaves (or, with None, takes back) the plan of a parking or of a garage. The refusals are those of bridge.set_parking_plan."""
+    busy = running()
+    if busy:
+        return 409, {"ok": False, "code": "unknown" if busy == "unknown" else "running"}
+    try:
+        code, info = bridge.set_parking_plan(STORAGE, target, plan)
+    except (SystemExit, ValueError, OSError) as e:
+        return 500, {"ok": False, "code": "write_failed", "error": plain_error(e)}
+    if code:
+        return 400, {"ok": False, "code": code}
+    return 200, dict(info, ok=True)
+
+
+def villa_state():
+    try:
+        return 200, dict(bridge.get_villas(STORAGE), ok=True, running=bool(running()))
+    except (SystemExit, ValueError, OSError) as e:
+        return 200, {"ok": False, "error": plain_error(e)}
+
+
+def villa_send(target, plan, over=None):
+    """Leaves (or, with None, takes back) the plan of a villa. The refusals are those of bridge.set_villa_plan. Another plan that waits is
+    not replaced unless it is the one given as `over`: "waits", with that plan."""
+    busy = running()
+    if busy:
+        return 409, {"ok": False, "code": "unknown" if busy == "unknown" else "running"}
+    try:
+        code, info = bridge.set_villa_plan(STORAGE, target, plan, over)
+    except (SystemExit, ValueError, OSError) as e:
+        return 500, {"ok": False, "code": "write_failed", "error": plain_error(e)}
+    if code:
+        return (409 if code == "waits" else 400), dict(info, ok=False, code=code)
+    return 200, dict(info, ok=True)
+
+
 def backup_list():
     try:
         return 200, {"ok": True, "backups": [{k: v for k, v in b.items() if k != "project"} for b in bridge.list_backups(backups_dir())]}
@@ -314,11 +361,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not self.ours():
             return self.send_error(403)
         path, _, query = self.path.partition("?")
-        if path in ("/api/game", "/api/backups", "/api/buildings", "/api/remote"):
+        if path in ("/api/game", "/api/backups", "/api/buildings", "/api/remote", "/api/parking", "/api/villa"):
             if path == "/api/game":
                 return self.answer(200, game_state())
             if path == "/api/remote":
                 return self.answer(*remote_state())
+            if path == "/api/parking":
+                return self.answer(*parking_state())
+            if path == "/api/villa":
+                return self.answer(*villa_state())
             if path == "/api/buildings":
                 return self.answer(*buildings_state())
             bid = urllib.parse.parse_qs(query).get("id", [""])[0]
@@ -361,7 +412,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             n = -1
         # What was sent is read before any answer: refused unread, Windows cuts the connection and the refusal is never seen.
         sent = self.rfile.read(n) if 0 < n <= MAX_BODY else b""
-        if self.path not in ("/api/game", "/api/restore", "/api/buildings", "/api/remote"):
+        if self.path not in ("/api/game", "/api/restore", "/api/buildings", "/api/remote", "/api/parking", "/api/villa"):
             return self.send_error(405)
         port = self.server.server_address[1]
         origin = self.headers.get("Origin", "")
@@ -393,6 +444,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not isinstance(p, dict):
                 return 400, {"ok": False, "code": "refused"}
             return remote_send(p.get("target"), p.get("size"), p.get("project"))
+        if self.path == "/api/parking":
+            if not isinstance(p, dict) or "plan" not in p:
+                return 400, {"ok": False, "code": "refused"}
+            return parking_send(p.get("target"), p["plan"])
+        if self.path == "/api/villa":
+            if not isinstance(p, dict) or "plan" not in p:
+                return 400, {"ok": False, "code": "refused"}
+            return villa_send(p.get("target"), p["plan"], p.get("over"))
         if isinstance(p, dict) and "format" not in p and "project" in p:
             return game_send(p["project"], p.get("base"), p.get("force"))
         return game_send(p)
@@ -513,6 +572,125 @@ def place_check():
             STORAGE = kept
         assert said_place('"%s"' % os.path.join(d, "vcl.json")) == (os.path.join(d, "vcl.json"), "")
         assert said_place(os.path.join(d, "save.json"))[0] == "" and said_place(os.path.join(d, "none", "vcl.json"))[0] == ""
+
+
+def parking_check(call, good):
+    """The parkings on the scratch file: what the game told is read, damaged rows are left out, a plan is left only for one the
+    player owns, never while the game runs, it can be taken back, and nothing else in the file moves."""
+    global running
+
+    def stored():
+        with open(STORAGE, encoding="utf-8") as f:
+            return bridge.opened(json.load(f))
+
+    def write(data):
+        with open(STORAGE, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    plan, other = "VP1|a|A|private|1|500,840,315|compact||||-||||;;||1", "VP1|b|B|private|1|600,840,315|compact||||-||||;;||2"
+    send = lambda target, text, headers=good: call("POST /api/parking", {"target": target, "plan": text}, headers)
+    status, state = call("GET /api/parking")
+    assert status == 200 and state["ok"] and state["mode"] is None and state["parkings"] == {} and state["waiting"] == {}, state
+    assert send("garage.1", plan)[1]["code"] == "no_report"
+    before = stored()
+    data = dict(before)
+    data[bridge.PARKINGS_KEY] = {"mode": "real", "parkings": {"pk_borough": "1|8|residential|The Borough", "garage.1": "1|2|private|Garage 1", "garage.2": "0|1|private|Garage 2",
+                                                              "garage.0": "1|2|private|x", "pk_Bad Id": "1|2|private|x", "garage.3": "1|2|private|a|b", "garage.4": 7}, "plans": {"garage.1": other, "garage.2": "no", "garage.9": plan}}
+    data[bridge.PARKING_STATUS_KEY] = {"garage.1": "applied|2", "pk_borough": "refused|fewer|3", "garage.2": "flying|x", "Bad": "applied|1"}
+    write(data)
+    state = call("GET /api/parking")[1]
+    assert sorted(state["parkings"]) == ["garage.1", "garage.2", "pk_borough"], state
+    assert state["parkings"]["pk_borough"] == {"owned": True, "places": 8, "kind": "residential", "name": "The Borough"}, state
+    assert state["plans"] == {"garage.1": other} and state["status"] == {"garage.1": "applied|2", "pk_borough": "refused|fewer|3"}, state
+    for target, text, code in (("garage.0", plan, "bad_target"), (3, plan, "bad_target"), ("pk_", plan, "bad_target"), ("garage.1", "hello", "bad_plan"), ("garage.1", 5, "bad_plan"), ("garage.1", "VP1|" + "x" * 5000, "bad_plan"),
+                               ("garage.1", "VP1|a\nb", "bad_plan"), ("garage.7", plan, "unknown_parking"), ("garage.2", plan, "not_owned")):
+        status, res = send(target, text)
+        assert status == 400 and res["code"] == code, (target, code, res)
+    assert call("POST /api/parking", {"target": "garage.1"}, good)[1]["code"] == "refused"          # no plan said: not a way to take one back
+    assert send("garage.1", plan, dict(good, Origin="http://example.com"))[0] == 403
+    running = lambda: True
+    status, res = send("garage.1", plan)
+    assert status == 409 and res["code"] == "running", res
+    running = lambda: False
+    assert stored() == data, "a refused plan was written"
+    assert send("garage.1", other)[1]["changed"] is True and send("garage.1", plan)[1]["changed"] is True and send("garage.1", plan)[1]["changed"] is False
+    assert send("pk_borough", other)[0] == 200
+    after = stored()
+    assert after.pop(bridge.PARKING_PLANS_KEY) == {"mode": "real", "plans": {"garage.1": plan, "pk_borough": other}} and after == data, after
+    assert call("GET /api/parking")[1]["waiting"] == {"garage.1": plan, "pk_borough": other}
+    assert send("garage.1", None)[1]["changed"] is True and send("pk_borough", None)[1]["changed"] is True and stored() == data
+    # plans left for the other game (trial) are neither shown nor kept
+    data[bridge.PARKING_PLANS_KEY] = {"mode": "trial", "plans": {"garage.1": other}}
+    write(data)
+    assert call("GET /api/parking")[1]["waiting"] == {}
+    assert send("pk_borough", plan)[0] == 200 and stored()[bridge.PARKING_PLANS_KEY] == {"mode": "real", "plans": {"pk_borough": plan}}
+    # trial mode on: the trial game's own copy, the real one does not move
+    data = stored()
+    data[bridge.TRIAL_KEY] = {"on": True}
+    data[bridge.PARKINGS_KEY + "_trial"] = {"mode": "trial", "parkings": {"garage.1": "1|2|private|Trial"}}
+    write(data)
+    assert send("garage.1", plan)[0] == 200
+    after = stored()
+    assert after.pop(bridge.PARKING_PLANS_KEY + "_trial") == {"mode": "trial", "plans": {"garage.1": plan}} and after == data, after
+    write(before)
+
+
+def villa_check(call, good):
+    """The villas on the scratch file: a game that never told of villas gets nothing; else as for the parkings."""
+    global running
+
+    def stored():
+        with open(STORAGE, encoding="utf-8") as f:
+            return bridge.opened(json.load(f))
+
+    def write(data):
+        with open(STORAGE, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    plan, other = "VV1|coastal|Mine|=|=|=|=|=|=|=|=|=|=|=|1", "VV1|suburban|Other|=|=|=|=|=|=|=|=|=|=|=|2"
+    send = lambda target, text, headers=good: call("POST /api/villa", {"target": target, "plan": text}, headers)
+    before = stored()
+    status, state = call("GET /api/villa")
+    assert status == 200 and state["ok"] and state["mode"] is None and state["villas"] == {} and state["waiting"] == {}, state
+    assert send("villa.1", plan)[1]["code"] == "no_report" and stored() == before
+    data = dict(before)
+    data[bridge.VILLAS_KEY] = {"mode": "real", "villas": {"villa.1": "1|2|26x36|Seaside", "villa.hills": "0|3|28x38|Hills", "villa.X": "1|2|26x36|x", "villa.3": "1|2|26|x", "garage.1": "1|2|26x36|x", "villa.4": 7}, "plans": {"villa.1": other, "villa.hills": "no"}}
+    data[bridge.VILLA_STATUS_KEY] = {"villa.1": "refused|plan", "villa.hills": "flying"}
+    write(data)
+    state = call("GET /api/villa")[1]
+    # Several plans kept in the game: the one that is built is told by its number, the text is where they are kept.
+    kept = dict(data)
+    kept[bridge.VILLAS_KEY] = dict(data[bridge.VILLAS_KEY], plans={"villa.1": "@2", "villa.hills": "@7"}, worth={"villa.1": 2500000, "villa.hills": "x"})
+    kept[bridge.VILLA_KEPT_KEY] = {"villa.1": [plan, "+" + other, "no"], "villa.hills": plan, "garage.1": [plan]}
+    kept[bridge.VILLA_STATUS_KEY] = {"villa.1": "refused|plan|" + "A long sentence that says why. " * 6}
+    write(kept)
+    many = call("GET /api/villa")[1]
+    assert many["plans"] == {"villa.1": other} and many["designs"] == {"villa.1": [plan, other], "villa.hills": [plan]} and many["worth"] == {"villa.1": 2500000}, many
+    assert many["status"] == {"villa.1": kept[bridge.VILLA_STATUS_KEY]["villa.1"]}, many["status"]
+    write(data)
+    assert state["villas"] == {"villa.1": {"owned": True, "levels": 2, "w": 26, "d": 36, "name": "Seaside"}, "villa.hills": {"owned": False, "levels": 3, "w": 28, "d": 38, "name": "Hills"}}, state
+    assert state["plans"] == {"villa.1": other} and state["status"] == {"villa.1": "refused|plan"}, state
+    for target, text, code in (("garage.1", plan, "bad_target"), (3, plan, "bad_target"), ("villa.", plan, "bad_target"), ("villa.1", "VP1|x", "bad_plan"), ("villa.1", 5, "bad_plan"), ("villa.1", "VV1|" + "x" * 5000, "bad_plan"),
+                               ("villa.7", plan, "unknown_villa"), ("villa.hills", plan, "not_owned")):
+        status, res = send(target, text)
+        assert status == 400 and res["code"] == code, (target, code, res)
+    assert call("POST /api/villa", {"target": "villa.1"}, good)[1]["code"] == "refused"
+    assert send("villa.1", plan, dict(good, Origin="http://example.com"))[0] == 403
+    running = lambda: True
+    assert send("villa.1", plan)[1]["code"] == "running"
+    running = lambda: False
+    assert stored() == data, "a refused plan was written"
+    assert send("villa.1", plan)[1]["changed"] is True and send("villa.1", plan)[1]["changed"] is False
+    after = stored()
+    assert after.pop(bridge.VILLA_PLANS_KEY) == {"mode": "real", "plans": {"villa.1": plan}} and after == data, after
+    assert call("GET /api/villa")[1]["waiting"] == {"villa.1": plan}
+    # Another page sends: what waits is only replaced when that page names it.
+    status, res = send("villa.1", other)
+    assert status == 409 and res["code"] == "waits" and res["waiting"] == plan and stored()[bridge.VILLA_PLANS_KEY]["plans"] == {"villa.1": plan}, res
+    assert call("POST /api/villa", {"target": "villa.1", "plan": other, "over": other + "9"}, good)[1]["code"] == "waits"
+    assert call("POST /api/villa", {"target": "villa.1", "plan": other, "over": plan}, good)[1]["changed"] is True
+    assert send("villa.1", None)[1]["changed"] is True and stored() == data
+    write(before)
 
 
 def remote_check(call, good):
@@ -672,6 +850,8 @@ def link_check(port):
             status, sites = call("GET /api/buildings")
             assert status == 200 and sites["ok"] and sites["methods"] == {"tower_a": "remote|2", "tower_b": "unsupported|0"}, sites
             remote_check(call, good)
+            parking_check(call, good)
+            villa_check(call, good)
             assert call("POST", project, {"Content-Type": "application/json", "X-VCL-Studio": "1"})[0] == 403        # no origin
             assert call("POST", project, dict(good, Origin="http://example.com"))[0] == 403                          # another site
             assert call("POST", project, {"Content-Type": "application/json", "Origin": base})[0] == 403             # no header

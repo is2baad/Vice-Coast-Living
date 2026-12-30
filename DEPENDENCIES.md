@@ -3,7 +3,7 @@
 | Component | Version | Licence | Included here | Needed for |
 |---|---|---|---|---|
 | Grand Theft Auto VI | build 1.0.2.1 | Proprietary, Rockstar Games | **No** | The mod |
-| [VISE](https://github.com/letilav0/VISE) | 0.9.7 or later: see [docs/VISE-COMPATIBILITY.md](docs/VISE-COMPATIBILITY.md) | MIT | **No** | The mod |
+| [VISE](https://github.com/letilav0/VISE) | 0.9.7 or later, 1.0 or later for the garages of VCL 0.2.0: see [docs/VISE-COMPATIBILITY.md](docs/VISE-COMPATIBILITY.md) | MIT | **No** | The mod |
 | [three.js](https://github.com/mrdoob/three.js) | r160 | MIT | Yes, unchanged | The 3D view of the Studio |
 | A desktop browser with WebGL | recent | - | No | The Studio |
 | [Python](https://www.python.org) | 3.8+ | PSF | No | The Studio's link with the game, tools, tests |

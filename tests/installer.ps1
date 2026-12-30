@@ -4,7 +4,7 @@
 param([string]$Root = (Split-Path -Parent $PSScriptRoot), [int]$Part = 0)
 $ErrorActionPreference = 'Stop'
 if (-not $Part) {                                        # every part at the same time, each with its own folders
-    $jobs = 1..9 | ForEach-Object {
+    $jobs = 1..10 | ForEach-Object {
         $i = New-Object Diagnostics.ProcessStartInfo 'powershell', "-NoProfile -ExecutionPolicy Bypass -File ""$PSCommandPath"" -Root ""$($Root.TrimEnd('\'))"" -Part $_"
         $i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true; $i.CreateNoWindow = $true
         $p = [Diagnostics.Process]::Start($i); @{ p = $p; out = $p.StandardOutput.ReadToEndAsync(); err = $p.StandardError.ReadToEndAsync() }
@@ -28,7 +28,7 @@ function Check([string]$what, [bool]$ok) { $script:n++; if (-not $ok) { $script:
 function Run { $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $script @args; $script:code = $LASTEXITCODE; return ($out -join "`n") }
 function Health { $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pack 'install\Check-VCL.ps1') @args; $script:code = $LASTEXITCODE; return ($out -join "`n") }
 function Tree([string]$of = $game, [string]$but = '^$') { @(Get-ChildItem -LiteralPath $of -Recurse -File -Force | Where-Object { $_.FullName.Substring($of.Length + 1) -notmatch $but } | ForEach-Object { $_.FullName.Substring($of.Length + 1) + ':' + (Get-FileHash -LiteralPath $_.FullName).Hash } | Sort-Object) -join "`n" }
-$others = '^(vcl-|scripts\\vcl\.luau|scripts\\lib\\vcl_|scripts\\vcl_assets\\)'        # everything that is not the installer's business
+$others = '^(vcl-|scripts\\vcl(_garage_shelf_\d)?\.luau|scripts\\lib\\vcl_|scripts\\vcl_assets\\)'        # everything that is not the installer's business
 function New-Game([string]$name, [string]$vise = '0.9.7') {
     $g = Join-Path $work $name
     [void][IO.Directory]::CreateDirectory("$g\scripts\lib"); [void][IO.Directory]::CreateDirectory("$g\scripts\.data")
@@ -70,6 +70,7 @@ try {
     $src = @(Get-ChildItem -LiteralPath (Join-Path $Root 'core') -Filter 'vcl*.luau' -File -ErrorAction SilentlyContinue)
     if ($src.Count) { Check 'every module is there' (@(Get-ChildItem -LiteralPath "$game\scripts\lib" -Filter 'vcl_*.luau').Count -eq $src.Count - 1) }
     Check 'the Studio knows where the exchange file is' ((Get-Content -LiteralPath "$pack\studio\storage-path.txt" -Encoding UTF8) -eq "$game\scripts\.data\vcl.json")
+    Check 'the shelves of the garages are beside vcl.luau' (@(Get-ChildItem -LiteralPath "$game\scripts" -Filter 'vcl_garage_shelf_*.luau' -File).Count -eq 6)
     Check 'the sounds are there' (Test-Path -LiteralPath "$game\scripts\vcl_assets\door-close.wav")
     $copies = @(Get-ChildItem -LiteralPath $game -Directory -Filter 'vcl-backup-*')
     Check 'the file it replaced is kept' ($copies.Count -eq 1 -and (Get-Content -LiteralPath (Join-Path $copies[0].FullName 'vcl.luau')) -eq 'an old one')
@@ -120,7 +121,8 @@ try {
     }
     if ($Part -eq 3) {
     # ---- the version of VISE ----
-    foreach ($case in @('', 'could not be read', 0), @('1.0.0', 'was not tried in the game with VISE 1.0.0', 0), @('1.3', 'was not tried in the game', 0), @('1.2', 'VCL 0.1.3 is installed', 0), @('1.2.0', 'VCL 0.1.3 is installed', 0), @('1.1.0', 'VCL 0.1.3 is installed', 0), @('0.10.0-beta.2', 'was not tried in the game', 0), @('0.9.6', 'too old', 1), @('soon', 'could not be read', 0)) {
+    $now = [regex]::Escape(([IO.File]::ReadAllText((Join-Path $Root 'VERSION'))).Trim())
+    foreach ($case in @('', 'could not be read', 0), @('1.0.0', 'was not tried in the game with VISE 1.0.0', 0), @('1.3', 'was not tried in the game', 0), @('1.2', "VCL $now is installed", 0), @('1.2.0', "VCL $now is installed", 0), @('1.1.0', "VCL $now is installed", 0), @('0.10.0-beta.2', 'was not tried in the game', 0), @('0.9.6', 'too old', 1), @('soon', 'could not be read', 0)) {
         $v = New-Game ("vise [$($case[0])]") $case[0]
         $out = Run -Target $v
         Check "VISE '$($case[0])': $($case[1])" ($code -eq $case[2] -and $out -match $case[1] -and (Test-Path -LiteralPath "$v\scripts\vcl.luau") -eq ($case[2] -eq 0))
@@ -184,9 +186,9 @@ try {
     [void][IO.Directory]::CreateDirectory("$g\scripts\vcl_assets")
     foreach ($f in Get-ChildItem -LiteralPath $oldLib -Filter 'vcl_*.luau' -File) { [IO.File]::Copy($f.FullName, "$g\scripts\lib\$($f.Name)", $true) }
     [IO.File]::WriteAllText("$g\scripts\vcl.luau", '-- in the making'); [IO.File]::WriteAllText("$g\scripts\lib\vcl_builder.luau", 'return true'); [IO.File]::WriteAllText("$g\scripts\room.luau", '-- another script of the author')
-    [IO.File]::WriteAllText("$g\scripts\vcl_assets\own.png", 'x'); $kept = Tree $g '^(vcl-|scripts\\vcl\.luau|scripts\\lib\\vcl_(?!builder|gone)|scripts\\vcl_assets\\(?!own))'
+    [IO.File]::WriteAllText("$g\scripts\vcl_assets\own.png", 'x'); $kept = Tree $g '^(vcl-|scripts\\vcl(_garage_shelf_\d)?\.luau|scripts\\lib\\vcl_(?!builder|gone)|scripts\\vcl_assets\\(?!own))'
     $out = Run -Target $g
-    Check 'over files that no installer noted: installed, the others named' ($code -eq 0 -and $out -match 'vcl_builder\.luau' -and (Tree $g '^(vcl-|scripts\\vcl\.luau|scripts\\lib\\vcl_(?!builder|gone)|scripts\\vcl_assets\\(?!own))') -eq $kept)
+    Check 'over files that no installer noted: installed, the others named' ($code -eq 0 -and $out -match 'vcl_builder\.luau' -and (Tree $g '^(vcl-|scripts\\vcl(_garage_shelf_\d)?\.luau|scripts\\lib\\vcl_(?!builder|gone)|scripts\\vcl_assets\\(?!own))') -eq $kept)
     $out = Run -Target $g -Restore
     Check 'and back' ($code -eq 0 -and [IO.File]::ReadAllText("$g\scripts\vcl.luau") -eq '-- in the making')
 
@@ -327,6 +329,36 @@ try {
         Check 'what VCL keeps, the other mods and VISE: the same' ((Tree $g $others) -eq $kept)
     }
 
+    # ---- the looks of the cars (scripts\.data\vcl_garage_shelf_N.json) ----
+    if ($Part -eq 10) {
+    $script = "$newPack\install\Install-VCL.ps1"; $g = New-Game 'garage'; $d = "$g\scripts\.data"
+    function Garage { $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pack 'install\Garage-VCL.ps1') @args; $script:code = $LASTEXITCODE; return ($out -join "`n") }
+    # Real names, as lib\vcl_garage_vault.luau makes them (vcl_garage_vault.test.luau has the same three).
+    $a = @('c1.<\Mn11Hp+A', '1|BF0A70C52349C98F||AAAA|####$####%####&'); $b = @('c1.?)Ff`,8TR4', '1|BF0A70C52349C98F||AAAA|u:Y/#tPwrUL.hSN'); $c = @('t1..jiwa5gI4G', '1|BF0A70C52349C98F||AAAA|####*')
+    function Say($looks) { '{"shelf":1' + (($looks | ForEach-Object { ',"' + $_[0].Replace('\', '\\') + '":"' + $_[1].Replace('\', '\\') + '"' }) -join '') + '}' }
+    function Put([int]$i, $looks) { [IO.File]::WriteAllText("$d\vcl_garage_shelf_$i.json", (Say $looks)) }
+    function Has($look) { @(1..6 | Where-Object { $p = "$d\vcl_garage_shelf_$_.json"; (Test-Path -LiteralPath $p) -and [IO.File]::ReadAllText($p).Contains((Say (,$look)).Substring(11).TrimEnd('}')) }).Count }
+    $null = Run -Target $g
+    $out = Garage -Target $g; Check 'garage: nothing to copy yet' ($code -eq 1 -and $out -match 'nothing to copy yet')
+    Put 1 @($a, $b); Put 2 @($a, $c); Put 3 @($b, $c)
+    $out = Health -Target $g; Check 'health: the looks are counted' ($out -match 'The looks of the cars in your garages: 4 copies' -and $out -notmatch 'wrong folder')
+    $now = Tree $g; $out = Garage -Target $g -Restore; Check 'garage: nothing is missing, nothing changed' ($code -eq 0 -and $out -match 'Nothing is missing: 3 looks' -and (Tree $g) -eq $now)
+    $out = Garage -Target $g; Check 'garage: copied' ($code -eq 0 -and @(Get-ChildItem -LiteralPath $g -Directory -Filter 'vcl-garage-*').Count -eq 1 -and @(Get-ChildItem -LiteralPath $g -Recurse -Filter 'vcl_garage_shelf_*.json').Count -eq 6)
+    [IO.File]::Delete("$d\vcl_garage_shelf_1.json"); [IO.File]::WriteAllText("$d\vcl_garage_shelf_2.json", '{"shelf":1,"c1.<'); $mine = @('c1.<\Mn11Hp+A', '1|BF0A70C52349C98F||AAAA|####$####%####A'); Put 3 @(,$mine)
+    $out = Health -Target $g; Check 'health: a damaged one is said' ($code -eq 1 -and $out -match 'vcl_garage_shelf_2\.json .*is damaged')
+    [IO.File]::WriteAllText("$g\garage game.exe", 'x')
+    $out = Garage -Target $g -Restore
+    Check 'garage: lost, cut and damaged ones are back, twice each' ($code -eq 0 -and $out -match '3 looks are back' -and (Has $a) -eq 2 -and (Has $b) -eq 2 -and (Has $c) -eq 2)
+    Check 'garage: what was there before is kept' (@(Get-ChildItem -LiteralPath $g -Directory -Filter 'vcl-garage-*').Count -eq 2 -and -not @(Get-ChildItem -LiteralPath $d -Filter '*.vcl-new').Count)
+    Check 'garage: and the settings of VCL and the other mods are the same' ([IO.File]::ReadAllText("$d\vcl.json") -match 'mine' -and [IO.File]::ReadAllText("$d\other_mod.json") -eq '{}')
+    $now = Tree $g; $out = Garage -Target $g -Restore; Check 'garage: again, nothing to do' ($code -eq 0 -and $out -match 'Nothing is missing' -and (Tree $g) -eq $now)
+    # The installer copies them, before an update and before it removes VCL, and never touches the real ones.
+    $was = Tree $d; [IO.File]::AppendAllText("$g\scripts\vcl.luau", '-- x'); $out = Run -Target $g
+    $kept = @(Get-ChildItem -LiteralPath $g -Directory -Filter 'vcl-backup-*')
+    Check 'an update copies the looks beside the version it replaces' ($code -eq 0 -and $kept.Count -eq 1 -and @(Get-ChildItem -LiteralPath $kept[0].FullName -Filter 'vcl_garage_shelf_*.json').Count -ge 3 -and (Tree $d) -eq $was)
+    $out = Run -Target $g -Uninstall -Yes
+    Check 'removed: the scripts of the shelves go, their files stay and are copied' ($code -eq 0 -and -not @(Get-ChildItem -LiteralPath "$g\scripts" -Filter 'vcl_garage_shelf_*.luau').Count -and (Tree $d) -eq $was -and @(Get-ChildItem -LiteralPath (Get-ChildItem -LiteralPath $g -Directory -Filter 'vcl-removed-*').FullName -Filter 'vcl_garage_shelf_*.json').Count -ge 3)
+    }
     # ---- the health check ----
     if ($Part -eq 3) {
     $g = New-Game 'health'; $script = "$newPack\install\Install-VCL.ps1"

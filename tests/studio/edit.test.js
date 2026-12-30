@@ -33,6 +33,16 @@ test('what the Studio does not know in a project is written back as it was; a pr
   doc.items.shift(); assert.deepEqual(E.pack(doc).items[0].slice(6), [{ note: 'x' }]);
 });
 
+test('how many pieces a home holds: 266 objects, all counted, with what the game says it adds', () => {
+  const p = plan([[1, 1, 2, 0, 90, 0], [2, 3, 3, 0, 0, 2]], [[0, 1, 0, 6, 0, 'a', 1.6, 1]]), doc = P.expand(p), bare = P.weight(doc) - 2;
+  assert.equal(P.roomFor(doc), P.HOME_MOST - P.UNSEEN - bare);
+  p.meta.extra = 31; const told = P.expand(p); assert.equal(P.roomFor(told), 266 - 31 - bare); assert.equal(P.pack(told).meta.extra, 31, 'kept with the project');
+  told.items.push(Object.assign({}, told.items[0], { id: 99 })); assert.equal(P.roomFor(told), 266 - 31 - bare, 'his furniture is not what takes the room');
+  p.meta.extra = 'x'; assert.equal(P.roomFor(P.expand(p)), P.HOME_MOST - P.UNSEEN - bare);
+  const villa = P.expand({ format: P.FORMAT, version: 1, property: { id: 'villa.coastal' }, zones: [], models: [], items: [], meta: { extra: 227 } }); assert.equal(P.roomFor(villa), 39);
+  assert.equal(P.fullText(143), 'This home is full: 143 pieces. Remove something first.'); assert.equal(P.keptText(1), '1 piece is kept but not shown: this home is full.');
+});
+
 test('marks: locked and secondary pieces, kept in the project and in a .vcl file, dropped when they point nowhere', () => {
   const p = plan([[1, 1, 2, 0, 0, 0], [2, 3, 3, 0, 0, 0], [3, 3, 3, 0.5, 0, 0]]);
   p.marks = { locked: [1, 1, 9, 'x'], secondary: [3, 0], lighter: true };

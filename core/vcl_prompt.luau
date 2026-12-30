@@ -27,6 +27,8 @@
 --   prompt:close()            when the script stops.
 -- Common subset of Luau and Lua 5.1.
 
+local Near = require("vcl_memory").spare("vcl_prompt_near")        -- (for where he is: loaded when used)
+local More = require("vcl_memory").spare("vcl_prompt_more")        -- (seldom asked for: loaded when used)
 local P = {}
 P.__index = P
 
@@ -60,70 +62,31 @@ P.SOFT = { 255, 255, 255, 0.72 }
 
 -- The line, read ---------------------------------------------------------------------------------------------------------
 
-local STOP = "Backspace %- Stop$"
-local function trim(s) return (string.gsub(string.gsub(s, "^%s+", ""), "%s+$", "")) end
-
--- "Paint this wall (1 / 5)" -> "Paint this wall", "1/5"
-local function count_of(s)
-    local head, a, b = string.match(s, "^(.-)%s*%((%d+) / (%d+)%)$")
-    if head then return head, a .. "/" .. b end
-    return s, nil
-end
-
--- What a line is: { kind = "key", key, words, count } ; { kind = "work", words, count, how } ; { kind = "note", words }
-function P.parse(line)
-    if type(line) ~= "string" then return nil end
-    line = trim(line)
-    if line == "" then return nil end
-    local at = string.find(line, STOP)
-    if at then
-        local body = trim(string.sub(line, 1, at - 1))
-        -- The movement is the sentence that names the mouse; what comes before it is what is being done.
-        local words, count, how = nil, nil, nil
-        local head, n, m, rest = string.match(body, "^(.-)%s*%((%d+) / (%d+)%)%.%s*(.*)$")
-        if head then
-            words, count, how = head, n .. "/" .. m, rest
-        else
-            local first, tail = string.match(body, "^(.-)%.%s+(.+)$")
-            if first and not string.find(first, "mouse", 1, true) then words, how = first, tail
-            elseif string.find(body, "mouse", 1, true) then how = body
-            else words = string.gsub(body, "%.$", "") end
-        end
-        if words == "" then words = nil end
-        if how == "" then how = nil end
-        return { kind = "work", words = words, count = count, how = how }
-    end
-    local key, words = string.match(line, "^(%u)%s%s+(.+)$")
-    if not key then key, words = string.match(line, "^(%u)%s+%-%s+(.+)$") end
-    if key then
-        local head, count = count_of(words)
-        return { kind = "key", key = key, words = head, count = count }
-    end
-    return { kind = "note", words = line }
-end
-
--- string.upper leaves accented letters alone, and VISE has no accented capitals.
-local BARE = { ["é"] = "E", ["è"] = "E", ["à"] = "A", ["ç"] = "C", ["ö"] = "O", ["ü"] = "U", ["ä"] = "A", ["ñ"] = "N" }
-function P.capitals(s)
-    s = string.upper(s)
-    if string.find(s, "[\128-\255]") then s = string.gsub(s, "[\194-\244][\128-\191]*", function(c) return BARE[c] or c end) end
-    return s
-end
-
--- The movement, said for the device in his hands.
-function P.moved(how, device)
-    if not how then return nil end
-    return (string.gsub(how, "the mouse or the right stick", device == "pad" and "the right stick" or "the mouse"))
-end
-
--- What the game's own prompt says.
-function P.label(said)
-    return P.capitals(said.words) .. (said.count and "  " .. said.count or "")
-end
-
 -- Drawing ----------------------------------------------------------------------------------------------------------------
 
-local function tint(c, a) return { c[1], c[2], c[3], (c[4] or 1) * a } end
+-- (The same colour and the same options as at the frame before are the same tables, never written again: a line that stands on the
+-- screen is drawn sixty times a second.)
+local tints = setmetatable({}, { __mode = "k" })
+local function tint(c, a)
+    a = (c[4] or 1) * a
+    local t = tints[c]
+    if not t or t[4] ~= a or t[1] ~= c[1] or t[2] ~= c[2] or t[3] ~= c[3] then
+        t = { c[1], c[2], c[3], a }
+        tints[c] = t
+    end
+    return t
+end
+local styles, turn = {}, 0
+local function style(size, face, align, wrap, tracking, color)
+    for i = 1, #styles do
+        local o = styles[i]
+        if o.color == color and o.size == size and o.face == face and o.align == align and o.wrap == wrap and o.tracking == tracking then return o end
+    end
+    turn = turn % 12 + 1
+    local o = { size = size, face = face, align = align, capline = true, wrap = wrap, tracking = tracking, color = color }
+    styles[turn] = o
+    return o
+end
 local function smooth(t) t = max(0, min(1, t)) return t * t * (3 - 2 * t) end
 local function letters(s) return s and #string.gsub(string.gsub(s, "%s", ""), "[\128-\191]", "") or 0 end
 
@@ -141,13 +104,10 @@ local ROUND = {
 
 -- Words with their dark edge. y: the top of the capitals.
 local function words(D, text, x, y, size, a, passes, o)
-    o = o or {}
-    local function put(dx, dy, c)
-        D.text(text, x + dx, y + dy, { size = size, face = o.face or "heavy", align = o.align, capline = true, wrap = o.wrap,
-            tracking = o.track or P.TRACK, color = c })
-    end
-    for _, d in ipairs(ROUND[passes]) do put(d[1] * P.EDGE, d[2] * P.EDGE, tint(P.DARK, a)) end
-    put(0, 0, tint(o.color or P.WHITE, a))
+    local face, align, wrap, track = o and o.face or "heavy", o and o.align, o and o.wrap, o and o.track or P.TRACK
+    local dark = style(size, face, align, wrap, track, tint(P.DARK, a))
+    for _, d in ipairs(ROUND[passes]) do D.text(text, x + d[1] * P.EDGE, y + d[2] * P.EDGE, dark) end
+    D.text(text, x, y, style(size, face, align, wrap, track, tint(o and o.color or P.WHITE, a)))
 end
 
 -- A soft dark cloud behind white things: what keeps them readable on a white wall.
@@ -157,12 +117,6 @@ local function disc(D, cx, cy, d, a)
     local e = P.EDGE
     D.shape("circle", cx - d / 2 - e, cy - d / 2 - e, d + e * 2, d + e * 2, tint(P.DARK, a))
     D.shape("circle", cx - d / 2, cy - d / 2, d, d, tint(P.WHITE, a))
-end
-
--- The dot alone.
-function P.dot(D, cx, cy, a)
-    halo(D, cx - P.DOT * 1.4, cy - P.DOT * 1.4, P.DOT * 2.8, P.DOT * 2.8, a)
-    disc(D, cx, cy, P.DOT, a)
 end
 
 local PLAY = { dualsense = true, dualshock = true }
@@ -215,82 +169,15 @@ local function cap(D, b, cx, cy, h, a, g)
         end
     else
         local k = ch * (#b.text == 1 and 0.48 or 0.36)
-        D.text(b.text, cx + (#b.text > 1 and 0.4 or 0), cy - k / 2, { size = D.cap_size(k, "heavy"), face = "heavy", align = "center",
-            capline = true, tracking = #b.text > 1 and 0.8 or 0, color = ink })
+        D.text(b.text, cx + (#b.text > 1 and 0.4 or 0), cy - k / 2, style(D.cap_size(k, "heavy"), "heavy", "center", nil, #b.text > 1 and 0.8 or 0, ink))
     end
 end
 
--- The key and its words. cx, cy: the middle of the key; centred: cx is the middle of the whole.
-local function draw_key(D, said, b, cx, cy, a, g, centred, passes)
-    local size, text = D.cap_size(P.WORDS, "heavy"), P.capitals(said.words)
-    local w = cap_width(D, b, P.CAP)
-    local tw = D.measure(text, size, "heavy", P.TRACK)
-    local small = D.cap_size(P.SMALL, "heavy")
-    local cw = said.count and P.GAP + D.measure(said.count, small, "heavy", P.TRACK) or 0
-    local all, W, H = w + P.GAP + tw + cw, D.width(), D.height()
-    if centred then
-        cx = W / 2 - all / 2 + w / 2
-    else
-        cx = max(W * 0.05 + w / 2, min(W * 0.95 - all + w / 2, cx))
-        cy = max(H * 0.08, min(H * 0.88, cy))
-    end
-    -- The words come out of the key once it has begun to open.
-    local t = smooth((g - 0.35) / 0.65)
-    halo(D, cx - w * 0.95, cy - P.CAP * 0.95, w * 1.9 + (all - w) * 1.12 * t, P.CAP * 1.9, a)
-    cap(D, b, cx, cy, P.CAP, a, g)
-    if t > 0.02 then
-        local x = cx + w / 2 + P.GAP - 6 * (1 - t)
-        words(D, text, x, cy - P.WORDS / 2, size, a * t, passes)
-        if said.count then
-            words(D, said.count, x + tw + P.GAP, cy + P.WORDS / 2 - P.SMALL, small, a * t, passes, { color = P.SOFT })
-        end
-    end
-    return cx, cy
-end
+local function draw_key(...) return Near.draw_key(...) end
 
--- A sentence: the game's plain text, no key.
-local function draw_note(D, said, a)
-    local x, y = D.width() / 2, D.height() - P.LOW
-    local w = min(P.NOTE_W, D.measure(said.words, P.PLAIN, "plain", 0.4))
-    halo(D, x - w * 0.62, y - 24, w * 1.24, 66, a)
-    words(D, said.words, x, y, P.PLAIN, a, P.passes(letters(said.words)),
-        { face = "plain", align = "center", wrap = P.NOTE_W, track = 0.4 })
-end
+local function draw_note(...) return Near.draw_note(...) end
 
--- A work: what is being done and its count, the bar, the movement, and the key that stops it.
-local function draw_work(D, said, device, family, share, a)
-    local mid, y = D.width() / 2, D.height() - 268
-    local how = P.moved(said.how, device)
-    local stop = button("BACKSPACE", device, family)
-    local passes = P.passes(letters(said.words) + letters(said.count) + letters(how) + 4 + letters(stop.text))
-    halo(D, mid - 330, y - 34, 660, 176, a * 0.9)
-    if said.words then
-        local size, small = D.cap_size(P.WORDS + 1, "heavy"), D.cap_size(P.SMALL, "heavy")
-        local text = P.capitals(said.words)
-        local tw = D.measure(text, size, "heavy", P.TRACK)
-        local cw = said.count and P.GAP + D.measure(said.count, small, "heavy", P.TRACK) or 0
-        local x = mid - (tw + cw) / 2
-        words(D, text, x, y, size, a, passes)
-        if said.count then words(D, said.count, x + tw + P.GAP, y + P.WORDS + 1 - P.SMALL, small, a, passes, { color = P.SOFT }) end
-    end
-    y = y + P.WORDS + 13
-    if share then
-        local w, h = 260, 4
-        D.rect(mid - w / 2 - 1, y - 1, w + 2, h + 2, tint(P.DARK, a * 0.85))
-        if share > 0 then D.rect(mid - w / 2, y, w * min(1, share), h, tint(P.WHITE, a)) end
-    end
-    y = y + 18
-    if how then
-        words(D, how, mid, y, P.PLAIN - 1, a, passes, { face = "plain", align = "center", track = 0.4 })
-        y = y + 34
-    end
-    -- STOP and its key, small, under it all.
-    local h, size = 24, D.cap_size(P.SMALL, "heavy")
-    local w = cap_width(D, stop, h)
-    local all = w + 9 + D.measure("STOP", size, "heavy", P.TRACK)
-    cap(D, stop, mid - all / 2 + w / 2, y + h / 2, h, a, 1)
-    words(D, "STOP", mid - all / 2 + w + 9, y + h / 2 - P.SMALL / 2, size, a, passes)
-end
+local function draw_work(...) return More.draw_work(...) end
 
 -- The prompt itself ------------------------------------------------------------------------------------------------------
 
@@ -314,23 +201,6 @@ function P:_read(line)
         self.said = P.parse(line and self.fit and self.fit(line) or line)
     end
     return self.said
-end
--- The second line, when it is one with a key.
-function P:_second(line)
-    if line ~= self.line2 then
-        self.line2 = line
-        local r = P.parse(line and self.fit and self.fit(line) or line)
-        self.said2 = r and r.kind == "key" and r or nil
-    end
-    return self.said2
-end
-
-function P:_project(x, y, z)
-    if not x or not self.port.project then return nil end
-    local ok, sx, sy = pcall(self.port.project, x, y, z)
-    if not ok or type(sx) ~= "number" or type(sy) ~= "number" or sx ~= sx or sy ~= sy then return nil end
-    if sx < 0 or sx > 1 or sy < 0 or sy > 1 then return nil end
-    return sx, sy
 end
 
 function P:_dots(D, dt, near, shown)
@@ -365,7 +235,12 @@ function P:_frame(D, dt, o)
     self.want_at = self.clock
     local more = said and said.kind == "key" and self:_second(o.more) or nil
     -- The game's own prompt is a press of its pad's Y: for E, alone.
-    self.want = said and said.kind == "key" and said.key == "E" and not more and x and { said = said, x = x, y = y, z = z } or nil
+    local w = nil
+    if said and said.kind == "key" and said.key == "E" and not more and x then
+        w = self.want
+        if not (w and w.said == said and w.x == x and w.y == y and w.z == z) then w = { said = said, x = x, y = y, z = z } end
+    end
+    self.want = w
     if not (type(D) == "table" and D.shape and D.text and D.round_rect and D.measure and D.cap_size and D.rect and D.line and D.frame) then
         return said == nil
     end
@@ -424,13 +299,6 @@ end
 
 -- The game's own prompt --------------------------------------------------------------------------------------------------
 
--- Left for the session, for a reason. What is still in the game is taken back all the same (see poll).
-function P:_leave(why)
-    if not self.native then return end
-    self.native, self.why = false, why
-    pcall(self.log, "VCL|PROMPT|NATIVE|OFF|" .. tostring(why))
-end
-
 function P:_drop()
     local id = self.id
     if not id then return end
@@ -448,57 +316,6 @@ function P:_settle()
         if ok and gone == true then table.remove(self.owing, i) end
     end
     return #self.owing == 0
-end
-
-function P:_native()
-    local w, port = self.want, self.port
-    if self.clock - self.want_at > P.IDLE then w = nil end      -- nobody draws any more: nothing is wanted
-    if not self.native then w = nil end
-    if self.id then
-        local at = self.at
-        if not w or far(w.x, w.y, w.z, at.x, at.y, at.z) > P.JUMP then
-            self:_drop()
-        else
-            local ok, done = pcall(port.done, self.id)
-            if not ok then self:_leave("done: " .. tostring(done)) return self:_drop() end
-            if done == true and self.clock - self.pressed_at > P.AGAIN then self.hit, self.pressed_at = true, self.clock end
-            local label = P.label(w.said)
-            if label ~= at.label then
-                local okW, yes, why = pcall(port.words, self.id, label)
-                if not okW or yes ~= true then self:_leave("words: " .. tostring(okW and why or yes)) return self:_drop() end
-                at.label = label
-            end
-            if self.clock >= self.check_at then
-                self.check_at = self.clock + P.CHECK
-                local okE, there = pcall(port.exists, self.id)
-                if not okE then self:_leave("exists: " .. tostring(there)) return self:_drop() end
-                if there == true then
-                    self.lost = 0
-                else                                            -- its script ended (a save is loaded): made again
-                    self:_drop()
-                    self.lost = self.lost + 1
-                    if self.lost >= P.LOST then self:_leave("the game drops it") end
-                end
-            end
-        end
-    end
-    if w and not self.id and self.native and self.clock >= self.ask_at and #self.owing == 0 then
-        self.ask_at = self.clock + P.STILL
-        local label = P.label(w.said)
-        local ok, id, why = pcall(port.make, label, w.x, w.y, w.z)
-        if ok and id then
-            self.id, self.at, self.check_at = id, { x = w.x, y = w.y, z = w.z, label = label }, self.clock + P.CHECK
-            if why then                                         -- made, but without its words
-                self:_leave("made: " .. tostring(why))
-                self:_drop()
-            elseif not self.told then
-                self.told = true
-                pcall(self.log, "VCL|PROMPT|NATIVE|ON")
-            end
-        else
-            self:_leave("make: " .. tostring(ok and why or id))
-        end
-    end
 end
 
 -- First thing of a tick, before anything reads the key. Never raises.
@@ -531,11 +348,14 @@ function P:share(port)
     return port
 end
 
--- Nothing of ours stays in the game. Returns true when that is so.
-function P:close()
-    self.native, self.want, self.shown, self.dots, self.a, self.g, self.hit = false, nil, nil, {}, 0, 0, false
-    pcall(self._drop, self)
-    return self:_settle()
-end
+-- Seldom asked for: in vcl_prompt_more, loaded when they are asked for.
+-- (what the functions below share with this module)
+P._own = { tint = tint, letters = letters, words = words, halo = halo, disc = disc, button = button, cap_width = cap_width, cap = cap, far = far }
+require("vcl_memory").parts(P, "vcl_prompt_more", { "moved", "label", "dot", "_leave", "_native", "close" })
+
+-- For where he is: in vcl_prompt_near, loaded when they are asked for.
+-- (what the functions below share with this module)
+P._near = { smooth = smooth, letters = letters, words = words, halo = halo, cap_width = cap_width, cap = cap }
+require("vcl_memory").parts(P, "vcl_prompt_near", { "parse", "capitals", "_second", "_project" })
 
 return P

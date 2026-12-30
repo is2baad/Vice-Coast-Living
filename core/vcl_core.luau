@@ -469,6 +469,26 @@ function Core:_buy(job)
     return self:_finish(false, paid == 0 and "insufficient" or "bank_error", paid)
 end
 
+-- BuckMe cannot take all of a sale. keep(id, price, got) (vcl_payments): the home is sold in one writing, and what the bank did not take is
+-- kept for him in the save -> true ; false: the save refused, nothing has changed. Without it the sale is refused, as before.
+function Core:_kept(job, got)
+    self.job = nil                          -- (globals are refused during a job)
+    local ok = self.keep(job.id, job.price, got)
+    self.job = job
+    if ok then return self:_finish(true, "kept", job.price) end
+    return self:_finish(false, "save_failed")
+end
+
+-- A home all of which was paid before, by payments (vcl_payments): his, in one writing with what the caller has just changed.
+function Core:grant(id, price)
+    if self:_refuse() or not self.index[id] or self.state.owned[id] then return false end
+    self:_own(id, price, "B")
+    self:_save()
+    self.job = { kind = "buy", id = id }
+    self:_finish(true, "by_parts", price)
+    return true
+end
+
 function Core:_sell(job)
     local s = self.state
     if job.step == "check" then
@@ -478,6 +498,7 @@ function Core:_sell(job)
             if job.tries > Core.TRIES then self:_finish(false, "bank_busy") end
             return
         end
+        if room < job.price and self.keep then return self:_kept(job, 0) end
         if room < job.price then return self:_finish(false, "bank_full", job.price - room) end
         -- The intent is written BEFORE the money moves: if the write fails, nothing has moved; if the game
         -- stops after the payment, the recovery on load removes the property.
@@ -491,6 +512,11 @@ function Core:_sell(job)
         return
     end
     if job.step == "credit" then
+        local room = self.keep and self.bank.room() or -1
+        if room >= 0 and room < job.price then                  -- (money came in since: BuckMe is not asked for a part)
+            s.pending = nil
+            return self:_kept(job, 0)
+        end
         local got = self.bank.credit(job.price)
         if got == -1 then
             job.tries = job.tries + 1
@@ -507,9 +533,11 @@ function Core:_sell(job)
     local got = job.got
     s.pending = nil
     if got <= 0 then
+        if self.keep then return self:_kept(job, 0) end
         self:_save()
         return self:_finish(false, "bank_full", job.price)
     end
+    if got < job.price and self.keep then return self:_kept(job, got) end
     if got < job.price then
         -- Partial payment (room ran out between the check and the payment): we take back what
         -- was paid, once only. Taken back: sale cancelled, nothing has changed. Not taken back: the property
@@ -621,6 +649,7 @@ function Core:buy(id)
     local e = self.index[id]
     if not e then return false, "unknown" end
     if self.state.owned[id] then return false, "owned" end
+    if self.by_parts and self.by_parts(id, e.price) then return false, "by_parts" end     -- (vcl_payments)
     self.job = { kind = "buy", id = id, price = e.price, step = "check", tries = 0 }
     return true, "queued"
 end
@@ -648,6 +677,9 @@ function Core:sell(id)
     if no then return false, no end
     if not self.state.owned[id] then return false, "not_owned" end
     if self.holds[id] then return false, "held" end
+    -- Another module keeps something of the player in this home (guard(id) -> what to tell him, or nil).
+    local why = self.guard and self.guard(id)
+    if why then return false, "guarded", why end
     local amount = self:resale_price(id)
     if amount < 1 then return false, "worthless" end
     self.job = { kind = "sell", id = id, price = amount, step = "check", tries = 0 }
@@ -779,6 +811,7 @@ function Core:drop(id)
     if not self.index[id] then return false, "unknown" end
     if self.state.owned[id] then return false, "owned" end
     if self.job and self.job.id == id then return false, "busy" end
+    if self.paying and self.paying(id) then return false, "paying" end                    -- (vcl_payments)
     for i, e in ipairs(self.catalog) do
         if type(e) == "table" and e.id == id then
             table.remove(self.catalog, i)
@@ -851,18 +884,30 @@ end
 -- of each catalog property, with the state of the property. Published by vcl.luau as the "vcl.access" event.
 -- room = the owner's choices for a built room (walls, ceiling, light), kept in this save game; nil until chosen.
 -- built: without the homes at doors, which no other script is told of.
+-- (asked several times a second for every home: the row of a door is made again only when something in it changed)
 function Core:access(built)
     local out = {}
     if not self.ready then return out end
+    local rows = self.rows
+    if not rows then rows = setmetatable({}, { __mode = "k" }) self.rows = rows end
     for _, e in ipairs(self.catalog) do
         if type(e) == "table" and clean(e.id) and not (built and e.remote) then
             local p = self.state.owned[e.id]
-            for _, d in ipairs(doors_of(e)) do
+            local held = p ~= nil and self.holds[e.id] or nil
+            local locked = p ~= nil and (p.locked or held ~= nil and self.passes[e.id] == nil) or false
+            local room = p ~= nil and self:get_data(e.id, "room") or nil
+            local many = type(e.doors) == "table" and #e.doors > 0
+            for i = 1, many and #e.doors or 1 do
+                local d = e.entry
+                if many then d = e.doors[i] end
                 if point(d) then
-                    local held = p ~= nil and self.holds[e.id] or nil
-                    out[#out + 1] = { id = e.id, x = d.x, y = d.y, z = d.z, door = d.hash,
-                        owned = p ~= nil, locked = p ~= nil and (p.locked or held ~= nil and self.passes[e.id] == nil) or false, held = held,
-                        room = p ~= nil and self:get_data(e.id, "room") or nil }
+                    local r = rows[d]
+                    if not (r and r.id == e.id and r.x == d.x and r.y == d.y and r.z == d.z and r.door == d.hash and r.owned == (p ~= nil)
+                        and r.locked == locked and r.held == held and r.room == room) then
+                        r = { id = e.id, x = d.x, y = d.y, z = d.z, door = d.hash, owned = p ~= nil, locked = locked, held = held, room = room }
+                        rows[d] = r
+                    end
+                    out[#out + 1] = r
                 end
             end
         end

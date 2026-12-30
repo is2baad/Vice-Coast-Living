@@ -221,6 +221,64 @@ T.test("a model with its origin in the middle sits on the floor, and on a table 
     T.truthy(s.w.at("prop_lamp", 101, 101, 51.05) ~= nil)
 end)
 
+T.test("looking at the sky: the item stands on what is under it, not half in a slab", function()
+    T.wait(1)
+    local s = setup()
+    T.truthy(s.ed:begin_new("flat", "prop_sofa"))
+    s.aim(101, 101)
+    s.run(0.5)
+    local real = s.w.port.ray
+    -- Nothing far away ; a slab 40 cm over the ground, which only a look straight down meets.
+    s.w.port.ray = function(ax, ay, az, bx, by, bz) if ax == bx and ay == by and az > 50.4 and bz < 50.4 then return ax, ay, 50.4, 1 end end
+    s.run(0.2)
+    T.truthy(math.abs(s.ed.t.z - 50.4) < 0.001, tostring(s.ed.t.z))
+    s.w.port.ray = real
+end)
+
+T.test("looking at the sky: the item stays as far as it was, and comes nearer when there is nothing under it", function()
+    T.wait(1)
+    local s = setup()
+    T.truthy(s.ed:begin_new("flat", "prop_sofa"))
+    s.aim(101, 101)
+    s.run(0.5)
+    local real, edge = s.w.port.ray, math.huge
+    local t = s.ed.t
+    -- Nothing far away ; the ground of a balcony, until so many metres from the camera.
+    local eye_x, eye_y = 100, 98
+    s.w.port.ray = function(ax, ay, az, bx, by, bz)
+        if ax ~= bx or ay ~= by then return end
+        if math.sqrt((ax - eye_x) ^ 2 + (ay - eye_y) ^ 2) <= edge then return ax, ay, 50, 1 end
+    end
+    local function far() return math.sqrt((t.x - eye_x) ^ 2 + (t.y - eye_y) ^ 2) end
+    t.far = 4.2
+    s.run(0.2)
+    T.truthy(math.abs(far() - 4.2) < 0.01, "as far as it was: " .. far())
+    edge = 2.5
+    s.run(0.2)
+    T.truthy(math.abs(far() - 2) < 0.01, "on this side of the rail: " .. far())
+    T.truthy(math.abs(t.z - 50) < 0.01, tostring(t.z))
+    edge = -1
+    s.run(0.2)
+    T.truthy(math.abs(far() - 3) < 0.01 and math.abs(t.z - 50) < 0.01, "nothing anywhere: before him, at the height it had: " .. far() .. " " .. t.z)
+    s.w.port.ray = real
+end)
+
+T.test("aiming at the top of a high front: the item is on the ground before it", function()
+    T.wait(1)
+    local s = setup()
+    s.w.yaw, s.w.pitch = 0, 0
+    s.ed:begin_new("flat", "prop_sofa")
+    s.aim(100, 103.9, 56.5, 0)          -- a front hit 6.5 m over the ground
+    local old = s.w.port.ray
+    s.w.port.ray = function(ax, ay, az, bx, by, bz)
+        if ax == bx and ay == by then if az > 50 and bz <= 50 then return ax, ay, 50, 1 end return nil end
+        return old(ax, ay, az, bx, by, bz)
+    end
+    s.run(0.5)
+    T.truthy(math.abs(s.ed.t.z - 50) < 0.01, "height " .. tostring(s.ed.t.z))
+    s.w.port.ray = old
+end)
+
 T.test("aiming at a wall keeps the item in front of it, on the floor", function()
     T.wait(1)
     local s = setup()

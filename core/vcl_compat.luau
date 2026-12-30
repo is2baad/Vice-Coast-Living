@@ -14,11 +14,12 @@
 
 local Compat = {}
 
--- The version VCL is made on. Also played: 1.1.0 (27 Dec 2026) and 1.2.0 (28 Dec); but nothing tells them from the ones after,
--- so the note is given there too, and names the three. VISE does not tell its version, so it is known by what it does NOT have yet:
--- the first mark found, from the newest, tells the age of the host.
+-- The version VCL is made on. VISE does not tell its version, so it is known by what it does NOT have yet: the first mark found, from the
+-- newest, tells the age of the host. Also played: 1.1.0 (27 Dec 2026) and 1.2.0 (28 to 30 Dec). Their ABI is 1.10 and 1.11: with the newest
+-- mark and one of these, there is nothing to say to the player. A later one is told of, once.
 Compat.TESTED = "0.9.7"
 Compat.PLUGIN = "0.2.0"
+Compat.PLAYED = { ["1.1 or later|1.10"] = true, ["1.1 or later|1.11"] = true }
 Compat.MARKS = {
     { "1.1", { "timecycle" } },
     { "1.0", { "gameui", "need_text" } },
@@ -128,7 +129,7 @@ Compat.SAY = {
 }
 
 -- host = { vise = vise, require = require }. Returns
---   { ok, level = "tested" | "untested" | "missing", missing = { { id, what } }, off = { [id] = { feature, what } },
+--   { ok, level = "tested" | "played" | "untested" | "missing", missing = { { id, what } }, off = { [id] = { feature, what } },
 --     message (for the player; nil when there is nothing to say), host = describe() }
 function Compat.check(host)
     if type(host) ~= "table" then host = {} end
@@ -147,7 +148,9 @@ function Compat.check(host)
         local ok, what = there(entry, host)
         if not ok then verdict.off[entry.id] = { feature = entry.feature, what = what } end
     end
-    if verdict.host.looks ~= Compat.TESTED then
+    if Compat.PLAYED[verdict.host.looks .. "|" .. verdict.host.abi] then
+        verdict.level = "played"
+    elseif verdict.host.looks ~= Compat.TESTED then
         verdict.level, verdict.message = "untested", Compat.SAY.untested
     end
     return verdict
@@ -246,7 +249,7 @@ end
 Compat.NAMES = { "Vice Coast Living",
     "VCL Interiors A1", "VCL Interiors A2", "VCL Interiors A3", "VCL Interiors A4",
     "VCL Interiors B1", "VCL Interiors B2", "VCL Interiors B3", "VCL Interiors B4",
-    "VCL Architect A", "VCL Architect B", "VCL Homes A", "VCL Homes B" }
+    "VCL Architect A", "VCL Architect B", "VCL Homes A", "VCL Homes B", "VCL Garages", "VCL Garages 2", "VCL Garages 3" }
 function Compat.carry(vise)
     local get, n = at(vise, { "gameui", "save_get" }), 0
     if type(get) ~= "function" then return 0 end
