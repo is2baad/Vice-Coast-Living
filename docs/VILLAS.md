@@ -22,7 +22,7 @@ Seen: a villa bought in two payments, walked on both floors, used with its garag
 
 ## Change it, or draw your own
 
-All of this part is **Tested** only: no changed villa was looked at in the game.
+**Seen**: a plan sent for Leaf Links Coastal Villa, its works ordered and built, and the house found again after a restart. The rest of this part is **Tested** only.
 
 In VCL Studio, **Project** > **New villa**, then **Start from this villa**, or draw one **From nothing**, on an empty plot.
 
@@ -56,7 +56,7 @@ A plan holds 250 objects at most, walls, garden and furniture together: a large 
 
 ## Building plots
 
-**Experimental, in trial mode only.** Three empty plots, for a villa drawn from nothing. Nothing was ever built on them in the game.
+**Experimental, in trial mode only.** Three empty plots, for a villa drawn from nothing. **Seen**: a house built at Hamlet and one at Belville. Nothing was built at Capri yet.
 
 | Plot | Size | Price |
 |---|---|---|
