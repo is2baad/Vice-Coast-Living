@@ -253,17 +253,18 @@ The Studio draws furniture as simplified shapes with the right size, because the
 
 ## Known issues
 
-This is an early version. What was repaired is in [CHANGELOG.md](CHANGELOG.md). These are the faults you can still meet:
+**Repaired since the first version:** the fridge that gave nothing, the television picture that slid off the screen, the character who knelt at the blinds, the inner doors that stayed open. All of it is in [CHANGELOG.md](CHANGELOG.md).
+
+What you can still meet:
 
 | | What happens |
 |---|---|
-| **Minimap** | It stays visible behind the tablet. Harmless |
-| **Television** | One picture at a time: several sets near you show the same channel, or the farther one stays dark |
-| **Fridge** | On a few models the door stays closed, and the hand can pass above a low one |
-| **Gestures** | Seen on one computer, with keyboard and mouse. A few can still look a little off, depending on the furniture around |
-| **Tenants in person** | Somebody who should come to see you does not always appear. VCL now asks again; the cause is not known |
-| **A home that does not load** | Seen by one player: floor pieces were missing. VCL now puts them back, or puts you back at the door; the cause is not known |
+| **Black screen at loading** | Reported with VISE 1.2.1. Go back to VISE 1.2.0: VCL Desktop does it with one button |
+| **Several televisions** | One picture at a time: sets near you show the same channel, or the farther one stays dark |
+| **A few fridges** | One double model keeps its door closed. At a low one, the hand can pass above it |
 | **Cars of other mods** | They can be kept, but no real one was tried. Neon or a special paint put by a trainer may not come back. VCL tells you |
+| **Minimap** | It stays visible behind the tablet. Harmless |
+| **Rare, cause not known** | A tenant who should come does not, or floor pieces are missing in a home. VCL now tries again by itself. [Tell me](https://github.com/is2baad/Vice-Coast-Living/issues) if you see it |
 
 And the limits that matter before you start:
 
